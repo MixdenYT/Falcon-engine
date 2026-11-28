@@ -26,7 +26,7 @@
     const id = q.get('escena') || 'S02';
     const def = ESCENAS[id];
     const ancho = +q.get('ancho') || 384, alto = +q.get('alto') || 216;
-    const cuadros = +q.get('cuadros') || 60, calentamiento = +q.get('calentamiento') || 5;
+    const cuadros = +q.get('cuadros') || def?.cuadros || 60, calentamiento = +q.get('calentamiento') || 5;
     const NO = 'NO SOPORTADO';
     const r = { escena: id, nombre: def?.nombre, ok: false, errores: [] };
 
@@ -116,7 +116,7 @@
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
       const consultas = [];
       const tiempos = [];
-      let info = null;
+      let info = null, maxDibujos = 0, maxTriangulos = 0;
       for (let i = 0; i < calentamiento + cuadros; i++) {
         renderer.info.reset();
         const medir = ext && i >= calentamiento;
@@ -129,6 +129,7 @@
         const dt = performance.now() - t;
         if (medir) { gl.endQuery(ext.TIME_ELAPSED_EXT); consultas.push(consulta); }
         if (i >= calentamiento) tiempos.push(dt);
+        if (i >= calentamiento) { maxDibujos = Math.max(maxDibujos, renderer.info.render.calls); maxTriangulos = Math.max(maxTriangulos, renderer.info.render.triangles); }
         info = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points, lines: renderer.info.render.lines };
         await new Promise(requestAnimationFrame);
       }
@@ -149,7 +150,8 @@
       let instancias = 0;
       escena.scene.traverse(o => { if (o.isInstancedMesh) instancias += o.count; });
       r.render = {
-        llamadasDibujo: info.calls, triangulos: info.triangles, lineas: info.lines, puntos: info.points,
+        // Último fotograma y máximo de los medidos: Lumbre redibuja sombras, reflejos y espejos a intervalos.
+        llamadasDibujo: info.calls, llamadasDibujoMax: maxDibujos, triangulos: info.triangles, triangulosMax: maxTriangulos, lineas: info.lines, puntos: info.points,
         instancias,                      // InstancedMesh en escena; sin instancing, 0 es el valor real.
         geometrias: renderer.info.memory.geometries, texturas: renderer.info.memory.textures,
         programas: renderer.info.programs?.length ?? NO,

@@ -77,7 +77,7 @@ try {
     if (actualizar && bien) await writeFile(join(carpeta, 'referencias', `${id}.png`), png);
     if (!bien) fallidas++;
     resultados.escenas[id] = r;
-    console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo}; ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px)' : 'referencia guardada'}`);
+    console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo} (máx. ${r.render?.llamadasDibujoMax ?? '—'}); ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px)' : 'referencia guardada'}`);
     if (r.errores.length) console.log(r.errores.join('\n'));
   }
   // Un cambio deliberado de material tiene que notarse; si no, la comparación no sirve.

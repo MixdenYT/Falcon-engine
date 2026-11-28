@@ -29,7 +29,7 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 | Métrica | Fuente | Nota |
 |---|---|---|
 | CPU por fotograma: media, p95, p99, máx. | `performance.now()` alrededor de `lumbre.actualizar` + `lumbre.renderizar` (3D) o de `dibujarMundo` + `dibujarInterfaz` (2D). 5 fotogramas de calentamiento y 60 medidos, con `dt` fijo de 1/60. | En 3D mide **el envío de comandos**, no la ejecución en la GPU. Con 60 muestras, p99 es el máximo. El navegador redondea `performance.now()` a 0,1 ms. |
-| GPU por fotograma | Suma de la GPU de los pases del fotograma (`EXT_disjoint_timer_query_webgl2`) | Si la extensión no existe o hay `GPU_DISJOINT`: **NO SOPORTADO**. Ya no hay una consulta por fotograma completo, que se anidaría con las de los pases. Los fotogramas con algún pase sin resolver se cuentan en `perdidos`. No incluye trabajo de GPU fuera de los pases de Lumbre. |
+| GPU por fotograma | Suma de la GPU de los pases del fotograma (`EXT_disjoint_timer_query_webgl2`) | Si la extensión no existe o hay `GPU_DISJOINT`: **NO SOPORTADO**. Ya no hay una consulta por fotograma completo, que se anidaría con las de los pases. Cada resultado va etiquetado con el fotograma que midió, así que la suma es exacta por fotograma. Se espera hasta 2 s a los resultados que faltan; un fotograma con algún pase sin resultado se cuenta en `perdidos`. No incluye trabajo de GPU fuera de los pases de Lumbre. |
 | Llamadas de dibujo, triángulos, líneas, puntos | `renderer.info.render` con `autoReset = false` y `reset()` por fotograma: suma sombras, sondas, posproceso y escena. | Se da el último fotograma y el máximo de los medidos (`llamadasDibujoMax`, `triangulosMax`). Lumbre redibuja sombras, sondas, reflejos y espejos a intervalos, así que el último fotograma solo no basta. En 2D (Canvas2D): **NO SOPORTADO**. |
 | Instancias | Suma de `count` de cada `InstancedMesh`. | El motor no usa instancing: 0 es el valor real. |
 | Geometrías, texturas, programas | `renderer.info.memory`, `renderer.info.programs` | Recuentos, no bytes. |
@@ -164,6 +164,14 @@ La hizo un agente distinto del autor, que leyó el código y ejecutó la baterí
 Sigue igual que antes del cambio: `lumbre-proxy` no incluye la rugosidad en la firma del material.
 
 **Quinta revisión (panel de pases).** No encontró nada crítico. Corregido: al salir del sombreado «Final», la fila seguía mostrando los pases del último fotograma final; ahora muestra «—».
+
+**Sexta revisión (F1-02, GPU por pase).** No encontró nada crítico. Corregido:
+- si `createQuery()` fallaba (contexto perdido), la bandera de consulta abierta se quedaba puesta y bloqueaba toda medida de GPU;
+- tras una interrupción de la GPU (*disjoint*), las consultas aún sin resultado se aceptaban después como válidas; ahora se descarta todo lo que estaba en vuelo;
+- la suma por fotograma de la línea base mezclaba resultados de fotogramas distintos; ahora cada resultado lleva su fotograma;
+- `Lumbre.destruir` no liberaba las consultas pendientes.
+
+Límite aceptado: con `pases.gpu` encendido, `RelojGPU` de Lumbre no mide las sondas (su consulta caería dentro de la del pase `gi`), así que el reparto de GI se guía solo por la CPU. El editor no enciende `pases.gpu`.
 
 ## Hallazgos
 

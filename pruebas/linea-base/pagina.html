@@ -129,7 +129,7 @@
         // Paso fijo: el reparto de trabajo de Lumbre depende de dt y debe repetirse igual.
         lumbre.actualizar(cam, 1 / 60, ancho, alto);
         lumbre.renderizar(cam, ancho, alto);
-        if (i >= calentamiento) { pasesPorCuadro.push(lumbre.pases.ultimo || []); for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p); }
+        if (i >= calentamiento) { pasesPorCuadro.push({ cuadro: lumbre.pases.cuadro - 1, pases: (lumbre.pases.ultimo || []).length }); for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p); }
         const dt = performance.now() - t;
         if (i >= calentamiento) tiempos.push(dt);
         if (i >= calentamiento) { maxDibujos = Math.max(maxDibujos, renderer.info.render.calls); maxTriangulos = Math.max(maxTriangulos, renderer.info.render.triangles); }
@@ -137,12 +137,24 @@
         await new Promise(requestAnimationFrame);
       }
       r.cpuMs = resumen(tiempos);
-      // GPU de cada fotograma medido = suma de sus pases. Los resultados llegan con retraso: cada pase lleva su
-      // último valor resuelto, así que un fotograma sin todos sus pases resueltos no cuenta (se anota como perdido).
+      // GPU de cada fotograma medido = suma de los resultados de sus propios pases (PerfilPases los etiqueta con el
+      // fotograma). Se espera a los que faltan (máx. 2 s); un fotograma con algún pase sin resultado es «perdido».
+      const porNombre = {};
+      const gpuCuadro = new Map();
+      if (ext) {
+        const limite = performance.now() + 2000;
+        while (lumbre.pases.pendientes.length && performance.now() < limite) { await new Promise(requestAnimationFrame); lumbre.pases.recogerGPU(); }
+        for (const { cuadro, nombre, ms } of lumbre.pases.resueltos) {
+          const c = gpuCuadro.get(cuadro) || { ms: 0, n: 0 };
+          c.ms += ms; c.n++; gpuCuadro.set(cuadro, c);
+          (porNombre[nombre] ||= new Map()).set(cuadro, ms);
+        }
+      }
       const sumas = [];
       let perdidos = 0;
-      for (const del of pasesPorCuadro) {
-        if (del.length && del.every(p => p.gpuMs != null)) sumas.push(del.reduce((a, p) => a + p.gpuMs, 0)); else perdidos++;
+      for (const { cuadro, pases } of pasesPorCuadro) {
+        const c = gpuCuadro.get(cuadro);
+        if (pases && c && c.n === pases) sumas.push(c.ms); else perdidos++;
       }
       r.gpuMs = ext && sumas.length ? { ...resumen(sumas), perdidos, fuente: 'suma de pases' } : NO;
       let instancias = 0;
@@ -160,7 +172,11 @@
           cpuMs: resumen(xs.map(x => x.cpuMs)),
           dibujosMedia: +(xs.reduce((a, x) => a + x.llamadasDibujo, 0) / xs.length).toFixed(1),
           dibujosMax: Math.max(...xs.map(x => x.llamadasDibujo)),
-          gpuMs: xs.some(x => x.gpuMs != null) ? resumen(xs.filter(x => x.gpuMs != null).map(x => x.gpuMs)) : NO,
+          gpuMs: (() => {
+            const medidos = new Set(pasesPorCuadro.map(f => f.cuadro));
+            const v = [...(porNombre[n] || new Map())].filter(([c]) => medidos.has(c)).map(([, ms]) => ms);
+            return v.length ? resumen(v) : NO;
+          })(),
         }])),
       };
       r.lumbre = { estado: lumbre.estado, giDisponible: lumbre.giDisponible, usaGI: lumbre.usaGI, usaComposer: lumbre.usaComposer, sondas: lumbre.total, sombras: lumbre.stats.sombras, espejos: lumbre.stats.espejos, pixelRatio: lumbre.pixelRatio() };

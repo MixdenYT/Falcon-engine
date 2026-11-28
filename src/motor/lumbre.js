@@ -1464,6 +1464,7 @@ export class Lumbre {
   }
 
   destruir() {
+    this.pases.liberar();
     this.quitarRejillas();
     this.quitarReflejo();
     this.quitarComposer();

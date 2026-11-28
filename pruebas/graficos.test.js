@@ -185,11 +185,18 @@ test('el perfil de pases mide la GPU por pase sin anidar consultas y descarta la
   pases = perfil.cerrarCuadro();
   assert.deepEqual([pases[0].nombre, pases[0].gpuMs], ['gi', 2], 'el último valor resuelto de gi');
   assert.equal(perfil.gpuUltimo.get('escena'), 4);
+  // Cada resultado lleva el fotograma que midió (el 1: el 0 fue el de gpu apagada).
+  assert.deepEqual(perfil.resueltos.map(r => [r.cuadro, r.nombre, r.ms]), [[1, 'gi', 2], [1, 'escena', 4]]);
 
   // Con la GPU interrumpida, los resultados no se usan.
   disjunta = true;
-  consultas.forEach(q => { q.listo = true; });
   perfil.gpuUltimo.clear();
   perfil.cerrarCuadro();
-  assert.equal(perfil.gpuUltimo.size, 0);
+  assert.deepEqual([perfil.gpuUltimo.size, perfil.pendientes.length], [0, 0], 'interrumpida: se descarta todo lo que estaba en vuelo');
+
+  // Contexto perdido: createQuery devuelve null; no se mide y la bandera no se queda puesta.
+  disjunta = false;
+  gl.createQuery = () => null;
+  perfil.medir('gi', () => {});
+  assert.equal(globalThis.__falconConsultaGPU, false);
 });

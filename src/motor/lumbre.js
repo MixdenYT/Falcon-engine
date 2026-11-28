@@ -158,7 +158,7 @@ export class Lumbre {
       espejos: this.stats.espejos,
       msSondaCPU: Number.isFinite(this._msSonda) ? this._msSonda : null,
       msSondaGPU: Number.isFinite(this._msSondaGPU) ? this._msSondaGPU : null,
-      pases: this.pases.ultimo,   // null si el perfil de pases está apagado
+      pases: this.pases.ultimo && this.pases.ultimo.map(p => ({ ...p })),   // null si el perfil está apagado
     };
   }
 
@@ -1414,9 +1414,14 @@ export class Lumbre {
 
   /** Dibuja la escena con los efectos activos. */
   renderizar(camara, ancho, alto) {
+    // Las sombras pendientes las dibuja three.js en el primer render del fotograma: «ao» si hay oclusión, si no «escena».
+    try { this.renderizarPases(camara, ancho, alto); }
+    finally { this.pases.cerrarCuadro(); }
+  }
+
+  renderizarPases(camara, ancho, alto) {
     this._dibujada = true;
-    // «escena» incluye los mapas de sombra: three.js los dibuja dentro del primer render del fotograma.
-    if (!this.usaComposer) { this.pases.medir('escena', () => this.r.render(this.scene, camara)); this.pases.cerrarCuadro(); return; }
+    if (!this.usaComposer) { this.pases.medir('escena', () => this.r.render(this.scene, camara)); return; }
     this.asegurarComposer(ancho, alto, camara);
     this.pasoRender.camera = camara;
     const ao = this.pasoAO && this.ent.oclusion !== false;
@@ -1434,7 +1439,7 @@ export class Lumbre {
     }
     this.pasoExposicion.enabled = this.usaExposicionAuto;
     try { this.pases.medir('escena', () => this.composer.render()); }
-    finally { AO_PANTALLA.intensidad.value = 0; this.pases.cerrarCuadro(); }
+    finally { AO_PANTALLA.intensidad.value = 0; }
   }
 
   descripcion() {

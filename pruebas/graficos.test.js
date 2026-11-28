@@ -121,7 +121,7 @@ test('normaliza contadores inválidos sin devolver NaN ni valores negativos', ()
 });
 
 test('el perfil de pases mide los dibujos de cada pase por diferencia y no mide nada apagado', () => {
-  const info = { render: { calls: 10, triangles: 100 } };
+  const info = { autoReset: false, render: { calls: 10, triangles: 100 } };
   const dibujar = (n, t) => () => { info.render.calls += n; info.render.triangles += t; return 'hecho'; };
   const perfil = new PerfilPases({ info });
   assert.equal(perfil.medir('gi', dibujar(5, 50)), 'hecho');
@@ -138,4 +138,9 @@ test('el perfil de pases mide los dibujos de cada pase por diferencia y no mide 
   // Un pase que lanza una excepción también queda medido y la excepción sigue su camino.
   assert.throws(() => perfil.medir('espejos', () => { info.render.calls += 2; throw new Error('fallo'); }), /fallo/);
   assert.deepEqual(perfil.cerrarCuadro().map(p => [p.nombre, p.llamadasDibujo]), [['espejos', 2]]);
+
+  // Con autoReset, la diferencia no tiene sentido: no se mide.
+  info.autoReset = true;
+  perfil.medir('gi', dibujar(1, 1));
+  assert.deepEqual(perfil.cerrarCuadro(), []);
 });

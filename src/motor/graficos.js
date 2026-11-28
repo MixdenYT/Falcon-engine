@@ -96,7 +96,7 @@ export function leerEstadisticasRenderer(renderer) {
 
 /**
  * Coste por pase de un fotograma: tiempo de CPU y dibujos/triángulos de cada pase con nombre.
- * Apagado no mide nada (una comparación por pase). Necesita `renderer.info.autoReset = false`: mide por diferencia.
+ * Apagado no mide nada (una comparación por pase). Mide por diferencia, así que solo con `renderer.info.autoReset = false`.
  * shortcut: sin tiempo de GPU por pase; llegará con el Render Graph, que puede encadenar consultas sin anidarlas.
  */
 export class PerfilPases {
@@ -108,7 +108,8 @@ export class PerfilPases {
   }
 
   medir(nombre, fn) {
-    const info = this.activo && this.r?.info?.render;
+    // Con autoReset cada render() pone info a cero y la diferencia no vale: entonces no se mide.
+    const info = this.activo && this.r?.info?.autoReset === false && this.r.info.render;
     if (!info) return fn();
     const c0 = info.calls, t0 = info.triangles, ms0 = performance.now();
     try { return fn(); }

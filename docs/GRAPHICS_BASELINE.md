@@ -34,7 +34,7 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 | Instancias | Suma de `count` de cada `InstancedMesh`. | El motor no usa instancing: 0 es el valor real. |
 | Geometrías, texturas, programas | `renderer.info.memory`, `renderer.info.programs` | Recuentos, no bytes. |
 | Memoria GPU en MB | — | **NO SOPORTADO**: WebGL no la expone. |
-| Coste por pase | `PerfilPases` de `graficos.js`, que se enciende con `lumbre.pases.activo` | Pases de Lumbre: `gi`, `reflejo`, `espejos`, `exposicion`, `ao` y `escena`. Para cada uno, CPU por fotograma (media, p95, p99) y dibujos (media y máximo), medidos por diferencia de `renderer.info`. `escena` incluye los mapas de sombra, porque three.js los dibuja dentro del `render()`. GPU por pase: **NO SOPORTADO** todavía. |
+| Coste por pase | `PerfilPases` de `graficos.js`, que se enciende con `lumbre.pases.activo` | Pases de Lumbre: `gi`, `reflejo`, `espejos`, `exposicion`, `ao` y `escena`. Para cada uno, CPU por fotograma (media, p95, p99) y dibujos (media y máximo), medidos por diferencia de `renderer.info`. Los mapas de sombra pendientes van al primer `render()` del fotograma: a `ao` si hay oclusión y si no a `escena`. GPU por pase: **NO SOPORTADO** todavía. |
 | Compilación de shaders | `renderer.compile()` antes del primer fotograma | Tiempo de CPU hasta que three.js entrega los programas. El driver puede seguir compilando después. No incluye los pases del composer (GTAO, bloom, exposición), que se compilan durante el calentamiento: en S03 la cifra se queda corta. |
 | Carga de escena | `Escena3D.construir()` | Solo primitivas: sin GLB ni texturas. |
 | Comparación visual | Píxel a píxel, máximo de los canales RGB | Distinto si la diferencia es mayor que `umbral` (16/255). La escena falla si los píxeles distintos superan su `tolerancia` (en `escenas.js`: 0,4 % en S03 y 0,05 % en las demás). Los dos se cambian con `?umbral=` y `?tolerancia=`. |
@@ -101,7 +101,7 @@ CPU por fotograma y dibujos de cada pase de Lumbre en los fotogramas medidos (mi
 | | escena | 14,97 ms | 21,0 ms | 1.614 / 1.614 |
 
 - **Los picos de p99 de S03–S05 son las capturas de sondas de GI.** El pase `gi` tiene un p99 de entre 15,6 y 23,2 ms y llega a 647 dibujos; su media es de 1,3 a 3 ms. Ningún otro pase pasa de 1,8 ms de p99.
-- **En S06, la oclusión cuesta casi lo mismo que la escena:** 1.602 dibujos y 6,6 ms de CPU. Es el pase de normales de GTAO, que vuelve a dibujar cada malla.
+- **En S06, la oclusión cuesta casi lo mismo que la escena:** 1.602 dibujos y 6,6 ms de CPU. Es el pase de normales de GTAO, que vuelve a dibujar cada malla. Como la escena es estática, no hay sombras pendientes que se sumen a ese pase.
 - **El pase `reflejo` no dibujó nada** en los 60 fotogramas medidos de S03–S05, y `espejos` solo 6 dibujos como máximo en S05. No se ha investigado por qué: puede depender del intervalo de actualización o de que el reflejo se dibuje en otro sitio.
 
 ## Revisión cruzada
@@ -121,6 +121,12 @@ La hizo un agente distinto del autor, que leyó el código y ejecutó la baterí
 - los picos de p99 se atribuían a las sondas sin pruebas;
 - el objeto fuera de pantalla de S05 se daba por visible en un reflejo, y no lo es;
 - los «3 materiales» de S06 son en realidad 1.600.
+
+**Tercera revisión (F1-01, perfil por pase).** No encontró nada crítico. Corregido:
+- el comentario y el documento apuntaban las sombras a `escena`; con oclusión van a `ao`;
+- un fotograma que lanzaba una excepción dejaba sus pases en el siguiente; ahora `renderizar` cierra el fotograma en un `finally`;
+- con `autoReset = true` la diferencia salía mal; ahora no se mide;
+- `diagnostico()` devolvía el array interno; ahora devuelve una copia.
 
 ## Hallazgos
 

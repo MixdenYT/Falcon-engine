@@ -118,4 +118,11 @@ export const ESCENAS = {
     ]),
   },
   // S07 Native Runtime no es una escena de navegador: es pruebas/nativo-2d.test.js (Windows + compilador de Ara).
+
+  // Plantillas reales: el proyecto se crea en memoria como en el gestor y se mide su escena principal con su
+  // propia cámara, sin ejecutar scripts (solo el coste de dibujar lo que el usuario ve al abrirla).
+  P01: { nombre: 'Plantilla Shooter · Base abierta', tipo: '3d', plantilla: 'shooter_tercera', calidad: 'media', tolerancia: 0.0005 },
+  P02: { nombre: 'Plantilla Shooter · CQB', tipo: '3d', plantilla: 'shooter_primera', calidad: 'media', tolerancia: 0.0005 },
+  P03: { nombre: 'Plantilla Mazmorra 3D', tipo: '3d', plantilla: 'mazmorra', calidad: 'media', tolerancia: 0.0005 },
+  P04: { nombre: 'Plantilla Pruebas de iluminación', tipo: '3d', plantilla: 'pruebas_luz', calidad: 'media', tolerancia: 0.0005 },
 };

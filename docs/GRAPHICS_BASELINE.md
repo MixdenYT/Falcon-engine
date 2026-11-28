@@ -55,6 +55,22 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 | S06 | Stress Scene | Hecha | 1.600 mallas sueltas (cubos, esferas y cilindros) con 3 colores, que dan 1.600 materiales porque el motor crea uno por malla, 16 bombillas (2 con sombra); 30 fotogramas medidos. **Sin instancing, partículas 3D ni streaming**: no existen en el motor. |
 | S07 | Native Runtime | Bloqueada aquí | No es una escena de navegador. Ya existe: `pruebas/nativo-2d.test.js` compara, bit a bit y en cada paso, el estado del `.exe` nativo 2D con el de Falcon. Necesita Windows x64 y el compilador de Ara (`ARA_DIR` / `ARA`). En este contenedor Linux se salta. Faltan la comparación de comandos de dibujo y de capturas, que piden un runtime nativo que dibuje lo mismo que el editor. |
 
+## Plantillas reales (P01–P04)
+
+`P01`–`P04` crean en memoria el proyecto de una plantilla, como el gestor (`crearProyecto` con un sistema de archivos simulado), y miden su escena principal con su propia cámara. No ejecutan scripts: miden el coste de dibujar lo que se ve al abrirla. Si la cámara está a menos de 0,7 m de un personaje, su cuerpo pasa a la capa que la cámara no ve, como hace `Control3D` (si no, en primera persona se vería el interior de la cabeza). Capturas deterministas: 0 px en dos ejecuciones seguidas.
+
+| Plantilla | CPU media / p95 / p99 | Dibujos (último / máx.) | Triángulos | Pase más caro (CPU media / p99) | Sondas GI | Carga |
+|---|---|---|---|---|---|---|
+| P01 Shooter · Base abierta | 2,1 / 3,7 / 4,4 ms | 138 / 138 | 29.628 | `escena` 1,1 / 3,1 ms | — | 31 ms |
+| P02 Shooter · CQB | 2,9 / 5,2 / 7,1 ms | 218 / 218 | 114.338 | `ao` 1,3 / 4,4 ms; `escena` 1,2 / 4,8 ms | — | 1.147 ms (descarga los GLB) |
+| P03 Mazmorra 3D | 6,3 / 11,3 / 144,8 ms | 122 / 1.304 | 17.324 | `gi` 5,2 / 142,7 ms | 300 (`lista`) | 25 ms |
+| P04 Pruebas de iluminación | 14,5 / 28,2 / 172,7 ms | 1.531 / 1.865 | 4.566.547 | `gi` 12,8 / 168,6 ms | 1.324 (`calculando`) | 17 ms |
+
+- **Los shooters van holgados** (2–3 ms de CPU, ~200 dibujos). El instancing no haría nada aquí: confirma la decisión de aparcarlo.
+- **La GI es el coste dominante cuando está activa.** En P04 sigue calculando sondas tras 65 fotogramas y cuesta 12,8 ms de media y 26 ms en el p95, sobre SwiftShader. En GPU real el reparto será otro; hay que medirlo antes de tocar el presupuesto de GI.
+- **El tirón único al arrancar (hallazgo 6) crece con el contenido real:** 143 ms en P03 y 169 ms en P04, frente a ~20 ms en S03–S05, porque hay más materiales que recompilar cuando llega el primer reflejo. Con plantillas reales ya es un parón visible al empezar. Justifica retomar la precompilación de variantes que se descartó con escenas sintéticas.
+- No se miden S07 ni las plantillas 2D.
+
 ## Resultados medidos
 
 Equipo: contenedor Linux x64 (kernel 6.18), Intel Xeon a 2,10 GHz con 4 núcleos, Node v22.23.5, Chromium 158.0.8127.36 headless. GPU: `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)`, es decir, rasterizado por CPU. Resolución 384×216, DPR 1.

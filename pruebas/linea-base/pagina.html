@@ -63,6 +63,27 @@
       return { estado: fraccion <= tolerancia ? 'IGUAL' : 'DISTINTA', umbral, tolerancia, pixelesDistintos: distintos, fraccion: +fraccion.toFixed(6), difMedia: +(suma / (ancho * alto)).toFixed(4), difMax: max };
     }
 
+    // Crea el proyecto de una plantilla en memoria, como lo haría el gestor, y devuelve su escena principal.
+    // Los archivos generados se sirven como blobs; los que no están en memoria, desde el repositorio.
+    async function cargarPlantilla(id) {
+      const { crearProyecto } = await import('/src/motor/plantillas.js');
+      const archivos = new Map();
+      window.falcon = { fs: { existe: async () => false, crearCarpeta: async () => {}, escribir: async (ruta, datos) => { archivos.set(ruta.slice(3), datos); } } };
+      await crearProyecto('/p', 'Medida', id);
+      const leer = (rel) => { const d = archivos.get(rel); return typeof d === 'string' ? d : new TextDecoder().decode(d); };
+      const datos = JSON.parse(leer('proyecto.falcon'));
+      const importacion = JSON.parse(leer('.falcon/importacion.json') || '{}');
+      const escena = JSON.parse(leer(datos.escena_principal));
+      const urls = new Map();
+      const url = (rel) => {
+        if (!urls.has(rel)) { const d = archivos.get(rel); urls.set(rel, d == null ? '/' + rel : URL.createObjectURL(new Blob([d]))); }
+        return urls.get(rel);
+      };
+      // leerJSON: los .mat, .malla y demás que la escena referencia, de memoria o del repositorio.
+      const leerJSON = async (rel) => archivos.has(rel) ? JSON.parse(leer(rel)) : (await fetch('/' + rel)).json();
+      return { raiz: escena.raiz || escena, proyecto: { url, leerJSON, ajustesImportacion: (rel) => importacion[rel] || {} }, escena: datos.escena_principal };
+    }
+
     async function medir2D(lienzo) {
       const { Render2D, CacheImagenes } = await import('/src/motor/render2d.js');
       lienzo.width = ancho; lienzo.height = alto;
@@ -89,14 +110,16 @@
 
     async function medir3D(lienzo) {
       const { Escena3D, aplicarReflejos } = await import('/src/motor/escena3d.js');
-      const { Lumbre } = await import('/src/motor/lumbre.js');
+      const { Lumbre, CAPA_CUERPO } = await import('/src/motor/lumbre.js');
       const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true, preserveDrawingBuffer: true });
       renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.info.autoReset = false;
       const gl = renderer.getContext();
-      const escena = new Escena3D({ url: (ruta) => '/' + ruta, ajustesImportacion: () => ({}) });
-      const raiz = structuredClone(def.raiz);
+      const fuente = def.plantilla ? await cargarPlantilla(def.plantilla)
+        : { raiz: def.raiz, proyecto: { url: (ruta) => '/' + ruta, ajustesImportacion: () => ({}) } };
+      const escena = new Escena3D(fuente.proyecto);
+      const raiz = structuredClone(fuente.raiz);
       if (q.get('alterar')) raiz.hijos.find(n => n.tipo === 'Malla3D' && n.props.malla !== 'plano').props.color = '#2E86DE';
       const t0 = performance.now();
       await escena.construir(raiz);
@@ -109,8 +132,23 @@
       lumbre.configurar(r.calidad, escena.entornoProps);
       renderer.setPixelRatio(lumbre.pixelRatio());
       renderer.setSize(ancho, alto, false);
-      const cam = new THREE.PerspectiveCamera(def.camara.fov, ancho / alto, 0.1, 200);
-      cam.position.set(...def.camara.pos); cam.lookAt(...def.camara.mira);
+      // Escenas patrón: cámara fija. Plantillas: la cámara activa de la propia escena.
+      let cam = def.camara ? null : escena.camaraActiva()?.camara;
+      if (cam?.isPerspectiveCamera) {
+        cam.aspect = ancho / alto; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+        // Como Control3D: con la cámara a menos de 0,7 m de un personaje, su cuerpo va a una capa que la cámara
+        // no ve (sombras y espejos sí). Si no, en primera persona se ve el interior de la cabeza.
+        const ojo = cam.getWorldPosition(new THREE.Vector3());
+        for (const [id, o] of escena.objetos) {
+          const vis = escena.nodos.get(id)?.tipo === 'Personaje3D' && o.userData.visual;
+          if (vis && new THREE.Box3().setFromObject(vis).expandByScalar(0.7).containsPoint(ojo)) vis.traverse(x => x.layers.set(CAPA_CUERPO));
+        }
+      }
+      else {
+        if (!def.camara) throw new Error('La escena de la plantilla no tiene una Camara3D activa');
+        cam = new THREE.PerspectiveCamera(def.camara.fov, ancho / alto, 0.1, 200);
+        cam.position.set(...def.camara.pos); cam.lookAt(...def.camara.mira);
+      }
       // Compilación de shaders: CPU hasta que three.js entrega los programas (el driver puede seguir compilando).
       const tc = performance.now();
       renderer.compile(escena.scene, cam);

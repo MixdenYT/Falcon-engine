@@ -1,6 +1,7 @@
 // Escenas patrón de la línea base gráfica (GFX-00). Son datos: la página las monta con el código real
 // del motor (render2d.js, escena3d.js, lumbre.js). Todo es estático para que las capturas se repitan.
-// tolerancia: fracción máxima de píxeles distintos (ruido medido en 10 ejecuciones: S01/S02 0 px, S03 59–106 px; en 5: S04 1–6 px, S05/S06 0 px).
+// tolerancia: fracción máxima de píxeles distintos. Con la semilla fija de pagina.html todas dan 0 px entre ejecuciones;
+// 0,05 % solo cubre redondeos.
 // cuadros: fotogramas medidos (por defecto 60).
 
 const nodo = (id, tipo, props = {}, hijos = []) => ({ id, nombre: id, tipo, props, hijos, visible: true });
@@ -48,7 +49,7 @@ export const ESCENAS = {
     ]),
   },
   S03: {
-    nombre: 'Lumbre Interior', tipo: '3d', calidad: 'media', tolerancia: 0.004,
+    nombre: 'Lumbre Interior', tipo: '3d', calidad: 'media', tolerancia: 0.0005,
     camara: { pos: [0, 1.6, 3.6], mira: [0, 1.2, -1], fov: 60 },
     // Habitación cerrada con una ventana, una bombilla y un objeto rojo que debe teñir el suelo por GI.
     raiz: nodo('raiz', 'Escena', {}, [
@@ -117,4 +118,11 @@ export const ESCENAS = {
     ]),
   },
   // S07 Native Runtime no es una escena de navegador: es pruebas/nativo-2d.test.js (Windows + compilador de Ara).
+
+  // Plantillas reales: el proyecto se crea en memoria como en el gestor y se mide su escena principal con su
+  // propia cámara, sin ejecutar scripts (solo el coste de dibujar lo que el usuario ve al abrirla).
+  P01: { nombre: 'Plantilla Shooter · Base abierta', tipo: '3d', plantilla: 'shooter_tercera', calidad: 'media', tolerancia: 0.0005 },
+  P02: { nombre: 'Plantilla Shooter · CQB', tipo: '3d', plantilla: 'shooter_primera', calidad: 'media', tolerancia: 0.0005 },
+  P03: { nombre: 'Plantilla Mazmorra 3D', tipo: '3d', plantilla: 'mazmorra', calidad: 'media', tolerancia: 0.0005 },
+  P04: { nombre: 'Plantilla Pruebas de iluminación', tipo: '3d', plantilla: 'pruebas_luz', calidad: 'media', tolerancia: 0.0005 },
 };

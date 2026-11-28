@@ -95,6 +95,100 @@ export function leerEstadisticasRenderer(renderer) {
 }
 
 /**
+ * Coste por pase de un fotograma: tiempo de CPU y dibujos/triángulos de cada pase con nombre, y con `gpu = true`
+ * también tiempo de GPU (EXT_disjoint_timer_query_webgl2). Apagado no mide nada (una comparación por pase).
+ * Mide por diferencia, así que solo con `renderer.info.autoReset = false`.
+ * GPU: una consulta por pase, sin anidar (los pases van uno tras otro). El resultado llega unos fotogramas
+ * después: cada pase lleva el último valor resuelto (`gpuMs`, null mientras no hay ninguno), que es de un fotograma
+ * anterior. Para cifras exactas por fotograma, `resueltos` guarda { cuadro, nombre, ms } con el fotograma medido.
+ */
+export class PerfilPases {
+  constructor(renderer) {
+    this.r = renderer;
+    this.activo = false;
+    this.gpu = false;     // aparte de `activo`: mientras hay una consulta abierta, RelojGPU de Lumbre no mide
+    this.cuadroActual = [];
+    this.ultimo = null;   // pases del último fotograma cerrado con cerrarCuadro()
+    this.gpuUltimo = new Map();   // nombre → último tiempo de GPU resuelto (ms)
+    this.pendientes = [];         // [nombre, consulta, cuadro] aún sin resultado
+    this.resueltos = [];          // { cuadro, nombre, ms }; quien los use los vacía
+    this.cuadro = 0;              // número del fotograma en curso
+  }
+
+  medir(nombre, fn) {
+    // Con autoReset cada render() pone info a cero y la diferencia no vale: entonces no se mide.
+    const info = this.activo && this.r?.info?.autoReset === false && this.r.info.render;
+    if (!info) return fn();
+    const c0 = info.calls, t0 = info.triangles, ms0 = performance.now();
+    const consulta = this.empezarGPU();
+    try { return fn(); }
+    finally {
+      if (consulta) this.terminarGPU(nombre, consulta);
+      this.cuadroActual.push({ nombre, cpuMs: performance.now() - ms0, llamadasDibujo: info.calls - c0, triangulos: info.triangles - t0, gpuMs: this.gpuUltimo.get(nombre) ?? null });
+    }
+  }
+
+  extensionGPU() {
+    if (this._ext === undefined) {
+      const gl = this.r.getContext?.();
+      this._gl = gl;
+      this._ext = gl?.getExtension?.('EXT_disjoint_timer_query_webgl2') || null;
+    }
+    return this._ext;
+  }
+
+  empezarGPU() {
+    if (!this.gpu || globalThis.__falconConsultaGPU) return null;
+    const ext = this.extensionGPU();
+    if (!ext) return null;
+    const consulta = this._gl.createQuery();
+    if (!consulta) return null;   // contexto perdido: no se mide (y la bandera no se queda puesta)
+    this._gl.beginQuery(ext.TIME_ELAPSED_EXT, consulta);
+    globalThis.__falconConsultaGPU = true;
+    return consulta;
+  }
+
+  terminarGPU(nombre, consulta) {
+    this._gl.endQuery(this._ext.TIME_ELAPSED_EXT);
+    globalThis.__falconConsultaGPU = false;
+    this.pendientes.push([nombre, consulta, this.cuadro]);
+  }
+
+  /** Recoge los resultados de GPU ya disponibles, en orden. */
+  recogerGPU() {
+    const gl = this._gl;
+    if (!gl || !this.pendientes.length) return;
+    // GPU interrumpida (cambio de energía, otra aplicación…): leer el aviso lo borra, así que se descartan
+    // todas las consultas en vuelo, también las que aún no tienen resultado.
+    if (gl.getParameter(this._ext.GPU_DISJOINT_EXT)) { this.liberar(); return; }
+    while (this.pendientes.length && gl.getQueryParameter(this.pendientes[0][1], gl.QUERY_RESULT_AVAILABLE)) {
+      const [nombre, consulta, cuadro] = this.pendientes.shift();
+      const ms = gl.getQueryParameter(consulta, gl.QUERY_RESULT) / 1e6;
+      this.gpuUltimo.set(nombre, ms);
+      if (this.resueltos.length < 4096) this.resueltos.push({ cuadro, nombre, ms });
+      gl.deleteQuery(consulta);
+    }
+    // Si la GPU no contesta, no se acumulan consultas sin límite.
+    while (this.pendientes.length > 64) gl.deleteQuery(this.pendientes.shift()[1]);
+  }
+
+  /** Borra las consultas en vuelo (al destruir Lumbre o tras una interrupción de la GPU). */
+  liberar() {
+    for (const [, consulta] of this.pendientes) this._gl?.deleteQuery(consulta);
+    this.pendientes = [];
+  }
+
+  /** Cierra el fotograma: guarda sus pases en `ultimo` y los devuelve. */
+  cerrarCuadro() {
+    this.recogerGPU();
+    this.cuadro++;
+    this.ultimo = this.activo ? this.cuadroActual : null;
+    this.cuadroActual = [];
+    return this.ultimo;
+  }
+}
+
+/**
  * Ajusta la calidad automática con histéresis para evitar cambios constantes.
  * La recuperación nunca supera el nivel máximo observado al iniciar la medición.
  */

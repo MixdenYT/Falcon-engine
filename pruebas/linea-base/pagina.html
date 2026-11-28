@@ -22,6 +22,9 @@
     import * as THREE from 'three';
     import { ESCENAS } from './escenas.js';
 
+    // Semilla fija: GTAO genera su ruido con Math.random y, si no, cada captura sale distinta (~150 px en S06).
+    let semilla = 12345;
+    Math.random = () => ((semilla = (semilla * 1664525 + 1013904223) >>> 0) / 4294967296);
     const q = new URLSearchParams(location.search);
     const id = q.get('escena') || 'S02';
     const def = ESCENAS[id];
@@ -60,6 +63,27 @@
       return { estado: fraccion <= tolerancia ? 'IGUAL' : 'DISTINTA', umbral, tolerancia, pixelesDistintos: distintos, fraccion: +fraccion.toFixed(6), difMedia: +(suma / (ancho * alto)).toFixed(4), difMax: max };
     }
 
+    // Crea el proyecto de una plantilla en memoria, como lo haría el gestor, y devuelve su escena principal.
+    // Los archivos generados se sirven como blobs; los que no están en memoria, desde el repositorio.
+    async function cargarPlantilla(id) {
+      const { crearProyecto } = await import('/src/motor/plantillas.js');
+      const archivos = new Map();
+      window.falcon = { fs: { existe: async () => false, crearCarpeta: async () => {}, escribir: async (ruta, datos) => { archivos.set(ruta.slice(3), datos); } } };
+      await crearProyecto('/p', 'Medida', id);
+      const leer = (rel) => { const d = archivos.get(rel); return typeof d === 'string' ? d : new TextDecoder().decode(d); };
+      const datos = JSON.parse(leer('proyecto.falcon'));
+      const importacion = JSON.parse(leer('.falcon/importacion.json') || '{}');
+      const escena = JSON.parse(leer(datos.escena_principal));
+      const urls = new Map();
+      const url = (rel) => {
+        if (!urls.has(rel)) { const d = archivos.get(rel); urls.set(rel, d == null ? '/' + rel : URL.createObjectURL(new Blob([d]))); }
+        return urls.get(rel);
+      };
+      // leerJSON: los .mat, .malla y demás que la escena referencia, de memoria o del repositorio.
+      const leerJSON = async (rel) => archivos.has(rel) ? JSON.parse(leer(rel)) : (await fetch('/' + rel)).json();
+      return { raiz: escena.raiz || escena, proyecto: { url, leerJSON, ajustesImportacion: (rel) => importacion[rel] || {} }, escena: datos.escena_principal };
+    }
+
     async function medir2D(lienzo) {
       const { Render2D, CacheImagenes } = await import('/src/motor/render2d.js');
       lienzo.width = ancho; lienzo.height = alto;
@@ -85,68 +109,92 @@
     }
 
     async function medir3D(lienzo) {
-      const { Escena3D } = await import('/src/motor/escena3d.js');
-      const { Lumbre } = await import('/src/motor/lumbre.js');
+      const { Escena3D, aplicarReflejos } = await import('/src/motor/escena3d.js');
+      const { Lumbre, CAPA_CUERPO } = await import('/src/motor/lumbre.js');
       const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true, preserveDrawingBuffer: true });
       renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.info.autoReset = false;
       const gl = renderer.getContext();
-      const escena = new Escena3D({ url: (ruta) => '/' + ruta, ajustesImportacion: () => ({}) });
-      const raiz = structuredClone(def.raiz);
+      const fuente = def.plantilla ? await cargarPlantilla(def.plantilla)
+        : { raiz: def.raiz, proyecto: { url: (ruta) => '/' + ruta, ajustesImportacion: () => ({}) } };
+      const escena = new Escena3D(fuente.proyecto);
+      const raiz = structuredClone(fuente.raiz);
       if (q.get('alterar')) raiz.hijos.find(n => n.tipo === 'Malla3D' && n.props.malla !== 'plano').props.color = '#2E86DE';
       const t0 = performance.now();
       await escena.construir(raiz);
       r.cargaMs = +(performance.now() - t0).toFixed(3);
-      // Lumbre mide sus sondas con su propia consulta TIME_ELAPSED; dos consultas a la vez son INVALID_OPERATION.
-      globalThis.__falconPerfilGPU = true;
+      aplicarReflejos(renderer, escena.scene, 0.35);   // como Mundo3D.construir: entorno de reserva antes de Lumbre
       const lumbre = new Lumbre(renderer, escena, {});
+      lumbre.pases.activo = true;
+      const porPase = {};   // nombre → muestras de los fotogramas medidos
       r.calidad = q.get('calidad') || def.calidad;
       lumbre.configurar(r.calidad, escena.entornoProps);
       renderer.setPixelRatio(lumbre.pixelRatio());
       renderer.setSize(ancho, alto, false);
-      const cam = new THREE.PerspectiveCamera(def.camara.fov, ancho / alto, 0.1, 200);
-      cam.position.set(...def.camara.pos); cam.lookAt(...def.camara.mira);
+      // Escenas patrón: cámara fija. Plantillas: la cámara activa de la propia escena.
+      let cam = def.camara ? null : escena.camaraActiva()?.camara;
+      if (cam?.isPerspectiveCamera) {
+        cam.aspect = ancho / alto; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+        // Como Control3D: con la cámara a menos de 0,7 m de un personaje, su cuerpo va a una capa que la cámara
+        // no ve (sombras y espejos sí). Si no, en primera persona se ve el interior de la cabeza.
+        const ojo = cam.getWorldPosition(new THREE.Vector3());
+        for (const [id, o] of escena.objetos) {
+          const vis = escena.nodos.get(id)?.tipo === 'Personaje3D' && o.userData.visual;
+          if (vis && new THREE.Box3().setFromObject(vis).expandByScalar(0.7).containsPoint(ojo)) vis.traverse(x => x.layers.set(CAPA_CUERPO));
+        }
+      }
+      else {
+        if (!def.camara) throw new Error('La escena de la plantilla no tiene una Camara3D activa');
+        cam = new THREE.PerspectiveCamera(def.camara.fov, ancho / alto, 0.1, 200);
+        cam.position.set(...def.camara.pos); cam.lookAt(...def.camara.mira);
+      }
       // Compilación de shaders: CPU hasta que three.js entrega los programas (el driver puede seguir compilando).
       const tc = performance.now();
       renderer.compile(escena.scene, cam);
       r.compilacionShadersMs = +(performance.now() - tc).toFixed(3);
 
-      // Tiempo de GPU por fotograma solo si el contexto ofrece consultas de tiempo.
+      // Tiempo de GPU por pase (PerfilPases) si el contexto ofrece consultas de tiempo. No hay consulta por
+      // fotograma completo: se anidaría con las de los pases. La GPU del fotograma es la suma de sus pases.
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-      const consultas = [];
+      lumbre.pases.gpu = !!ext;
+      const pasesPorCuadro = [];
       const tiempos = [];
       let info = null, maxDibujos = 0, maxTriangulos = 0;
       for (let i = 0; i < calentamiento + cuadros; i++) {
         renderer.info.reset();
-        const medir = ext && i >= calentamiento;
-        let consulta;
-        if (medir) { consulta = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, consulta); }
         const t = performance.now();
         // Paso fijo: el reparto de trabajo de Lumbre depende de dt y debe repetirse igual.
         lumbre.actualizar(cam, 1 / 60, ancho, alto);
         lumbre.renderizar(cam, ancho, alto);
+        if (i >= calentamiento) { pasesPorCuadro.push({ cuadro: lumbre.pases.cuadro - 1, pases: (lumbre.pases.ultimo || []).length }); for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p); }
         const dt = performance.now() - t;
-        if (medir) { gl.endQuery(ext.TIME_ELAPSED_EXT); consultas.push(consulta); }
         if (i >= calentamiento) tiempos.push(dt);
         if (i >= calentamiento) { maxDibujos = Math.max(maxDibujos, renderer.info.render.calls); maxTriangulos = Math.max(maxTriangulos, renderer.info.render.triangles); }
         info = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points, lines: renderer.info.render.lines };
         await new Promise(requestAnimationFrame);
       }
       r.cpuMs = resumen(tiempos);
-      if (!ext) r.gpuMs = NO;
-      else {
-        // Espera a los resultados (máx. 2 s); las consultas sin resultado o con GPU_DISJOINT se cuentan como perdidas.
+      // GPU de cada fotograma medido = suma de los resultados de sus propios pases (PerfilPases los etiqueta con el
+      // fotograma). Se espera a los que faltan (máx. 2 s); un fotograma con algún pase sin resultado es «perdido».
+      const porNombre = {};
+      const gpuCuadro = new Map();
+      if (ext) {
         const limite = performance.now() + 2000;
-        while (performance.now() < limite && !gl.getQueryParameter(consultas.at(-1), gl.QUERY_RESULT_AVAILABLE)) await new Promise(requestAnimationFrame);
-        const disjunta = gl.getParameter(ext.GPU_DISJOINT_EXT);
-        const gpu = [];
-        for (const c of consultas) {
-          if (!disjunta && gl.getQueryParameter(c, gl.QUERY_RESULT_AVAILABLE)) gpu.push(gl.getQueryParameter(c, gl.QUERY_RESULT) / 1e6);
-          gl.deleteQuery(c);
+        while (lumbre.pases.pendientes.length && performance.now() < limite) { await new Promise(requestAnimationFrame); lumbre.pases.recogerGPU(); }
+        for (const { cuadro, nombre, ms } of lumbre.pases.resueltos) {
+          const c = gpuCuadro.get(cuadro) || { ms: 0, n: 0 };
+          c.ms += ms; c.n++; gpuCuadro.set(cuadro, c);
+          (porNombre[nombre] ||= new Map()).set(cuadro, ms);
         }
-        r.gpuMs = gpu.length ? { ...resumen(gpu), perdidas: consultas.length - gpu.length } : NO;
       }
+      const sumas = [];
+      let perdidos = 0;
+      for (const { cuadro, pases } of pasesPorCuadro) {
+        const c = gpuCuadro.get(cuadro);
+        if (pases && c && c.n === pases) sumas.push(c.ms); else perdidos++;
+      }
+      r.gpuMs = ext && sumas.length ? { ...resumen(sumas), perdidos, fuente: 'suma de pases' } : NO;
       let instancias = 0;
       escena.scene.traverse(o => { if (o.isInstancedMesh) instancias += o.count; });
       r.render = {
@@ -156,7 +204,18 @@
         geometrias: renderer.info.memory.geometries, texturas: renderer.info.memory.textures,
         programas: renderer.info.programs?.length ?? NO,
         memoriaGpuMB: NO,               // WebGL no informa de la memoria de vídeo.
-        porPase: NO,                    // No hay Render Graph: los pases de Lumbre no se miden por separado.
+        // Pases de Lumbre (PerfilPases): CPU, dibujos y GPU por pase (NO SOPORTADO sin consultas de tiempo).
+        porPase: Object.fromEntries(Object.entries(porPase).map(([n, xs]) => [n, {
+          fotogramas: xs.length,
+          cpuMs: resumen(xs.map(x => x.cpuMs)),
+          dibujosMedia: +(xs.reduce((a, x) => a + x.llamadasDibujo, 0) / xs.length).toFixed(1),
+          dibujosMax: Math.max(...xs.map(x => x.llamadasDibujo)),
+          gpuMs: (() => {
+            const medidos = new Set(pasesPorCuadro.map(f => f.cuadro));
+            const v = [...(porNombre[n] || new Map())].filter(([c]) => medidos.has(c)).map(([, ms]) => ms);
+            return v.length ? resumen(v) : NO;
+          })(),
+        }])),
       };
       r.lumbre = { estado: lumbre.estado, giDisponible: lumbre.giDisponible, usaGI: lumbre.usaGI, usaComposer: lumbre.usaComposer, sondas: lumbre.total, sombras: lumbre.stats.sombras, espejos: lumbre.stats.espejos, pixelRatio: lumbre.pixelRatio() };
       const dbg = gl.getExtension('WEBGL_debug_renderer_info');

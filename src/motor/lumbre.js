@@ -26,7 +26,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { restarCajas } from './huecos.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { INTENSIDAD_GI, ESPEJOS_ACTIVOS, AO_PANTALLA, prepararMaterial, prepararEspejo, ajustarSesgo } from './lumbre-parche.js';
-import { CALIDADES, soportaGI, leerEstadisticasRenderer } from './graficos.js';
+import { CALIDADES, soportaGI, leerEstadisticasRenderer, PerfilPases } from './graficos.js';
 import { ProxyCapturas, QUIETO } from './lumbre-proxy.js';
 
 // En la imagen final queda un poco de luz ambiental plana; el resto llega rebotada por las sondas.
@@ -79,6 +79,7 @@ export class Lumbre {
     this.stats = { sondas: 0, sombras: 0, espejos: 0 };
     this.activada = true;         // los ajustes del proyecto (o el jugador) pueden apagar Lumbre
     this.reloj = new RelojGPU(renderer);
+    this.pases = new PerfilPases(renderer);   // coste por pase; se enciende con pases.activo
     this.factorGI = 1;
   }
 
@@ -157,6 +158,7 @@ export class Lumbre {
       espejos: this.stats.espejos,
       msSondaCPU: Number.isFinite(this._msSonda) ? this._msSonda : null,
       msSondaGPU: Number.isFinite(this._msSondaGPU) ? this._msSondaGPU : null,
+      pases: this.pases.ultimo && this.pases.ultimo.map(p => ({ ...p })),   // null si el perfil está apagado
     };
   }
 
@@ -299,7 +301,9 @@ export class Lumbre {
 
   // El sol cubre con su sombra una zona limitada (±22 m). Para que los personajes tengan sombra
   // estén donde estén, esa zona sigue a la cámara sin cambiar la dirección de la luz.
-  seguirSombras(camara) {
+  // conRegistro: usar las luces de recogerEscena (cada 30 fotogramas) en vez de recorrer toda la escena.
+  // shortcut: una luz direccional que un script añade tarda hasta 30 fotogramas en seguir a la cámara.
+  seguirSombras(camara, conRegistro = false) {
     if (!camara) return;
     camara.getWorldPosition(_c);
     _rot.extractRotation(camara.matrixWorld);
@@ -307,7 +311,7 @@ export class Lumbre {
     _mira.y = 0;
     if (_mira.lengthSq() > 1e-6) _mira.normalize().multiplyScalar(10);
     const foco = _c.add(_mira);
-    this.scene.traverse((l) => {
+    const seguir = (l) => {
       if (!l.isDirectionalLight || !l.castShadow || !l.parent) return;
       const grupo = l.parent;
       grupo.updateWorldMatrix(true, false);
@@ -333,7 +337,9 @@ export class Lumbre {
         l.target.updateMatrixWorld();
       }
       if (l.shadow.camera.far !== 100) { l.shadow.camera.far = 100; l.shadow.camera.updateProjectionMatrix(); }
-    });
+    };
+    if (conRegistro) for (const l of this.luces.keys()) seguir(l);
+    else this.scene.traverse(seguir);
   }
 
   // Cada mapa de sombra se redibuja solo si hace falta:
@@ -1067,6 +1073,7 @@ export class Lumbre {
     const m = original.clone();
     delete m.userData.lumbre;
     delete m.userData.espejoListo;
+    delete m.userData.comun;   // el espejo ya es material propio: materialPropio() no debe clonarlo otra vez
     o.material = m;
     return original;
   }
@@ -1338,7 +1345,8 @@ export class Lumbre {
     // Cada medio segundo se revisan luces, mallas y espejos (por si un script añade o quita alguno).
     if (this.cuadro % 30 === 0) { this.recogerEscena(); this.ajustarSombras(); this.asegurarEspejos(); }
     this.scene.updateMatrixWorld();
-    this.seguirSombras(camara);
+    this._matricesCuadro = this.cuadro;
+    this.seguirSombras(camara, true);
     const mov = this.detectarMovimiento();
     if (this.usaGI && this.rejillas.length) for (let i = 0; i < mov.estaticos.length; i++) this.ensuciarCaja(mov.estaticos[i], 0.5);
     const cambioLuz = this.usaGI && this.rejillas.length ? this.detectarCambiosLuz() : false;
@@ -1399,26 +1407,37 @@ export class Lumbre {
     const aplazadas = [];
     for (const l of this.luces.keys()) if (l.shadow && l.shadow.needsUpdate) { l.shadow.needsUpdate = false; aplazadas.push(l); }
     try {
-      if (this.usaGI) this.actualizarGI(camara || this.scene, ocultar, restaurar, dt);
-      if (this.usaReflejos && camara && this._dibujada) this.actualizarReflejo(camara, dt, ocultar, restaurar, cambioLuz || this._forzar);
-      if (camara && this._dibujada) this.actualizarEspejos(camara, dt, ancho, alto, () => ocultar(false), restaurar, hayCambios);
+      const P = this.pases;
+      if (this.usaGI) P.medir('gi', () => this.actualizarGI(camara || this.scene, ocultar, restaurar, dt));
+      if (this.usaReflejos && camara && this._dibujada) P.medir('reflejo', () => this.actualizarReflejo(camara, dt, ocultar, restaurar, cambioLuz || this._forzar));
+      if (camara && this._dibujada) P.medir('espejos', () => this.actualizarEspejos(camara, dt, ancho, alto, () => ocultar(false), restaurar, hayCambios));
     } finally {
       for (const l of aplazadas) l.shadow.needsUpdate = true;
     }
-    this.actualizarExposicion(dt);
+    this.pases.medir('exposicion', () => this.actualizarExposicion(dt));
     this._forzar = false;
   }
 
   /** Dibuja la escena con los efectos activos. */
   renderizar(camara, ancho, alto) {
+    // Las matrices se calculan una vez por fotograma: si no, cada render() de la escena (GTAO y escena) las rehace.
+    if (this._matricesCuadro !== this.cuadro) this.scene.updateMatrixWorld();
+    const auto = this.scene.matrixWorldAutoUpdate;
+    this.scene.matrixWorldAutoUpdate = false;
+    // Las sombras pendientes las dibuja three.js en el primer render del fotograma: «ao» si hay oclusión, si no «escena».
+    try { this.renderizarPases(camara, ancho, alto); }
+    finally { this.scene.matrixWorldAutoUpdate = auto; this.pases.cerrarCuadro(); }
+  }
+
+  renderizarPases(camara, ancho, alto) {
     this._dibujada = true;
-    if (!this.usaComposer) { this.r.render(this.scene, camara); return; }
+    if (!this.usaComposer) { this.pases.medir('escena', () => this.r.render(this.scene, camara)); return; }
     this.asegurarComposer(ancho, alto, camara);
     this.pasoRender.camera = camara;
     const ao = this.pasoAO && this.ent.oclusion !== false;
     if (ao) {
       this.pasoAO.camera = camara;
-      this.pasoAO.render(this.r, null, null);
+      this.pases.medir('ao', () => this.pasoAO.render(this.r, null, null));
       const rt = this.composer.renderTarget1;
       AO_PANTALLA.textura.value = this.pasoAO.pdRenderTarget.texture;
       AO_PANTALLA.inv.value.set(1 / rt.width, 1 / rt.height);
@@ -1429,7 +1448,7 @@ export class Lumbre {
       this.pasoBloom.strength = this.ent.intensidad_resplandor ?? 0.5;
     }
     this.pasoExposicion.enabled = this.usaExposicionAuto;
-    try { this.composer.render(); }
+    try { this.pases.medir('escena', () => this.composer.render()); }
     finally { AO_PANTALLA.intensidad.value = 0; }
   }
 
@@ -1445,6 +1464,7 @@ export class Lumbre {
   }
 
   destruir() {
+    this.pases.liberar();
     this.quitarRejillas();
     this.quitarReflejo();
     this.quitarComposer();
@@ -1529,7 +1549,8 @@ class RelojGPU {
   }
 
   empezar() {
-    if (!this.ext || this.activa || this.pendientes.length > 8 || globalThis.__falconPerfilGPU) return false;
+    // __falconConsultaGPU: hay una consulta de PerfilPases abierta y dos TIME_ELAPSED no pueden anidarse.
+    if (!this.ext || this.activa || this.pendientes.length > 8 || globalThis.__falconPerfilGPU || globalThis.__falconConsultaGPU) return false;
     this.revisar();
     this.activa = this.gl.createQuery();
     this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, this.activa);

@@ -69,10 +69,11 @@ await mkdir(salida, { recursive: true });
 try {
   for (const id of lista) {
     const r = await ejecutar(id);
-    const png = Buffer.from(r.captura.split(',')[1], 'base64');
+    // Si la escena falló antes de capturar no hay imagen: se anota como fallo y se sigue con las demás.
+    const png = r.captura ? Buffer.from(r.captura.split(',')[1], 'base64') : null;
     delete r.captura;
-    await writeFile(join(salida, `${id}.png`), png);
-    const bien = r.ok && !r.errores.length && (actualizar || r.comparacion?.estado === 'IGUAL');
+    if (png) await writeFile(join(salida, `${id}.png`), png);
+    const bien = !!png && r.ok && !r.errores.length && (actualizar || r.comparacion?.estado === 'IGUAL');
     // Una escena con errores no se convierte en referencia.
     if (actualizar && bien) await writeFile(join(carpeta, 'referencias', `${id}.png`), png);
     if (!bien) fallidas++;

@@ -1,5 +1,5 @@
 // Parte 3D del mundo en ejecución: three.js, física sencilla con cajas y personajes.
-import { Escena3D, THREE, aplicarTransformacion, aplicarReflejos } from './escena3d.js';
+import { Escena3D, THREE, aplicarTransformacion, aplicarReflejos, materialPropio } from './escena3d.js';
 import { RECORTABLES, restarCajas, solapan } from './huecos.js';
 import { Lumbre } from './lumbre.js';
 import { Controles3D } from './control3d.js';
@@ -564,7 +564,7 @@ export class Mundo3D {
         if (n._colorPrev !== p.color) { l.color.set(p.color); n._colorPrev = p.color; }
       } else if (n.tipo === 'Malla3D' && n._colorPrev !== n.props.color) {
         const malla = o.userData.malla;
-        if (n._colorPrev !== undefined && malla && malla.isMesh && !malla.userData.hueco && !n.props.material) malla.material.color.set(n.props.color);
+        if (n._colorPrev !== undefined && malla && malla.isMesh && !malla.userData.hueco && !n.props.material) materialPropio(malla).color.set(n.props.color);
         n._colorPrev = n.props.color;
       }
       if (n.tipo === 'Entorno') {

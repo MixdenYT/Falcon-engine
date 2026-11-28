@@ -1,6 +1,6 @@
 // Construcción de escenas 3D con three.js, compartida por el editor y el juego.
 import * as THREE from 'three';
-import { ajustarSesgo } from './lumbre-parche.js';
+import { ajustarSesgo, prepararMaterial } from './lumbre-parche.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Animador3D, clonarRig, aplicarRecorteUV, normalizarRig } from './animacion3d.js';
@@ -178,6 +178,19 @@ function disponerRecursos(recursos) {
   for (const textura of recursos.texturas) textura.dispose();
 }
 
+/** Da a la malla su propio material si compartía uno común, para poder cambiarlo sin tocar las demás. */
+export function materialPropio(malla) {
+  const m = malla.material;
+  if (!m?.userData?.comun) return m;
+  const copia = m.clone();
+  delete copia.userData.comun;
+  // clone() copia userData pero no el parche de Lumbre (onBeforeCompile): se vuelve a aplicar.
+  delete copia.userData.lumbre;
+  if (m.userData.lumbre) prepararMaterial(copia);
+  malla.material = copia;
+  return copia;
+}
+
 export function aplicarTransformacion(obj, props) {
   const p = props.posicion || [0, 0, 0], r = props.rotacion || [0, 0, 0], e = props.escala || [1, 1, 1];
   obj.position.set(p[0] || 0, p[1] || 0, p[2] || 0);
@@ -290,6 +303,9 @@ export class Escena3D {
     recolectarRecursos([...this.objetos.values(), ...this.raicesRetiradas, this.scene], recursos);
     if (this.fondoTex) recursos.texturas.add(this.fondoTex);
     if (this.matHueco) recursos.materiales.add(this.matHueco);
+    // Los comunes que ya ninguna malla usa (separadas con materialPropio) no aparecen al recorrer la escena.
+    for (const m of this.materialesComunes?.values() || []) recursos.materiales.add(m);
+    this.materialesComunes?.clear();
 
     const promesasMateriales = [...this.materiales.values()];
     const promesasModelos = [...this.modelos.values()];
@@ -346,7 +362,7 @@ export class Escena3D {
   }
 
   atenuar(obj) {
-    obj.traverse(o => { if (o.material && !o.userData.atenuado) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.3; o.userData.atenuado = true; } });
+    obj.traverse(o => { if (o.material && !o.userData.atenuado) { o.material = o.material.clone(); delete o.material.userData.comun; o.material.transparent = true; o.material.opacity = 0.3; o.userData.atenuado = true; } });
   }
 
   async crearObjeto(n) {
@@ -538,7 +554,18 @@ export class Escena3D {
   async materialNodo(n) {
     const p = n.props;
     if (p.material) return this.material(p.material);
-    return new THREE.MeshStandardMaterial({ color: new THREE.Color(p.color || '#8A8F8C'), roughness: p.rugosidad ?? 0.7, metalness: p.metalico ?? 0 });
+    // Las mallas con el mismo color, rugosidad y metálico comparten material (menos cambios de estado al dibujar).
+    // Quien vaya a modificar el material de una malla debe llamar antes a materialPropio().
+    const color = p.color || '#8A8F8C', rugosidad = p.rugosidad ?? 0.7, metalico = p.metalico ?? 0;
+    const clave = `${color}|${rugosidad}|${metalico}`;
+    this.materialesComunes ||= new Map();
+    let m = this.materialesComunes.get(clave);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: rugosidad, metalness: metalico });
+      m.userData.comun = true;
+      this.materialesComunes.set(clave, m);
+    }
+    return m;
   }
 
   // Ajusta las texturas de una forma básica a su escala; se llama al crearla y cada vez que cambia
@@ -637,6 +664,7 @@ export class Escena3D {
       if (['malla', 'material', 'reflejo', 'modo'].includes(clave)) return this.reconstruir(n);
       if (clave === 'escala' || clave === 'escala_textura') { this.ajustarRepeticion(n, malla); this.alCambiar(); return; }
       if (['color', 'rugosidad', 'metalico'].includes(clave) && malla && malla.isMesh && !malla.userData.hueco && !p.material && PRIMITIVAS.includes(p.malla)) {
+        materialPropio(malla);
         malla.material.color.set(p.color); malla.material.roughness = p.rugosidad; malla.material.metalness = p.metalico;
       }
       if (clave === 'sombras') obj.traverse(o => { if (o.isMesh) o.castShadow = !!p.sombras; });

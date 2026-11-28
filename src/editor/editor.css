@@ -515,6 +515,9 @@
 .rend-metrica span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-2); font-size: 11px; }
 .rend-metrica b { flex: none; font: 700 13px var(--mono); color: var(--texto); font-variant-numeric: tabular-nums; }
 .rend-metrica:first-child b { color: var(--verde); }
+.rend-ancha { grid-column: 1 / -1; }
+.rend-ancha b { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; font-size: 12px; }
+.rend-ancha b i { font-style: normal; color: var(--texto-2); }
 .rend-pie { margin-top: 6px; color: var(--texto-3); font-size: 10px; line-height: 1.3; }
 @media (max-width: 900px) {
   .rend-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

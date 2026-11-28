@@ -120,6 +120,18 @@ CPU por fotograma y dibujos de cada pase de Lumbre en los fotogramas medidos (mi
 
 S01–S05 no cambian (todas dan IGUAL). `ao` no mejora porque GTAO ya dibuja con un único material de normales; para bajarlo hace falta instancing.
 
+### F2-02: matrices una vez por fotograma
+
+**Medido antes de cambiar** (S06, perfil temporal de los pasos de `actualizar`):
+- `scene.updateMatrixWorld()`: 1,1 ms, y three.js lo repetía en cada `render()` de la escena (GTAO y escena);
+- `seguirSombras`: 0,64 ms, por recorrer toda la escena para encontrar las luces direccionales;
+- detección de movimiento: 0,59 ms;
+- el resto, menos de 0,05 ms.
+
+**Cambio.** `renderizar` reutiliza las matrices que `actualizar` calculó en el mismo fotograma y apaga `scene.matrixWorldAutoUpdate` mientras dibuja sus pases. `seguirSombras` usa la lista de luces de Lumbre, que se refresca cada 30 fotogramas, en lugar de recorrer la escena; el editor, que lo llama por separado, sigue recorriéndola.
+
+**A/B intercalado** (S06, 4 pares, mismo equipo): CPU media de 16,19 ms antes a 14,84 ms después (−1,35 ms, −8 %). El código nuevo ganó en los 4 pares. Capturas de S01–S06 iguales. Sin A/B, el ruido entre ejecuciones (±2 ms) tapa esta mejora.
+
 ## Revisión cruzada
 
 La hizo un agente distinto del autor, que leyó el código y ejecutó la batería. No encontró nada crítico en SwiftShader. Hallazgos y qué se hizo:

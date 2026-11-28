@@ -301,7 +301,9 @@ export class Lumbre {
 
   // El sol cubre con su sombra una zona limitada (±22 m). Para que los personajes tengan sombra
   // estén donde estén, esa zona sigue a la cámara sin cambiar la dirección de la luz.
-  seguirSombras(camara) {
+  // conRegistro: usar las luces de recogerEscena (cada 30 fotogramas) en vez de recorrer toda la escena.
+  // shortcut: una luz direccional que un script añade tarda hasta 30 fotogramas en seguir a la cámara.
+  seguirSombras(camara, conRegistro = false) {
     if (!camara) return;
     camara.getWorldPosition(_c);
     _rot.extractRotation(camara.matrixWorld);
@@ -309,7 +311,7 @@ export class Lumbre {
     _mira.y = 0;
     if (_mira.lengthSq() > 1e-6) _mira.normalize().multiplyScalar(10);
     const foco = _c.add(_mira);
-    this.scene.traverse((l) => {
+    const seguir = (l) => {
       if (!l.isDirectionalLight || !l.castShadow || !l.parent) return;
       const grupo = l.parent;
       grupo.updateWorldMatrix(true, false);
@@ -335,7 +337,9 @@ export class Lumbre {
         l.target.updateMatrixWorld();
       }
       if (l.shadow.camera.far !== 100) { l.shadow.camera.far = 100; l.shadow.camera.updateProjectionMatrix(); }
-    });
+    };
+    if (conRegistro) for (const l of this.luces.keys()) seguir(l);
+    else this.scene.traverse(seguir);
   }
 
   // Cada mapa de sombra se redibuja solo si hace falta:
@@ -1341,7 +1345,8 @@ export class Lumbre {
     // Cada medio segundo se revisan luces, mallas y espejos (por si un script añade o quita alguno).
     if (this.cuadro % 30 === 0) { this.recogerEscena(); this.ajustarSombras(); this.asegurarEspejos(); }
     this.scene.updateMatrixWorld();
-    this.seguirSombras(camara);
+    this._matricesCuadro = this.cuadro;
+    this.seguirSombras(camara, true);
     const mov = this.detectarMovimiento();
     if (this.usaGI && this.rejillas.length) for (let i = 0; i < mov.estaticos.length; i++) this.ensuciarCaja(mov.estaticos[i], 0.5);
     const cambioLuz = this.usaGI && this.rejillas.length ? this.detectarCambiosLuz() : false;
@@ -1415,9 +1420,13 @@ export class Lumbre {
 
   /** Dibuja la escena con los efectos activos. */
   renderizar(camara, ancho, alto) {
+    // Las matrices se calculan una vez por fotograma: si no, cada render() de la escena (GTAO y escena) las rehace.
+    if (this._matricesCuadro !== this.cuadro) this.scene.updateMatrixWorld();
+    const auto = this.scene.matrixWorldAutoUpdate;
+    this.scene.matrixWorldAutoUpdate = false;
     // Las sombras pendientes las dibuja three.js en el primer render del fotograma: «ao» si hay oclusión, si no «escena».
     try { this.renderizarPases(camara, ancho, alto); }
-    finally { this.pases.cerrarCuadro(); }
+    finally { this.scene.matrixWorldAutoUpdate = auto; this.pases.cerrarCuadro(); }
   }
 
   renderizarPases(camara, ancho, alto) {

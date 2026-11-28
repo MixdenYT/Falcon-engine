@@ -259,8 +259,7 @@ export class Controles3D {
     if (this.d3.errorAra()) return false;
 
     this.jugador = n;
-    this._modo = n.props.controles;
-    this.primeraPersona = fp;
+    this._modo = n.props.controles;   // primeraPersona es un getter que ya se deriva de this.jugador
     this.yaw = A.yaw(); this.pitch = A.pitch();
     this.dist = A.distancia(); this.distActual = A.distanciaActual(); this.zoom = A.zoom();
     this.pivote.set(A.pivoteX(), A.pivoteY(), A.pivoteZ());

@@ -309,9 +309,12 @@ export class Mundo3D {
       n.enTecho = false;
       n._contactosSolidos = new Set();
       const usoAra = this.resolverFisicaPersonajeAra(n, pos, dt, escalaG, nodos, solidos);
+      // Velocidad pedida (andar + empuje): mueve en la rama JS y orienta el cuerpo en las dos. Con Ara, el empuje
+      // ya vuelve amortiguado del núcleo, así que da lo mismo que la rama JS.
+      let vx = n.mueveX + (n.empX || 0), vz = n.mueveZ + (n.empZ || 0);
       if (!usoAra) {
         n.empX *= Math.pow(0.05, dt); n.empZ *= Math.pow(0.05, dt);
-        const vx = n.mueveX + n.empX, vz = n.mueveZ + n.empZ;
+        vx = n.mueveX + n.empX; vz = n.mueveZ + n.empZ;
         const moverEje = (i, d) => {
           if (!d) return;
           pos[i] += d;

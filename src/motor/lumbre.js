@@ -26,7 +26,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { restarCajas } from './huecos.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { INTENSIDAD_GI, ESPEJOS_ACTIVOS, AO_PANTALLA, prepararMaterial, prepararEspejo, ajustarSesgo } from './lumbre-parche.js';
-import { CALIDADES, soportaGI, leerEstadisticasRenderer } from './graficos.js';
+import { CALIDADES, soportaGI, leerEstadisticasRenderer, PerfilPases } from './graficos.js';
 import { ProxyCapturas, QUIETO } from './lumbre-proxy.js';
 
 // En la imagen final queda un poco de luz ambiental plana; el resto llega rebotada por las sondas.
@@ -79,6 +79,7 @@ export class Lumbre {
     this.stats = { sondas: 0, sombras: 0, espejos: 0 };
     this.activada = true;         // los ajustes del proyecto (o el jugador) pueden apagar Lumbre
     this.reloj = new RelojGPU(renderer);
+    this.pases = new PerfilPases(renderer);   // coste por pase; se enciende con pases.activo
     this.factorGI = 1;
   }
 
@@ -157,6 +158,7 @@ export class Lumbre {
       espejos: this.stats.espejos,
       msSondaCPU: Number.isFinite(this._msSonda) ? this._msSonda : null,
       msSondaGPU: Number.isFinite(this._msSondaGPU) ? this._msSondaGPU : null,
+      pases: this.pases.ultimo,   // null si el perfil de pases está apagado
     };
   }
 
@@ -1399,26 +1401,28 @@ export class Lumbre {
     const aplazadas = [];
     for (const l of this.luces.keys()) if (l.shadow && l.shadow.needsUpdate) { l.shadow.needsUpdate = false; aplazadas.push(l); }
     try {
-      if (this.usaGI) this.actualizarGI(camara || this.scene, ocultar, restaurar, dt);
-      if (this.usaReflejos && camara && this._dibujada) this.actualizarReflejo(camara, dt, ocultar, restaurar, cambioLuz || this._forzar);
-      if (camara && this._dibujada) this.actualizarEspejos(camara, dt, ancho, alto, () => ocultar(false), restaurar, hayCambios);
+      const P = this.pases;
+      if (this.usaGI) P.medir('gi', () => this.actualizarGI(camara || this.scene, ocultar, restaurar, dt));
+      if (this.usaReflejos && camara && this._dibujada) P.medir('reflejo', () => this.actualizarReflejo(camara, dt, ocultar, restaurar, cambioLuz || this._forzar));
+      if (camara && this._dibujada) P.medir('espejos', () => this.actualizarEspejos(camara, dt, ancho, alto, () => ocultar(false), restaurar, hayCambios));
     } finally {
       for (const l of aplazadas) l.shadow.needsUpdate = true;
     }
-    this.actualizarExposicion(dt);
+    this.pases.medir('exposicion', () => this.actualizarExposicion(dt));
     this._forzar = false;
   }
 
   /** Dibuja la escena con los efectos activos. */
   renderizar(camara, ancho, alto) {
     this._dibujada = true;
-    if (!this.usaComposer) { this.r.render(this.scene, camara); return; }
+    // «escena» incluye los mapas de sombra: three.js los dibuja dentro del primer render del fotograma.
+    if (!this.usaComposer) { this.pases.medir('escena', () => this.r.render(this.scene, camara)); this.pases.cerrarCuadro(); return; }
     this.asegurarComposer(ancho, alto, camara);
     this.pasoRender.camera = camara;
     const ao = this.pasoAO && this.ent.oclusion !== false;
     if (ao) {
       this.pasoAO.camera = camara;
-      this.pasoAO.render(this.r, null, null);
+      this.pases.medir('ao', () => this.pasoAO.render(this.r, null, null));
       const rt = this.composer.renderTarget1;
       AO_PANTALLA.textura.value = this.pasoAO.pdRenderTarget.texture;
       AO_PANTALLA.inv.value.set(1 / rt.width, 1 / rt.height);
@@ -1429,8 +1433,8 @@ export class Lumbre {
       this.pasoBloom.strength = this.ent.intensidad_resplandor ?? 0.5;
     }
     this.pasoExposicion.enabled = this.usaExposicionAuto;
-    try { this.composer.render(); }
-    finally { AO_PANTALLA.intensidad.value = 0; }
+    try { this.pases.medir('escena', () => this.composer.render()); }
+    finally { AO_PANTALLA.intensidad.value = 0; this.pases.cerrarCuadro(); }
   }
 
   descripcion() {

@@ -34,7 +34,7 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 | Instancias | Suma de `count` de cada `InstancedMesh`. | El motor no usa instancing: 0 es el valor real. |
 | Geometrías, texturas, programas | `renderer.info.memory`, `renderer.info.programs` | Recuentos, no bytes. |
 | Memoria GPU en MB | — | **NO SOPORTADO**: WebGL no la expone. |
-| Coste por pase | — | **NO SOPORTADO**: no hay Render Graph. Lumbre solo mide sus sondas (`RelojGPU`). |
+| Coste por pase | `PerfilPases` de `graficos.js`, que se enciende con `lumbre.pases.activo` | Pases de Lumbre: `gi`, `reflejo`, `espejos`, `exposicion`, `ao` y `escena`. Para cada uno, CPU por fotograma (media, p95, p99) y dibujos (media y máximo), medidos por diferencia de `renderer.info`. `escena` incluye los mapas de sombra, porque three.js los dibuja dentro del `render()`. GPU por pase: **NO SOPORTADO** todavía. |
 | Compilación de shaders | `renderer.compile()` antes del primer fotograma | Tiempo de CPU hasta que three.js entrega los programas. El driver puede seguir compilando después. No incluye los pases del composer (GTAO, bloom, exposición), que se compilan durante el calentamiento: en S03 la cifra se queda corta. |
 | Carga de escena | `Escena3D.construir()` | Solo primitivas: sin GLB ni texturas. |
 | Comparación visual | Píxel a píxel, máximo de los canales RGB | Distinto si la diferencia es mayor que `umbral` (16/255). La escena falla si los píxeles distintos superan su `tolerancia` (en `escenas.js`: 0,4 % en S03 y 0,05 % en las demás). Los dos se cambian con `?umbral=` y `?tolerancia=`. |
@@ -76,10 +76,33 @@ Equipo: contenedor Linux x64 (kernel 6.18), Intel Xeon a 2,10 GHz con 4 núcleos
 
 Las cifras de CPU varían de una ejecución a otra; en S04, por ejemplo, la media fue de 3,8 a 4,1 ms.
 
-- **S03–S05.** Lumbre queda en `lista` con GI: 48 sondas en S03, 578 en S04 y 108 en S05. El p99 de entre 17 y 25 ms es un fotograma alto que se repite en cada ejecución. En esos fotogramas el número de dibujos llega a 198, 707 y 351, frente a 34, 95 y 91 de un fotograma normal. Pueden ser capturas de sondas, la sonda de reflejo, los espejos o la revisión de la escena cada 60 fotogramas (`lumbre.js`, `actualizar`). Sin medida por pase, no se sabe cuál.
+- **S03–S05.** Lumbre queda en `lista` con GI: 48 sondas en S03, 578 en S04 y 108 en S05. El p99 de entre 17 y 25 ms es un fotograma alto que se repite en cada ejecución. En esos fotogramas el número de dibujos llega a 198, 707 y 351, frente a 34, 95 y 91 de un fotograma normal. Con la medida por pase se sabe que son las **capturas de sondas de GI** (ver «Coste por pase»).
 - **S06.** Sin GI (`usaGI` falso, porque el Entorno no la pide), así que el coste es de la geometría: 1.600 mallas dan 3.216 dibujos. Cada malla se dibuja dos veces: en la escena y en el pase de normales de GTAO, que vuelve a dibujarla entera (1.601 + 1.601 + posproceso). Como la escena es estática, la sombra no se redibuja en los fotogramas medidos. Con 25 ms de CPU por fotograma, esta escena ya baja de 60 FPS solo con el envío de comandos.
 - **GPU.** SwiftShader no ofrece `EXT_disjoint_timer_query_webgl2`, así que el tiempo de GPU queda NO SOPORTADO. Con `LINEA_BASE_GPU=1` y una GPU que la ofrezca se mide. La página activa `__falconPerfilGPU` para que el `RelojGPU` de Lumbre no abra una consulta dentro de la suya. Las consultas sin resultado se cuentan en `gpuMs.perdidas`. **Esa ruta no se ha ejecutado: aquí no hay GPU real.**
 - **Interpretación.** Estas cifras son la referencia de este entorno de CI. **No** son presupuestos ni indican rendimiento en GPU de usuario. En 3D, el trabajo de dibujo real se cuenta en la GPU (aquí, en la CPU vía SwiftShader), no en «CPU por fotograma».
+
+### Coste por pase (F1-01)
+
+CPU por fotograma y dibujos de cada pase de Lumbre en los fotogramas medidos (misma máquina, SwiftShader). Los pases con 0 dibujos y menos de 0,05 ms de media no se muestran.
+
+| Escena | Pase | CPU media | CPU p99 | Dibujos media / máx. |
+|---|---|---|---|---|
+| S02 (`baja`) | escena | 0,43 ms | 4,3 ms | 10 / 10 |
+| S03 (`media`) | gi | 1,29 ms | 19,1 ms | 45,8 / 139 |
+| | ao | 0,24 ms | 0,7 ms | 11 / 11 |
+| | escena | 0,44 ms | 1,6 ms | 23 / 23 |
+| S04 (`media`) | gi | 3,05 ms | 23,2 ms | 181,9 / 647 |
+| | ao | 0,23 ms | 0,5 ms | 24 / 24 |
+| | escena | 0,54 ms | 1,7 ms | 36 / 36 |
+| S05 (`media`) | gi | 1,56 ms | 15,6 ms | 71,8 / 332 |
+| | ao | 0,19 ms | 0,9 ms | 9 / 9 |
+| | escena | 0,39 ms | 1,8 ms | 21 / 21 |
+| S06 (`media`) | ao | 6,64 ms | 10,9 ms | 1.602 / 1.602 |
+| | escena | 14,97 ms | 21,0 ms | 1.614 / 1.614 |
+
+- **Los picos de p99 de S03–S05 son las capturas de sondas de GI.** El pase `gi` tiene un p99 de entre 15,6 y 23,2 ms y llega a 647 dibujos; su media es de 1,3 a 3 ms. Ningún otro pase pasa de 1,8 ms de p99.
+- **En S06, la oclusión cuesta casi lo mismo que la escena:** 1.602 dibujos y 6,6 ms de CPU. Es el pase de normales de GTAO, que vuelve a dibujar cada malla.
+- **El pase `reflejo` no dibujó nada** en los 60 fotogramas medidos de S03–S05, y `espejos` solo 6 dibujos como máximo en S05. No se ha investigado por qué: puede depender del intervalo de actualización o de que el reflejo se dibuje en otro sitio.
 
 ## Revisión cruzada
 
@@ -103,11 +126,12 @@ La hizo un agente distinto del autor, que leyó el código y ejecutó la baterí
 
 1. **Metales negros en calidad `baja` (S02).** Con `metalico: 1` y sin reflejos de Lumbre (desactivados en `baja`), las esferas metálicas salen casi negras: no tienen nada que reflejar. Es el comportamiento real de hoy en equipos modestos. Decidir si `baja` debe dar un mapa de entorno estático de reserva.
 2. **`lumbre.stats.sombras` vale 0 en S02 y S03** aunque en la imagen hay sombras. Parece contar solo los redibujados del fotograma. No sirve como «sombras activas»; hay que revisarlo antes de usarlo en un panel.
-3. **No hay tiempos por pase ni de GPU fuera de las sondas.** Es la primera carencia para F1: el Render Graph MVP debería medir cada pase.
+3. **No hay tiempo de GPU por pase.** Ya se mide la CPU y los dibujos de cada pase (F1-01). La GPU por pase llegará con el Render Graph, que puede encadenar consultas de tiempo sin anidarlas.
 4. **Sin instancing ni batching (S06).** Cada malla cuesta al menos dos dibujos: la escena y el pase de normales de GTAO, más la sombra cuando se redibuja. Además, cada malla crea su propio material. 1.600 objetos iguales ya dan 3.216 dibujos y unos 25 ms de CPU en este equipo. Es la primera mejora medible de F2.
 5. **El espejo curvo sale quemado (S05).** La esfera con `reflejo: 'curvo'` se ve como una mancha blanca con resplandor, sin el entorno reflejado; el espejo plano sí refleja bien. `lumbre.stats.espejos` vale 0 también aquí. Hay que revisarlo en Lumbre antes de usar espejos curvos en una plantilla.
-6. **Algunos fotogramas multiplican los dibujos por 4–7** (S03–S05) y coinciden con los picos de p99. El trabajo periódico de Lumbre (sondas, reflejo, espejos) es el candidato, sin confirmar. Medirlo por pase es lo primero que debe dar el Render Graph de F1.
-7. **Las PR #8–#12 forman una cadena apilada:** #9 contiene #8, #10 contiene #9, etc. #12 incluye todo, y #8–#11 no se pueden revisar ni fusionar por separado sin rebase. Esta línea base mide `main`, sin ellas.
+6. **Las capturas de sondas de GI producen los picos de p99** (S03–S05): hasta 23 ms de CPU y 647 dibujos en un fotograma. El presupuesto `msGI` reparte las capturas por tiempo, pero su peor fotograma sigue pasando de 16,7 ms. Antes de tocar Lumbre, hay que medirlo en GPU real.
+7. **GTAO dobla los dibujos en escenas densas** (S06): su pase de normales cuesta lo mismo que la escena. Con instancing (F2), el coste bajaría en los dos pases.
+8. **Las PR #8–#14 ya están en `main`** (fusionadas el 28-11-2026). Las cifras de «Coste por pase» se midieron con ellas; las de la tabla general de resultados, antes de fusionarlas, aunque un ensayo con las PR dio las mismas capturas.
 
 ## Relación con las PR abiertas y nombres de bloque
 
@@ -138,7 +162,7 @@ Hoy no puede, porque ese código no está en `main`.
 - S07 con comparación de capturas o comandos de dibujo. Necesita Windows, el compilador de Ara y un runtime nativo que dibuje 3D.
 - Lo marcado como pendiente en cada escena: texto en S01; normal, emisión y transparencia en S02; emisores y cámara en movimiento en S03.
 - Tiempo de GPU medido en hardware real (bajo, medio y alto) con `LINEA_BASE_GPU=1`, y registro del driver.
-- Coste por pase, ligado a F1 y al Render Graph.
+- Tiempo de GPU por pase (la CPU y los dibujos por pase ya se miden).
 - Paso en CI. No se ha añadido porque Chrome cambia de versión en CI y puede mover píxeles fuera de la tolerancia: primero hay que fijar la versión del navegador o generar las referencias en CI.
 - Inventario detallado de materiales, shaders y recursos GPU. Hoy está en `GRAPHICS.md` (leyendo el código) y aquí solo como recuentos.
 
@@ -147,5 +171,5 @@ Hoy no puede, porque ese código no está en `main`.
 | Fase | Estado |
 |---|---|
 | F0: validación y línea base | En desarrollo (este bloque: En revisión) |
-| F1: fundación del renderer | Pendiente |
+| F1: fundación del renderer | En desarrollo: F1-01, coste por pase (CPU y dibujos), en revisión |
 | F2–F8 | Pendiente |

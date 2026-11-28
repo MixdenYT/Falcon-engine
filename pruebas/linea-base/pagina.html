@@ -101,6 +101,8 @@
       // Lumbre mide sus sondas con su propia consulta TIME_ELAPSED; dos consultas a la vez son INVALID_OPERATION.
       globalThis.__falconPerfilGPU = true;
       const lumbre = new Lumbre(renderer, escena, {});
+      lumbre.pases.activo = true;
+      const porPase = {};   // nombre → muestras de los fotogramas medidos
       r.calidad = q.get('calidad') || def.calidad;
       lumbre.configurar(r.calidad, escena.entornoProps);
       renderer.setPixelRatio(lumbre.pixelRatio());
@@ -126,6 +128,7 @@
         // Paso fijo: el reparto de trabajo de Lumbre depende de dt y debe repetirse igual.
         lumbre.actualizar(cam, 1 / 60, ancho, alto);
         lumbre.renderizar(cam, ancho, alto);
+        if (i >= calentamiento) for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p);
         const dt = performance.now() - t;
         if (medir) { gl.endQuery(ext.TIME_ELAPSED_EXT); consultas.push(consulta); }
         if (i >= calentamiento) tiempos.push(dt);
@@ -156,7 +159,14 @@
         geometrias: renderer.info.memory.geometries, texturas: renderer.info.memory.textures,
         programas: renderer.info.programs?.length ?? NO,
         memoriaGpuMB: NO,               // WebGL no informa de la memoria de vídeo.
-        porPase: NO,                    // No hay Render Graph: los pases de Lumbre no se miden por separado.
+        // Pases de Lumbre (PerfilPases): CPU por pase y dibujos. Sin GPU por pase todavía.
+        porPase: Object.fromEntries(Object.entries(porPase).map(([n, xs]) => [n, {
+          fotogramas: xs.length,
+          cpuMs: resumen(xs.map(x => x.cpuMs)),
+          dibujosMedia: +(xs.reduce((a, x) => a + x.llamadasDibujo, 0) / xs.length).toFixed(1),
+          dibujosMax: Math.max(...xs.map(x => x.llamadasDibujo)),
+          gpuMs: NO,
+        }])),
       };
       r.lumbre = { estado: lumbre.estado, giDisponible: lumbre.giDisponible, usaGI: lumbre.usaGI, usaComposer: lumbre.usaComposer, sondas: lumbre.total, sombras: lumbre.stats.sombras, espejos: lumbre.stats.espejos, pixelRatio: lumbre.pixelRatio() };
       const dbg = gl.getExtension('WEBGL_debug_renderer_info');

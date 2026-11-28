@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AjusteAutomatico, leerEstadisticasRenderer } from '../src/motor/graficos.js';
+import { AjusteAutomatico, leerEstadisticasRenderer, PerfilPases } from '../src/motor/graficos.js';
 
 function medirVentana(ajuste, nivel, fps, segundos = 4) {
   const dt = 1 / fps;
@@ -118,4 +118,24 @@ test('normaliza contadores inválidos sin devolver NaN ni valores negativos', ()
     texturas: 4,
     programas: 0,
   });
+});
+
+test('el perfil de pases mide los dibujos de cada pase por diferencia y no mide nada apagado', () => {
+  const info = { render: { calls: 10, triangles: 100 } };
+  const dibujar = (n, t) => () => { info.render.calls += n; info.render.triangles += t; return 'hecho'; };
+  const perfil = new PerfilPases({ info });
+  assert.equal(perfil.medir('gi', dibujar(5, 50)), 'hecho');
+  assert.equal(perfil.cerrarCuadro(), null, 'apagado no guarda pases');
+
+  perfil.activo = true;
+  perfil.medir('gi', dibujar(7, 70));
+  perfil.medir('escena', dibujar(3, 30));
+  const pases = perfil.cerrarCuadro();
+  assert.deepEqual(pases.map(p => [p.nombre, p.llamadasDibujo, p.triangulos]), [['gi', 7, 70], ['escena', 3, 30]]);
+  assert.ok(pases.every(p => p.cpuMs >= 0));
+  assert.equal(perfil.ultimo, pases);
+
+  // Un pase que lanza una excepción también queda medido y la excepción sigue su camino.
+  assert.throws(() => perfil.medir('espejos', () => { info.render.calls += 2; throw new Error('fallo'); }), /fallo/);
+  assert.deepEqual(perfil.cerrarCuadro().map(p => [p.nombre, p.llamadasDibujo]), [['espejos', 2]]);
 });

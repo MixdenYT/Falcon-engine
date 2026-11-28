@@ -95,6 +95,37 @@ export function leerEstadisticasRenderer(renderer) {
 }
 
 /**
+ * Coste por pase de un fotograma: tiempo de CPU y dibujos/triángulos de cada pase con nombre.
+ * Apagado no mide nada (una comparación por pase). Necesita `renderer.info.autoReset = false`: mide por diferencia.
+ * shortcut: sin tiempo de GPU por pase; llegará con el Render Graph, que puede encadenar consultas sin anidarlas.
+ */
+export class PerfilPases {
+  constructor(renderer) {
+    this.r = renderer;
+    this.activo = false;
+    this.cuadroActual = [];
+    this.ultimo = null;   // pases del último fotograma cerrado con cerrarCuadro()
+  }
+
+  medir(nombre, fn) {
+    const info = this.activo && this.r?.info?.render;
+    if (!info) return fn();
+    const c0 = info.calls, t0 = info.triangles, ms0 = performance.now();
+    try { return fn(); }
+    finally {
+      this.cuadroActual.push({ nombre, cpuMs: performance.now() - ms0, llamadasDibujo: info.calls - c0, triangulos: info.triangles - t0 });
+    }
+  }
+
+  /** Cierra el fotograma: guarda sus pases en `ultimo` y los devuelve. */
+  cerrarCuadro() {
+    this.ultimo = this.activo ? this.cuadroActual : null;
+    this.cuadroActual = [];
+    return this.ultimo;
+  }
+}
+
+/**
  * Ajusta la calidad automática con histéresis para evitar cambios constantes.
  * La recuperación nunca supera el nivel máximo observado al iniciar la medición.
  */

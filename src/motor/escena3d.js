@@ -303,6 +303,9 @@ export class Escena3D {
     recolectarRecursos([...this.objetos.values(), ...this.raicesRetiradas, this.scene], recursos);
     if (this.fondoTex) recursos.texturas.add(this.fondoTex);
     if (this.matHueco) recursos.materiales.add(this.matHueco);
+    // Los comunes que ya ninguna malla usa (separadas con materialPropio) no aparecen al recorrer la escena.
+    for (const m of this.materialesComunes?.values() || []) recursos.materiales.add(m);
+    this.materialesComunes?.clear();
 
     const promesasMateriales = [...this.materiales.values()];
     const promesasModelos = [...this.modelos.values()];
@@ -359,7 +362,7 @@ export class Escena3D {
   }
 
   atenuar(obj) {
-    obj.traverse(o => { if (o.material && !o.userData.atenuado) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.3; o.userData.atenuado = true; } });
+    obj.traverse(o => { if (o.material && !o.userData.atenuado) { o.material = o.material.clone(); delete o.material.userData.comun; o.material.transparent = true; o.material.opacity = 0.3; o.userData.atenuado = true; } });
   }
 
   async crearObjeto(n) {

@@ -1069,6 +1069,7 @@ export class Lumbre {
     const m = original.clone();
     delete m.userData.lumbre;
     delete m.userData.espejoListo;
+    delete m.userData.comun;   // el espejo ya es material propio: materialPropio() no debe clonarlo otra vez
     o.material = m;
     return original;
   }

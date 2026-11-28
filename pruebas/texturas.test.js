@@ -57,6 +57,17 @@ await prueba('las mallas del mismo color comparten material y se separan al camb
   igual('#' + mat('a').color.getHexString(), '#00ff00');
   igual('#' + mat('b').color.getHexString(), '#c0392b');
   igual([mat('a').userData.comun, mat('a').userData.lumbre, mat('a').hasOwnProperty('onBeforeCompile')], [undefined, true, true]);
+  // Un material propio (como el clon de un espejo) no se vuelve a copiar.
+  const propio = mat('a');
+  a.props.color = '#0000FF';
+  await es.actualizarNodo(a, 'color');
+  igual(mat('a') === propio, true);
+  // Al destruir la escena se liberan también los comunes que ya no usa nadie.
+  const comun = mat('b');
+  let liberado = false;
+  comun.addEventListener('dispose', () => { liberado = true; });
+  await es.destruir();
+  igual([liberado, es.materialesComunes.size], [true, 0]);
 });
 
 console.log(`Texturas: ${ok} pruebas correctas, ${mal} fallidas`);

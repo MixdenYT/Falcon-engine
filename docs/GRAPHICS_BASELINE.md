@@ -144,6 +144,13 @@ La hizo un agente distinto del autor, que leyó el código y ejecutó la baterí
 - con `autoReset = true` la diferencia salía mal; ahora no se mide;
 - `diagnostico()` devolvía el array interno; ahora devuelve una copia.
 
+**Cuarta revisión (F2-01, materiales compartidos).** No encontró nada crítico. Corregido:
+- una malla con espejo plano perdía el reflejo si se le cambiaba el color, porque el clon del espejo heredaba la marca de material común y se volvía a copiar sin el parche del espejo;
+- el clon de atenuado del editor también heredaba esa marca;
+- `destruir()` no liberaba los materiales comunes que ya no usaba ninguna malla.
+
+Sigue igual que antes del cambio: `lumbre-proxy` no incluye la rugosidad en la firma del material.
+
 ## Hallazgos
 
 1. **Metales negros en calidad `baja` (S02).** Con `metalico: 1` y sin reflejos de Lumbre (desactivados en `baja`), las esferas metálicas salen casi negras: no tienen nada que reflejar. Es el comportamiento real de hoy en equipos modestos. Decidir si `baja` debe dar un mapa de entorno estático de reserva.

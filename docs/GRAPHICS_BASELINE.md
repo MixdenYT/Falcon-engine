@@ -37,15 +37,11 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 | Coste por pase | `PerfilPases` de `graficos.js`, que se enciende con `lumbre.pases.activo` | Pases de Lumbre: `gi`, `reflejo`, `espejos`, `exposicion`, `ao` y `escena`. Para cada uno, CPU por fotograma (media, p95, p99) y dibujos (media y máximo), medidos por diferencia de `renderer.info`. Los mapas de sombra pendientes van al primer `render()` del fotograma: a `ao` si hay oclusión y si no a `escena`. GPU por pase: **NO SOPORTADO** todavía. |
 | Compilación de shaders | `renderer.compile()` antes del primer fotograma | Tiempo de CPU hasta que three.js entrega los programas. El driver puede seguir compilando después. No incluye los pases del composer (GTAO, bloom, exposición), que se compilan durante el calentamiento: en S03 la cifra se queda corta. |
 | Carga de escena | `Escena3D.construir()` | Solo primitivas: sin GLB ni texturas. |
-| Comparación visual | Píxel a píxel, máximo de los canales RGB | Distinto si la diferencia es mayor que `umbral` (16/255). La escena falla si los píxeles distintos superan su `tolerancia` (en `escenas.js`: 0,4 % en S03 y 0,05 % en las demás). Los dos se cambian con `?umbral=` y `?tolerancia=`. |
+| Comparación visual | Píxel a píxel, máximo de los canales RGB | Distinto si la diferencia es mayor que `umbral` (16/255). La escena falla si los píxeles distintos superan su `tolerancia` (en `escenas.js`: 0,05 % en todas). Los dos se cambian con `?umbral=` y `?tolerancia=`. |
 
-**Por qué estas tolerancias.** Medido en 14 ejecuciones seguidas sobre 82.944 píxeles:
-- S01 y S02 dieron siempre 0 píxeles distintos. Su tolerancia de 0,05 % (41 px) solo cubre redondeos.
-- S03 (sondas de GI, GTAO, bloom) varió entre 57 y 106 píxeles (máximo 0,13 %, diferencia máxima de 31). Su tolerancia de 0,4 % (332 px) deja tres veces de margen al ruido.
-- S04 varió entre 1 y 6 píxeles; S05 y S06 dieron siempre 0 en siete ejecuciones. Tolerancia de 0,05 %.
-- El cambio deliberado que se prueba, una esfera de rojo a azul en S02, da 922 píxeles (1,1 %). En S02 queda 22 veces por encima de la tolerancia.
+**Por qué estas tolerancias.** Desde el 28-11-2026 la página fija una semilla de `Math.random`. GTAO genera su ruido con él, y antes cada captura salía distinta: S03 variaba entre 57 y 106 px, y S06 unos 150 px cuando se añadió el entorno de reserva. Con la semilla, las seis escenas dan 0 px en tres ejecuciones seguidas, así que todas usan 0,05 % (41 px), que solo cubre redondeos. El cambio deliberado de S02 da 958 px (1,2 %), 23 veces el límite.
 
-Una primera versión usaba un 0,2 % común. La revisión cruzada lo marcó: S03 dio 82 px y 106 px, con solo 1,6 veces de margen hasta el límite.
+**Entorno de reserva.** Desde la misma fecha, la página llama a `aplicarReflejos(renderer, escena, 0.35)` antes de crear Lumbre, como hace `Mundo3D.construir`. Antes no lo hacía, y las escenas se veían sin el mapa de entorno que tiene el juego. Las referencias se regeneraron. Las cifras de las tablas anteriores a esta fecha se midieron sin él.
 
 ## Escenas patrón
 
@@ -169,7 +165,7 @@ Sigue igual que antes del cambio: `lumbre-proxy` no incluye la rugosidad en la f
 
 ## Hallazgos
 
-1. **Metales negros en calidad `baja` (S02).** Con `metalico: 1` y sin reflejos de Lumbre (desactivados en `baja`), las esferas metálicas salen casi negras: no tienen nada que reflejar. Es el comportamiento real de hoy en equipos modestos. Decidir si `baja` debe dar un mapa de entorno estático de reserva.
+1. ~~**Metales negros en calidad `baja` (S02).**~~ **Era un error de la medición, no del motor.** La página no aplicaba el entorno de reserva que el juego sí aplica (`aplicarReflejos`). Con él, los metales reflejan en `baja`. Corregido en la página.
 2. **`lumbre.stats.sombras` vale 0 en S02 y S03** aunque en la imagen hay sombras. Parece contar solo los redibujados del fotograma. No sirve como «sombras activas»; hay que revisarlo antes de usarlo en un panel.
 3. **No hay tiempo de GPU por pase.** Ya se mide la CPU y los dibujos de cada pase (F1-01). La GPU por pase llegará con el Render Graph, que puede encadenar consultas de tiempo sin anidarlas.
 4. **Sin instancing ni batching (S06).** Cada malla cuesta al menos dos dibujos: la escena y el pase de normales de GTAO, más la sombra cuando se redibuja. 1.600 objetos iguales dan 3.216 dibujos. El material propio por malla ya se ha corregido (F2-01, abajo); el instancing sigue pendiente.

@@ -22,6 +22,9 @@
     import * as THREE from 'three';
     import { ESCENAS } from './escenas.js';
 
+    // Semilla fija: GTAO genera su ruido con Math.random y, si no, cada captura sale distinta (~150 px en S06).
+    let semilla = 12345;
+    Math.random = () => ((semilla = (semilla * 1664525 + 1013904223) >>> 0) / 4294967296);
     const q = new URLSearchParams(location.search);
     const id = q.get('escena') || 'S02';
     const def = ESCENAS[id];
@@ -85,7 +88,7 @@
     }
 
     async function medir3D(lienzo) {
-      const { Escena3D } = await import('/src/motor/escena3d.js');
+      const { Escena3D, aplicarReflejos } = await import('/src/motor/escena3d.js');
       const { Lumbre } = await import('/src/motor/lumbre.js');
       const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true, preserveDrawingBuffer: true });
       renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -98,6 +101,7 @@
       const t0 = performance.now();
       await escena.construir(raiz);
       r.cargaMs = +(performance.now() - t0).toFixed(3);
+      aplicarReflejos(renderer, escena.scene, 0.35);   // como Mundo3D.construir: entorno de reserva antes de Lumbre
       // Lumbre mide sus sondas con su propia consulta TIME_ELAPSED; dos consultas a la vez son INVALID_OPERATION.
       globalThis.__falconPerfilGPU = true;
       const lumbre = new Lumbre(renderer, escena, {});

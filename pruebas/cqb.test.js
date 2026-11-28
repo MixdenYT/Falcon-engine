@@ -122,3 +122,17 @@ test('CQB: a quemarropa los personajes reciben el rayo aunque la boca entre en s
   assert.equal(j.aguilaObtener('vida'), 92, 'el puente de la boca enemiga también resuelve el contacto cercano');
   assert.deepEqual(m.errores, []);
 });
+
+test('CQB: un paso de física con el núcleo de Ara no rompe al girar el cuerpo de los personajes con modelo', async () => {
+  // Regresión 1.5.0: con la física de personajes en Ara, vx/vz solo existían en la rama JS y el giro del modelo
+  // lanzaba ReferenceError en el primer fotograma (el juego CQB se quedaba parado).
+  const m = await mundo();
+  // Un personaje sin orientación fija (_mirarYaw) que anda hacia +X: su cuerpo debe girar hacia -π/2.
+  const e = m.buscarPorNombre('Enemigo0');
+  const vis = m.d3.obj(e).userData.visual;
+  const objetivo = Math.atan2(-2, -0);
+  vis.rotation.y = 0;
+  for (let i = 0; i < 20; i++) { e._mirarYaw = undefined; e.mueveX = 2; e.mueveZ = 0; m.d3.fisica(1 / 60); }
+  assert.ok(m.nucleo, 'se siguió usando el núcleo de Ara');
+  assert.ok(Math.abs(vis.rotation.y - objetivo) < Math.abs(0 - objetivo) - 0.5, 'el cuerpo gira hacia donde anda: ' + vis.rotation.y);
+});

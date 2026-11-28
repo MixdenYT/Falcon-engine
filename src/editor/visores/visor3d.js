@@ -478,6 +478,7 @@ export async function crearVisor3D(contenedor, op = {}) {
 
   // Lumbre en el editor: la vista «Final» muestra la iluminación tal como saldrá en el juego.
   const lumbre = new Lumbre(renderer, escena, { ocultar: () => [ayudantes, gizmo] });
+  lumbre.pases.activo = true;   // el panel de rendimiento muestra el coste de cada pase
   escena.alCambiarGeometria = (o) => lumbre.geometriaCambiada(o);
   let calidadVista = est._calidadVista || est.proyecto.datos.calidad_grafica || 'automatica';
   escena.alCambiarEntorno = () => { configurarLumbre(); sucio = true; };

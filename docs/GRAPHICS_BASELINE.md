@@ -166,7 +166,7 @@ Sigue igual que antes del cambio: `lumbre-proxy` no incluye la rugosidad en la f
 ## Hallazgos
 
 1. ~~**Metales negros en calidad `baja` (S02).**~~ **Era un error de la medición, no del motor.** La página no aplicaba el entorno de reserva que el juego sí aplica (`aplicarReflejos`). Con él, los metales reflejan en `baja`. Corregido en la página.
-2. **`lumbre.stats.sombras` vale 0 en S02 y S03** aunque en la imagen hay sombras. Parece contar solo los redibujados del fotograma. No sirve como «sombras activas»; hay que revisarlo antes de usarlo en un panel.
+2. **`lumbre.stats.sombras` no cuenta las sombras activas, sino los mapas de sombra redibujados en el fotograma** (`actualizarSombras`). En una escena quieta vale 0 aunque haya sombras. No es un error, pero el nombre engaña. Ningún panel lo muestra hoy; si se muestra, debe llamarse «sombras redibujadas».
 3. **No hay tiempo de GPU por pase.** Ya se mide la CPU y los dibujos de cada pase (F1-01). La GPU por pase llegará con el Render Graph, que puede encadenar consultas de tiempo sin anidarlas.
 4. **Sin instancing ni batching (S06).** Cada malla cuesta al menos dos dibujos: la escena y el pase de normales de GTAO, más la sombra cuando se redibuja. 1.600 objetos iguales dan 3.216 dibujos. El material propio por malla ya se ha corregido (F2-01, abajo); el instancing sigue pendiente.
 5. **El espejo curvo salía quemado (S05): corregido.** El espejo curvo funcionaba: sin bloom refleja bien el suelo, el pilar y el cielo. El sol deja en una esfera casi espejo (rugosidad 0,05) un destello especular de varios cientos, y el bloom lo convertía en un halo blanco que tapaba la esfera. El parche de Lumbre (`lumbre-parche.js`) limita ahora el brillo de cada píxel a 16, en lineal y antes del tonemapping, donde ACES ya lo ve todo blanco. Solo cambia la captura de S05; S01–S04 y S06 siguen idénticas. También se midió que la captura del cubo tenía texels de hasta 237, que el límite deja en 16. La revisión cruzada no encontró nada crítico: los emisivos (máximo 10 en el editor, 5 en el neón) quedan por debajo y la exposición automática apenas cambia. A propuesta suya, el límite escala por el canal mayor en vez de recortar cada canal, para conservar el tono. El cielo y los `MeshBasicMaterial` no se limitan.
@@ -218,6 +218,6 @@ Hoy no puede, porque ese código no está en `main`.
 | Fase | Estado |
 |---|---|
 | F0: validación y línea base | En desarrollo (este bloque: En revisión) |
-| F1: fundación del renderer | En desarrollo: F1-01, coste por pase (CPU y dibujos), hecho en rama; falta Render Graph y GPU por pase |
+| F1: fundación del renderer | En desarrollo: F1-01 coste por pase (CPU y dibujos), visible en el panel de rendimiento del editor; falta Render Graph y GPU por pase |
 | F2: eficiencia del render | En desarrollo: F2-01, materiales compartidos, en revisión |
 | F3–F8 | Pendiente |

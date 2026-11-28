@@ -104,6 +104,22 @@ CPU por fotograma y dibujos de cada pase de Lumbre en los fotogramas medidos (mi
 - **En S06, la oclusión cuesta casi lo mismo que la escena:** 1.602 dibujos y 6,6 ms de CPU. Es el pase de normales de GTAO, que vuelve a dibujar cada malla. Como la escena es estática, no hay sombras pendientes que se sumen a ese pase.
 - **El pase `reflejo` no dibujó nada** en los 60 fotogramas medidos de S03–S05, y `espejos` solo 6 dibujos como máximo en S05. No se ha investigado por qué: puede depender del intervalo de actualización o de que el reflejo se dibuje en otro sitio.
 
+### F2-01: materiales compartidos
+
+**Cambio.** Las mallas básicas sin archivo de material comparten un `MeshStandardMaterial` por cada combinación de color, rugosidad y metálico (`Escena3D.materialNodo`). Antes cada malla creaba el suyo. Quien cambie el color de una malla, sea el inspector o un script, recibe antes una copia propia (`materialPropio`). Así el cambio no se extiende a las demás, y la copia conserva el parche de Lumbre.
+
+**Antes y después** (S06, misma máquina; «antes» son cinco ejecuciones previas):
+
+| | Antes | Después (2 ejecuciones) |
+|---|---|---|
+| CPU por fotograma, media | 24,0–30,5 ms | 14,6–16,7 ms |
+| Pase `escena`, CPU media | 15,0 ms | 6,3 ms |
+| Pase `ao`, CPU media | 6,6 ms | 6,1 ms |
+| Carga de la escena | 63–67 ms | 41 ms |
+| Captura | — | igual (0 px) |
+
+S01–S05 no cambian (todas dan IGUAL). `ao` no mejora porque GTAO ya dibuja con un único material de normales; para bajarlo hace falta instancing.
+
 ## Revisión cruzada
 
 La hizo un agente distinto del autor, que leyó el código y ejecutó la batería. No encontró nada crítico en SwiftShader. Hallazgos y qué se hizo:
@@ -133,7 +149,7 @@ La hizo un agente distinto del autor, que leyó el código y ejecutó la baterí
 1. **Metales negros en calidad `baja` (S02).** Con `metalico: 1` y sin reflejos de Lumbre (desactivados en `baja`), las esferas metálicas salen casi negras: no tienen nada que reflejar. Es el comportamiento real de hoy en equipos modestos. Decidir si `baja` debe dar un mapa de entorno estático de reserva.
 2. **`lumbre.stats.sombras` vale 0 en S02 y S03** aunque en la imagen hay sombras. Parece contar solo los redibujados del fotograma. No sirve como «sombras activas»; hay que revisarlo antes de usarlo en un panel.
 3. **No hay tiempo de GPU por pase.** Ya se mide la CPU y los dibujos de cada pase (F1-01). La GPU por pase llegará con el Render Graph, que puede encadenar consultas de tiempo sin anidarlas.
-4. **Sin instancing ni batching (S06).** Cada malla cuesta al menos dos dibujos: la escena y el pase de normales de GTAO, más la sombra cuando se redibuja. Además, cada malla crea su propio material. 1.600 objetos iguales ya dan 3.216 dibujos y unos 25 ms de CPU en este equipo. Es la primera mejora medible de F2.
+4. **Sin instancing ni batching (S06).** Cada malla cuesta al menos dos dibujos: la escena y el pase de normales de GTAO, más la sombra cuando se redibuja. 1.600 objetos iguales dan 3.216 dibujos. El material propio por malla ya se ha corregido (F2-01, abajo); el instancing sigue pendiente.
 5. **El espejo curvo sale quemado (S05).** La esfera con `reflejo: 'curvo'` se ve como una mancha blanca con resplandor, sin el entorno reflejado; el espejo plano sí refleja bien. `lumbre.stats.espejos` vale 0 también aquí. Hay que revisarlo en Lumbre antes de usar espejos curvos en una plantilla.
 6. **Las capturas de sondas de GI producen los picos de p99** (S03–S05): hasta 23 ms de CPU y 647 dibujos en un fotograma. El presupuesto `msGI` reparte las capturas por tiempo, pero su peor fotograma sigue pasando de 16,7 ms. Antes de tocar Lumbre, hay que medirlo en GPU real.
 7. **GTAO dobla los dibujos en escenas densas** (S06): su pase de normales cuesta lo mismo que la escena. Con instancing (F2), el coste bajaría en los dos pases.
@@ -177,5 +193,6 @@ Hoy no puede, porque ese código no está en `main`.
 | Fase | Estado |
 |---|---|
 | F0: validación y línea base | En desarrollo (este bloque: En revisión) |
-| F1: fundación del renderer | En desarrollo: F1-01, coste por pase (CPU y dibujos), en revisión |
-| F2–F8 | Pendiente |
+| F1: fundación del renderer | En desarrollo: F1-01, coste por pase (CPU y dibujos), hecho en rama; falta Render Graph y GPU por pase |
+| F2: eficiencia del render | En desarrollo: F2-01, materiales compartidos, en revisión |
+| F3–F8 | Pendiente |

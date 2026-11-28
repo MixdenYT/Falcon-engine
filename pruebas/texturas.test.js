@@ -42,5 +42,22 @@ await prueba('al escalar o cambiar el tamaño de textura se recalcula sin recons
   igual(es.objetos.get('m'), g);
 });
 
+await prueba('las mallas del mismo color comparten material y se separan al cambiar una', async () => {
+  const es = new Escena3D({}, {});
+  const bola = (id, color) => ({ id, tipo: 'Malla3D', nombre: id, hijos: [], props: { malla: 'esfera', color, rugosidad: 0.5, metalico: 0 } });
+  const a = bola('a', '#C0392B'), b = bola('b', '#C0392B'), c = bola('c', '#2E86DE');
+  for (const n of [a, b, c]) { es.nodos.set(n.id, n); es.objetos.set(n.id, await es.crear(n)); }
+  const mat = (id) => es.objetos.get(id).userData.malla.material;
+  igual(mat('a') === mat('b'), true);
+  igual(mat('a') === mat('c'), false);
+  mat('a').userData.lumbre = true;   // como si Lumbre ya lo hubiera preparado
+  a.props.color = '#00FF00';
+  await es.actualizarNodo(a, 'color');
+  igual(mat('a') === mat('b'), false);
+  igual('#' + mat('a').color.getHexString(), '#00ff00');
+  igual('#' + mat('b').color.getHexString(), '#c0392b');
+  igual([mat('a').userData.comun, mat('a').userData.lumbre, mat('a').hasOwnProperty('onBeforeCompile')], [undefined, true, true]);
+});
+
 console.log(`Texturas: ${ok} pruebas correctas, ${mal} fallidas`);
 if (mal) process.exitCode = 1;

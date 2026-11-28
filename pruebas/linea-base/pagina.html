@@ -102,8 +102,6 @@
       await escena.construir(raiz);
       r.cargaMs = +(performance.now() - t0).toFixed(3);
       aplicarReflejos(renderer, escena.scene, 0.35);   // como Mundo3D.construir: entorno de reserva antes de Lumbre
-      // Lumbre mide sus sondas con su propia consulta TIME_ELAPSED; dos consultas a la vez son INVALID_OPERATION.
-      globalThis.__falconPerfilGPU = true;
       const lumbre = new Lumbre(renderer, escena, {});
       lumbre.pases.activo = true;
       const porPase = {};   // nombre → muestras de los fotogramas medidos
@@ -118,42 +116,35 @@
       renderer.compile(escena.scene, cam);
       r.compilacionShadersMs = +(performance.now() - tc).toFixed(3);
 
-      // Tiempo de GPU por fotograma solo si el contexto ofrece consultas de tiempo.
+      // Tiempo de GPU por pase (PerfilPases) si el contexto ofrece consultas de tiempo. No hay consulta por
+      // fotograma completo: se anidaría con las de los pases. La GPU del fotograma es la suma de sus pases.
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-      const consultas = [];
+      lumbre.pases.gpu = !!ext;
+      const pasesPorCuadro = [];
       const tiempos = [];
       let info = null, maxDibujos = 0, maxTriangulos = 0;
       for (let i = 0; i < calentamiento + cuadros; i++) {
         renderer.info.reset();
-        const medir = ext && i >= calentamiento;
-        let consulta;
-        if (medir) { consulta = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, consulta); }
         const t = performance.now();
         // Paso fijo: el reparto de trabajo de Lumbre depende de dt y debe repetirse igual.
         lumbre.actualizar(cam, 1 / 60, ancho, alto);
         lumbre.renderizar(cam, ancho, alto);
-        if (i >= calentamiento) for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p);
+        if (i >= calentamiento) { pasesPorCuadro.push(lumbre.pases.ultimo || []); for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p); }
         const dt = performance.now() - t;
-        if (medir) { gl.endQuery(ext.TIME_ELAPSED_EXT); consultas.push(consulta); }
         if (i >= calentamiento) tiempos.push(dt);
         if (i >= calentamiento) { maxDibujos = Math.max(maxDibujos, renderer.info.render.calls); maxTriangulos = Math.max(maxTriangulos, renderer.info.render.triangles); }
         info = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points, lines: renderer.info.render.lines };
         await new Promise(requestAnimationFrame);
       }
       r.cpuMs = resumen(tiempos);
-      if (!ext) r.gpuMs = NO;
-      else {
-        // Espera a los resultados (máx. 2 s); las consultas sin resultado o con GPU_DISJOINT se cuentan como perdidas.
-        const limite = performance.now() + 2000;
-        while (performance.now() < limite && !gl.getQueryParameter(consultas.at(-1), gl.QUERY_RESULT_AVAILABLE)) await new Promise(requestAnimationFrame);
-        const disjunta = gl.getParameter(ext.GPU_DISJOINT_EXT);
-        const gpu = [];
-        for (const c of consultas) {
-          if (!disjunta && gl.getQueryParameter(c, gl.QUERY_RESULT_AVAILABLE)) gpu.push(gl.getQueryParameter(c, gl.QUERY_RESULT) / 1e6);
-          gl.deleteQuery(c);
-        }
-        r.gpuMs = gpu.length ? { ...resumen(gpu), perdidas: consultas.length - gpu.length } : NO;
+      // GPU de cada fotograma medido = suma de sus pases. Los resultados llegan con retraso: cada pase lleva su
+      // último valor resuelto, así que un fotograma sin todos sus pases resueltos no cuenta (se anota como perdido).
+      const sumas = [];
+      let perdidos = 0;
+      for (const del of pasesPorCuadro) {
+        if (del.length && del.every(p => p.gpuMs != null)) sumas.push(del.reduce((a, p) => a + p.gpuMs, 0)); else perdidos++;
       }
+      r.gpuMs = ext && sumas.length ? { ...resumen(sumas), perdidos, fuente: 'suma de pases' } : NO;
       let instancias = 0;
       escena.scene.traverse(o => { if (o.isInstancedMesh) instancias += o.count; });
       r.render = {
@@ -163,13 +154,13 @@
         geometrias: renderer.info.memory.geometries, texturas: renderer.info.memory.textures,
         programas: renderer.info.programs?.length ?? NO,
         memoriaGpuMB: NO,               // WebGL no informa de la memoria de vídeo.
-        // Pases de Lumbre (PerfilPases): CPU por pase y dibujos. Sin GPU por pase todavía.
+        // Pases de Lumbre (PerfilPases): CPU, dibujos y GPU por pase (NO SOPORTADO sin consultas de tiempo).
         porPase: Object.fromEntries(Object.entries(porPase).map(([n, xs]) => [n, {
           fotogramas: xs.length,
           cpuMs: resumen(xs.map(x => x.cpuMs)),
           dibujosMedia: +(xs.reduce((a, x) => a + x.llamadasDibujo, 0) / xs.length).toFixed(1),
           dibujosMax: Math.max(...xs.map(x => x.llamadasDibujo)),
-          gpuMs: NO,
+          gpuMs: xs.some(x => x.gpuMs != null) ? resumen(xs.filter(x => x.gpuMs != null).map(x => x.gpuMs)) : NO,
         }])),
       };
       r.lumbre = { estado: lumbre.estado, giDisponible: lumbre.giDisponible, usaGI: lumbre.usaGI, usaComposer: lumbre.usaComposer, sondas: lumbre.total, sombras: lumbre.stats.sombras, espejos: lumbre.stats.espejos, pixelRatio: lumbre.pixelRatio() };

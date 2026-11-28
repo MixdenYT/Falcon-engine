@@ -144,3 +144,52 @@ test('el perfil de pases mide los dibujos de cada pase por diferencia y no mide 
   perfil.medir('gi', dibujar(1, 1));
   assert.deepEqual(perfil.cerrarCuadro(), []);
 });
+
+test('el perfil de pases mide la GPU por pase sin anidar consultas y descarta las de una GPU interrumpida', () => {
+  // GL simulado: cada consulta tarda 2 ms por cada pase abierto y su resultado llega al fotograma siguiente.
+  let abierta = null, disjunta = false, id = 0;
+  const ext = { TIME_ELAPSED_EXT: 1, GPU_DISJOINT_EXT: 2 };
+  const gl = {
+    QUERY_RESULT_AVAILABLE: 3, QUERY_RESULT: 4,
+    getExtension: () => ext,
+    createQuery: () => ({ id: ++id, listo: false, ns: 0 }),
+    beginQuery: (_, q) => { assert.equal(abierta, null, 'consultas anidadas'); abierta = q; },
+    endQuery: () => { abierta.ns = 2e6 * abierta.id; abierta = null; },
+    getParameter: (p) => p === ext.GPU_DISJOINT_EXT && disjunta,
+    getQueryParameter: (q, p) => p === gl.QUERY_RESULT_AVAILABLE ? q.listo : q.ns,
+    deleteQuery: () => {},
+  };
+  const consultas = [];
+  const crear = gl.createQuery; gl.createQuery = () => { const q = crear(); consultas.push(q); return q; };
+  const info = { autoReset: false, render: { calls: 0, triangles: 0 } };
+  const perfil = new PerfilPases({ info, getContext: () => gl });
+  perfil.activo = true;
+
+  // Sin gpu = true no se crea ninguna consulta.
+  perfil.medir('gi', () => {});
+  perfil.cerrarCuadro();
+  assert.equal(consultas.length, 0);
+
+  perfil.gpu = true;
+  perfil.medir('gi', () => { assert.equal(globalThis.__falconConsultaGPU, true); });
+  perfil.medir('escena', () => {});
+  let pases = perfil.cerrarCuadro();
+  assert.deepEqual(pases.map(p => p.gpuMs), [null, null], 'el resultado aún no ha llegado');
+  assert.equal(globalThis.__falconConsultaGPU, false);
+
+  consultas.forEach(q => { q.listo = true; });
+  perfil.medir('gi', () => {});
+  perfil.medir('escena', () => {});
+  perfil.cerrarCuadro();
+  perfil.medir('gi', () => {});
+  pases = perfil.cerrarCuadro();
+  assert.deepEqual([pases[0].nombre, pases[0].gpuMs], ['gi', 2], 'el último valor resuelto de gi');
+  assert.equal(perfil.gpuUltimo.get('escena'), 4);
+
+  // Con la GPU interrumpida, los resultados no se usan.
+  disjunta = true;
+  consultas.forEach(q => { q.listo = true; });
+  perfil.gpuUltimo.clear();
+  perfil.cerrarCuadro();
+  assert.equal(perfil.gpuUltimo.size, 0);
+});

@@ -1548,7 +1548,8 @@ class RelojGPU {
   }
 
   empezar() {
-    if (!this.ext || this.activa || this.pendientes.length > 8 || globalThis.__falconPerfilGPU) return false;
+    // __falconConsultaGPU: hay una consulta de PerfilPases abierta y dos TIME_ELAPSED no pueden anidarse.
+    if (!this.ext || this.activa || this.pendientes.length > 8 || globalThis.__falconPerfilGPU || globalThis.__falconConsultaGPU) return false;
     this.revisar();
     this.activa = this.gl.createQuery();
     this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, this.activa);

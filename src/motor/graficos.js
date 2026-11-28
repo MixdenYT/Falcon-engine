@@ -95,16 +95,21 @@ export function leerEstadisticasRenderer(renderer) {
 }
 
 /**
- * Coste por pase de un fotograma: tiempo de CPU y dibujos/triángulos de cada pase con nombre.
- * Apagado no mide nada (una comparación por pase). Mide por diferencia, así que solo con `renderer.info.autoReset = false`.
- * shortcut: sin tiempo de GPU por pase; llegará con el Render Graph, que puede encadenar consultas sin anidarlas.
+ * Coste por pase de un fotograma: tiempo de CPU y dibujos/triángulos de cada pase con nombre, y con `gpu = true`
+ * también tiempo de GPU (EXT_disjoint_timer_query_webgl2). Apagado no mide nada (una comparación por pase).
+ * Mide por diferencia, así que solo con `renderer.info.autoReset = false`.
+ * GPU: una consulta por pase, sin anidar (los pases van uno tras otro). El resultado llega unos fotogramas
+ * después: cada pase lleva el último valor resuelto (`gpuMs`, null mientras no hay ninguno).
  */
 export class PerfilPases {
   constructor(renderer) {
     this.r = renderer;
     this.activo = false;
+    this.gpu = false;     // aparte de `activo`: mientras hay una consulta abierta, RelojGPU de Lumbre no mide
     this.cuadroActual = [];
     this.ultimo = null;   // pases del último fotograma cerrado con cerrarCuadro()
+    this.gpuUltimo = new Map();   // nombre → último tiempo de GPU resuelto (ms)
+    this.pendientes = [];         // [nombre, consulta] aún sin resultado
   }
 
   medir(nombre, fn) {
@@ -112,14 +117,56 @@ export class PerfilPases {
     const info = this.activo && this.r?.info?.autoReset === false && this.r.info.render;
     if (!info) return fn();
     const c0 = info.calls, t0 = info.triangles, ms0 = performance.now();
+    const consulta = this.empezarGPU();
     try { return fn(); }
     finally {
-      this.cuadroActual.push({ nombre, cpuMs: performance.now() - ms0, llamadasDibujo: info.calls - c0, triangulos: info.triangles - t0 });
+      if (consulta) this.terminarGPU(nombre, consulta);
+      this.cuadroActual.push({ nombre, cpuMs: performance.now() - ms0, llamadasDibujo: info.calls - c0, triangulos: info.triangles - t0, gpuMs: this.gpuUltimo.get(nombre) ?? null });
     }
+  }
+
+  extensionGPU() {
+    if (this._ext === undefined) {
+      const gl = this.r.getContext?.();
+      this._gl = gl;
+      this._ext = gl?.getExtension?.('EXT_disjoint_timer_query_webgl2') || null;
+    }
+    return this._ext;
+  }
+
+  empezarGPU() {
+    if (!this.gpu || globalThis.__falconConsultaGPU) return null;
+    const ext = this.extensionGPU();
+    if (!ext) return null;
+    const consulta = this._gl.createQuery();
+    this._gl.beginQuery(ext.TIME_ELAPSED_EXT, consulta);
+    globalThis.__falconConsultaGPU = true;
+    return consulta;
+  }
+
+  terminarGPU(nombre, consulta) {
+    this._gl.endQuery(this._ext.TIME_ELAPSED_EXT);
+    globalThis.__falconConsultaGPU = false;
+    this.pendientes.push([nombre, consulta]);
+  }
+
+  /** Recoge los resultados de GPU ya disponibles, en orden. Si la GPU se interrumpió (disjoint), se descartan. */
+  recogerGPU() {
+    const gl = this._gl;
+    if (!gl || !this.pendientes.length) return;
+    const disjunta = gl.getParameter(this._ext.GPU_DISJOINT_EXT);
+    while (this.pendientes.length && gl.getQueryParameter(this.pendientes[0][1], gl.QUERY_RESULT_AVAILABLE)) {
+      const [nombre, consulta] = this.pendientes.shift();
+      if (!disjunta) this.gpuUltimo.set(nombre, gl.getQueryParameter(consulta, gl.QUERY_RESULT) / 1e6);
+      gl.deleteQuery(consulta);
+    }
+    // Si la GPU no contesta, no se acumulan consultas sin límite.
+    while (this.pendientes.length > 64) gl.deleteQuery(this.pendientes.shift()[1]);
   }
 
   /** Cierra el fotograma: guarda sus pases en `ultimo` y los devuelve. */
   cerrarCuadro() {
+    this.recogerGPU();
     this.ultimo = this.activo ? this.cuadroActual : null;
     this.cuadroActual = [];
     return this.ultimo;

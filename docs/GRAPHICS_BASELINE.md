@@ -29,12 +29,12 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 | Métrica | Fuente | Nota |
 |---|---|---|
 | CPU por fotograma: media, p95, p99, máx. | `performance.now()` alrededor de `lumbre.actualizar` + `lumbre.renderizar` (3D) o de `dibujarMundo` + `dibujarInterfaz` (2D). 5 fotogramas de calentamiento y 60 medidos, con `dt` fijo de 1/60. | En 3D mide **el envío de comandos**, no la ejecución en la GPU. Con 60 muestras, p99 es el máximo. El navegador redondea `performance.now()` a 0,1 ms. |
-| GPU por fotograma | `EXT_disjoint_timer_query_webgl2` | Si la extensión no existe o hay `GPU_DISJOINT`: **NO SOPORTADO**. |
+| GPU por fotograma | Suma de la GPU de los pases del fotograma (`EXT_disjoint_timer_query_webgl2`) | Si la extensión no existe o hay `GPU_DISJOINT`: **NO SOPORTADO**. Ya no hay una consulta por fotograma completo, que se anidaría con las de los pases. Los fotogramas con algún pase sin resolver se cuentan en `perdidos`. No incluye trabajo de GPU fuera de los pases de Lumbre. |
 | Llamadas de dibujo, triángulos, líneas, puntos | `renderer.info.render` con `autoReset = false` y `reset()` por fotograma: suma sombras, sondas, posproceso y escena. | Se da el último fotograma y el máximo de los medidos (`llamadasDibujoMax`, `triangulosMax`). Lumbre redibuja sombras, sondas, reflejos y espejos a intervalos, así que el último fotograma solo no basta. En 2D (Canvas2D): **NO SOPORTADO**. |
 | Instancias | Suma de `count` de cada `InstancedMesh`. | El motor no usa instancing: 0 es el valor real. |
 | Geometrías, texturas, programas | `renderer.info.memory`, `renderer.info.programs` | Recuentos, no bytes. |
 | Memoria GPU en MB | — | **NO SOPORTADO**: WebGL no la expone. |
-| Coste por pase | `PerfilPases` de `graficos.js`, que se enciende con `lumbre.pases.activo` | Pases de Lumbre: `gi`, `reflejo`, `espejos`, `exposicion`, `ao` y `escena`. Para cada uno, CPU por fotograma (media, p95, p99) y dibujos (media y máximo), medidos por diferencia de `renderer.info`. Los mapas de sombra pendientes van al primer `render()` del fotograma: a `ao` si hay oclusión y si no a `escena`. GPU por pase: **NO SOPORTADO** todavía. |
+| Coste por pase | `PerfilPases` de `graficos.js`, que se enciende con `lumbre.pases.activo` | Pases de Lumbre: `gi`, `reflejo`, `espejos`, `exposicion`, `ao` y `escena`. Para cada uno, CPU por fotograma (media, p95, p99) y dibujos (media y máximo), medidos por diferencia de `renderer.info`. Los mapas de sombra pendientes van al primer `render()` del fotograma: a `ao` si hay oclusión y si no a `escena`. GPU por pase con `lumbre.pases.gpu = true`: una consulta por pase, sin anidar; el resultado llega unos fotogramas después, así que cada pase lleva su último valor resuelto. Mientras hay una consulta de pase abierta, `RelojGPU` de Lumbre no mide. **Sin verificar en GPU real**: SwiftShader no ofrece la extensión. |
 | Compilación de shaders | `renderer.compile()` antes del primer fotograma | Tiempo de CPU hasta que three.js entrega los programas. El driver puede seguir compilando después. No incluye los pases del composer (GTAO, bloom, exposición), que se compilan durante el calentamiento: en S03 la cifra se queda corta. |
 | Carga de escena | `Escena3D.construir()` | Solo primitivas: sin GLB ni texturas. |
 | Comparación visual | Píxel a píxel, máximo de los canales RGB | Distinto si la diferencia es mayor que `umbral` (16/255). La escena falla si los píxeles distintos superan su `tolerancia` (en `escenas.js`: 0,05 % en todas). Los dos se cambian con `?umbral=` y `?tolerancia=`. |
@@ -169,7 +169,7 @@ Sigue igual que antes del cambio: `lumbre-proxy` no incluye la rugosidad en la f
 
 1. ~~**Metales negros en calidad `baja` (S02).**~~ **Era un error de la medición, no del motor.** La página no aplicaba el entorno de reserva que el juego sí aplica (`aplicarReflejos`). Con él, los metales reflejan en `baja`. Corregido en la página.
 2. **`lumbre.stats.sombras` no cuenta las sombras activas, sino los mapas de sombra redibujados en el fotograma** (`actualizarSombras`). En una escena quieta vale 0 aunque haya sombras. No es un error, pero el nombre engaña. Ningún panel lo muestra hoy; si se muestra, debe llamarse «sombras redibujadas».
-3. **No hay tiempo de GPU por pase.** Ya se mide la CPU y los dibujos de cada pase (F1-01). La GPU por pase llegará con el Render Graph, que puede encadenar consultas de tiempo sin anidarlas.
+3. **El tiempo de GPU por pase está implementado, pero sin verificar en GPU real** (F1-02). Solo tiene una prueba con un contexto WebGL simulado. Hay que ejecutar `LINEA_BASE_GPU=1` en hardware real.
 4. **Sin instancing ni batching (S06).** Cada malla cuesta al menos dos dibujos: la escena y el pase de normales de GTAO, más la sombra cuando se redibuja. 1.600 objetos iguales dan 3.216 dibujos. El material propio por malla ya se ha corregido (F2-01, abajo); el instancing sigue pendiente.
 5. **El espejo curvo salía quemado (S05): corregido.** El espejo curvo funcionaba: sin bloom refleja bien el suelo, el pilar y el cielo. El sol deja en una esfera casi espejo (rugosidad 0,05) un destello especular de varios cientos, y el bloom lo convertía en un halo blanco que tapaba la esfera. El parche de Lumbre (`lumbre-parche.js`) limita ahora el brillo de cada píxel a 16, en lineal y antes del tonemapping, donde ACES ya lo ve todo blanco. Solo cambia la captura de S05; S01–S04 y S06 siguen idénticas. También se midió que la captura del cubo tenía texels de hasta 237, que el límite deja en 16. La revisión cruzada no encontró nada crítico: los emisivos (máximo 10 en el editor, 5 en el neón) quedan por debajo y la exposición automática apenas cambia. A propuesta suya, el límite escala por el canal mayor en vez de recortar cada canal, para conservar el tono. El cielo y los `MeshBasicMaterial` no se limitan.
 6. **El p99 de S03–S05 es un tirón único al arrancar, no un pico que se repita.** Midiendo fotograma a fotograma:
@@ -211,7 +211,7 @@ Hoy no puede, porque ese código no está en `main`.
 - S07 con comparación de capturas o comandos de dibujo. Necesita Windows, el compilador de Ara y un runtime nativo que dibuje 3D.
 - Lo marcado como pendiente en cada escena: texto en S01; normal, emisión y transparencia en S02; emisores y cámara en movimiento en S03.
 - Tiempo de GPU medido en hardware real (bajo, medio y alto) con `LINEA_BASE_GPU=1`, y registro del driver.
-- Tiempo de GPU por pase (la CPU y los dibujos por pase ya se miden).
+- Medir en GPU real la GPU por pase (F1-02), que hoy solo está probada con un contexto simulado.
 - Paso en CI. No se ha añadido porque Chrome cambia de versión en CI y puede mover píxeles fuera de la tolerancia: primero hay que fijar la versión del navegador o generar las referencias en CI.
 - Inventario detallado de materiales, shaders y recursos GPU. Hoy está en `GRAPHICS.md` (leyendo el código) y aquí solo como recuentos.
 
@@ -220,6 +220,6 @@ Hoy no puede, porque ese código no está en `main`.
 | Fase | Estado |
 |---|---|
 | F0: validación y línea base | En desarrollo (este bloque: En revisión) |
-| F1: fundación del renderer | En desarrollo: F1-01 coste por pase (CPU y dibujos), visible en el panel de rendimiento del editor; falta Render Graph y GPU por pase |
+| F1: fundación del renderer | En desarrollo: F1-01 coste por pase (CPU y dibujos), visible en el panel del editor; F1-02 GPU por pase (sin verificar en GPU real); falta el Render Graph |
 | F2: eficiencia del render | En desarrollo: F2-01, materiales compartidos, en revisión |
 | F3–F8 | Pendiente |

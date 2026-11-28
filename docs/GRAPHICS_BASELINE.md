@@ -76,7 +76,7 @@ Equipo: contenedor Linux x64 (kernel 6.18), Intel Xeon a 2,10 GHz con 4 núcleos
 
 Las cifras de CPU varían de una ejecución a otra; en S04, por ejemplo, la media fue de 3,8 a 4,1 ms.
 
-- **S03–S05.** Lumbre queda en `lista` con GI: 48 sondas en S03, 578 en S04 y 108 en S05. El p99 de entre 17 y 25 ms es un fotograma alto que se repite en cada ejecución. En esos fotogramas el número de dibujos llega a 198, 707 y 351, frente a 34, 95 y 91 de un fotograma normal. Con la medida por pase se sabe que son las **capturas de sondas de GI** (ver «Coste por pase»).
+- **S03–S05.** Lumbre queda en `lista` con GI: 48 sondas en S03, 578 en S04 y 108 en S05. El p99 de entre 17 y 25 ms es un fotograma alto que se repite en cada ejecución. En esos fotogramas el número de dibujos llega a 198, 707 y 351, frente a 34, 95 y 91 de un fotograma normal. Con la medida por pase se sabe que caen en el pase `gi`, y midiendo fotograma a fotograma, que es un **tirón único al arrancar**: la recompilación de shaders cuando llega el primer reflejo (hallazgo 6).
 - **S06.** Sin GI (`usaGI` falso, porque el Entorno no la pide), así que el coste es de la geometría: 1.600 mallas dan 3.216 dibujos. Cada malla se dibuja dos veces: en la escena y en el pase de normales de GTAO, que vuelve a dibujarla entera (1.601 + 1.601 + posproceso). Como la escena es estática, la sombra no se redibuja en los fotogramas medidos. Con 25 ms de CPU por fotograma, esta escena ya baja de 60 FPS solo con el envío de comandos.
 - **GPU.** SwiftShader no ofrece `EXT_disjoint_timer_query_webgl2`, así que el tiempo de GPU queda NO SOPORTADO. Con `LINEA_BASE_GPU=1` y una GPU que la ofrezca se mide. La página activa `__falconPerfilGPU` para que el `RelojGPU` de Lumbre no abra una consulta dentro de la suya. Las consultas sin resultado se cuentan en `gpuMs.perdidas`. **Esa ruta no se ha ejecutado: aquí no hay GPU real.**
 - **Interpretación.** Estas cifras son la referencia de este entorno de CI. **No** son presupuestos ni indican rendimiento en GPU de usuario. En 3D, el trabajo de dibujo real se cuenta en la GPU (aquí, en la CPU vía SwiftShader), no en «CPU por fotograma».
@@ -100,7 +100,7 @@ CPU por fotograma y dibujos de cada pase de Lumbre en los fotogramas medidos (mi
 | S06 (`media`) | ao | 6,64 ms | 10,9 ms | 1.602 / 1.602 |
 | | escena | 14,97 ms | 21,0 ms | 1.614 / 1.614 |
 
-- **Los picos de p99 de S03–S05 son las capturas de sondas de GI.** El pase `gi` tiene un p99 de entre 15,6 y 23,2 ms y llega a 647 dibujos; su media es de 1,3 a 3 ms. Ningún otro pase pasa de 1,8 ms de p99.
+- **Los picos de p99 de S03–S05 caen en el pase `gi`.** Su p99 está entre 15,6 y 23,2 ms y llega a 647 dibujos; su media es de 1,3 a 3 ms. Ningún otro pase pasa de 1,8 ms de p99. El pico es un único fotograma al arrancar (hallazgo 6), no un coste que se repita.
 - **En S06, la oclusión cuesta casi lo mismo que la escena:** 1.602 dibujos y 6,6 ms de CPU. Es el pase de normales de GTAO, que vuelve a dibujar cada malla. Como la escena es estática, no hay sombras pendientes que se sumen a ese pase.
 - **El pase `reflejo` no dibujó nada** en los 60 fotogramas medidos de S03–S05, y `espejos` solo 6 dibujos como máximo en S05. No se ha investigado por qué: puede depender del intervalo de actualización o de que el reflejo se dibuje en otro sitio.
 
@@ -158,7 +158,13 @@ Sigue igual que antes del cambio: `lumbre-proxy` no incluye la rugosidad en la f
 3. **No hay tiempo de GPU por pase.** Ya se mide la CPU y los dibujos de cada pase (F1-01). La GPU por pase llegará con el Render Graph, que puede encadenar consultas de tiempo sin anidarlas.
 4. **Sin instancing ni batching (S06).** Cada malla cuesta al menos dos dibujos: la escena y el pase de normales de GTAO, más la sombra cuando se redibuja. 1.600 objetos iguales dan 3.216 dibujos. El material propio por malla ya se ha corregido (F2-01, abajo); el instancing sigue pendiente.
 5. **El espejo curvo sale quemado (S05).** La esfera con `reflejo: 'curvo'` se ve como una mancha blanca con resplandor, sin el entorno reflejado; el espejo plano sí refleja bien. `lumbre.stats.espejos` vale 0 también aquí. Hay que revisarlo en Lumbre antes de usar espejos curvos en una plantilla.
-6. **Las capturas de sondas de GI producen los picos de p99** (S03–S05): hasta 23 ms de CPU y 647 dibujos en un fotograma. El presupuesto `msGI` reparte las capturas por tiempo, pero su peor fotograma sigue pasando de 16,7 ms. Antes de tocar Lumbre, hay que medirlo en GPU real.
+6. **El p99 de S03–S05 es un tirón único al arrancar, no un pico que se repita.** Midiendo fotograma a fotograma:
+   - El tirón cae siempre en el primer fotograma medido (el 5), con 4–7 sondas y 18–25 ms dentro del pase `gi`.
+   - En el fotograma 4 llega el primer reflejo: `scene.environment` cambia a un mapa de otro tamaño, y three.js compila una variante nueva de los materiales (con `envMap`).
+   - En el fotograma 5 la captura de GI usa esa variante y espera al driver.
+   - Pasada la carga, los fotogramas con GI cuestan 1–8 ms.
+
+   Se probó a crear y compilar la sonda de reflejo al configurar Lumbre. No bastó: la clave del programa también depende del destino (espacio de color) y de las luces y sombras de cada pasada. No se ha integrado.
 7. **GTAO dobla los dibujos en escenas densas** (S06): su pase de normales cuesta lo mismo que la escena. Con instancing (F2), el coste bajaría en los dos pases.
 8. **Las PR #8–#14 ya están en `main`** (fusionadas el 28-11-2026). Las cifras de «Coste por pase» se midieron con ellas; las de la tabla general de resultados, antes de fusionarlas, aunque un ensayo con las PR dio las mismas capturas.
 

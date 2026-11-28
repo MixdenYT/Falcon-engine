@@ -549,7 +549,8 @@ export async function crearVisor3D(contenedor, op = {}) {
     }
     if (t - ultimoInforme >= 250) {
       ultimoInforme = t;
-      bus.emit('grafico:diagnostico', { ...lumbre.diagnostico(), fpsVisor });
+      // Fuera del sombreado final Lumbre no dibuja: sus pases serían los del último fotograma final.
+      bus.emit('grafico:diagnostico', { ...lumbre.diagnostico(), fpsVisor, ...(final ? {} : { pases: null }) });
     }
     requestAnimationFrame(bucle);
   }

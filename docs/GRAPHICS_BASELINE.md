@@ -163,6 +163,8 @@ La hizo un agente distinto del autor, que leyó el código y ejecutó la baterí
 
 Sigue igual que antes del cambio: `lumbre-proxy` no incluye la rugosidad en la firma del material.
 
+**Quinta revisión (panel de pases).** No encontró nada crítico. Corregido: al salir del sombreado «Final», la fila seguía mostrando los pases del último fotograma final; ahora muestra «—».
+
 ## Hallazgos
 
 1. ~~**Metales negros en calidad `baja` (S02).**~~ **Era un error de la medición, no del motor.** La página no aplicaba el entorno de reserva que el juego sí aplica (`aplicarReflejos`). Con él, los metales reflejan en `baja`. Corregido en la página.

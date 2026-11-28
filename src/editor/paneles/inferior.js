@@ -102,8 +102,8 @@ export function crearInferior(contenedor, op = {}) {
       fijar('gpu', d.msSondaGPU == null ? 'No disponible' : `${numero(d.msSondaGPU)} ms`);
       // Solo los pases que hicieron algo en el fotograma (los vacíos, como un reflejo que no tocaba, se omiten).
       const pases = (d.pases || []).filter(p => p.llamadasDibujo > 0 || p.cpuMs >= 0.05);
-      const e = panel.querySelector('[data-k="pases"]');
-      if (e) e.replaceChildren(...(pases.length ? pases.map(p => el(`<span>${esc(p.nombre)} <i>${numero(p.cpuMs)} ms · ${numero(p.llamadasDibujo)}</i></span>`)) : [document.createTextNode('—')]));
+      const etiquetas = pases.map(p => el(`<span>${esc(p.nombre)} <i>${numero(p.cpuMs)} ms · ${numero(p.llamadasDibujo)}</i></span>`));
+      panel.querySelector('[data-k="pases"]')?.replaceChildren(...(etiquetas.length ? etiquetas : [document.createTextNode('—')]));
     };
     const quitar = bus.on('grafico:diagnostico', actualizar);
     return () => quitar();

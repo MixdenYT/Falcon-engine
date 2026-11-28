@@ -132,6 +132,10 @@ S01–S05 no cambian (todas dan IGUAL). `ao` no mejora porque GTAO ya dibuja con
 
 **A/B intercalado** (S06, 4 pares, mismo equipo): CPU media de 16,19 ms antes a 14,84 ms después (−1,35 ms, −8 %). El código nuevo ganó en los 4 pares. Capturas de S01–S06 iguales. Sin A/B, el ruido entre ejecuciones (±2 ms) tapa esta mejora.
 
+**Revisión cruzada (F2-02).** No encontró nada crítico. Comprobó que en el juego y en el editor nada mueve objetos entre `actualizar` y `renderizar`: animación, huesos, IK y temblor de cámara van antes, y las cámaras de espejos, reflejo y sombras rehacen su matriz a mano. Límites aceptados:
+- una luz direccional que añada un script tarda hasta 30 fotogramas en seguir a la cámara;
+- si en el futuro algo mueve objetos entre `actualizar` y `renderizar`, deberá llamar a `updateMatrixWorld` él mismo.
+
 ## Revisión cruzada
 
 La hizo un agente distinto del autor, que leyó el código y ejecutó la batería. No encontró nada crítico en SwiftShader. Hallazgos y qué se hizo:

@@ -7,6 +7,27 @@ Aquí van los cambios de la rama `motor-ara` respecto a `main` (`66fea90`, Falco
 
 ## [Sin publicar]
 
+## [1.5.0] — 2026-11-28
+
+Sale en el canal Estable. Notas para usuarios: `notas/v1.5.0.md`.
+
+### Añadido
+- Física de cajas 3D, cámara 3D (`ControladorCamara3D`, `src/motor/ara/camara3d.ara`) y movimiento de personajes 3D en el núcleo de Ara (PR #13, #14 y `codex/camara3d-ara`). La cámara de `codex/camara3d-ara` sustituye a la de la #13; pruebas en `pruebas/camara3d-ara.test.js`.
+- Diagnóstico gráfico: `leerEstadisticasRenderer`, `Lumbre.diagnostico()` (PR #9) y panel de rendimiento del editor 3D (PR #10), con el coste por pase de Lumbre (`PerfilPases`, CPU, dibujos y GPU opcional).
+- Línea base gráfica GFX-00: `herramientas/linea-base-grafica.mjs` y `pruebas/linea-base/`, con escenas S01–S06 y plantillas P01–P04, capturas de referencia deterministas y `docs/GRAPHICS_BASELINE.md`.
+- Prueba WebGL real en CI con Chromium y SwiftShader (PR #12).
+- Licencia de publicación en Exportar juego; sin ella, marca de agua «Hecho con Falcon engine · versión de prueba». `PRODUCT.md`.
+
+### Cambiado
+- `LICENSE` 2.0: editor gratis; licencia de publicación de 20 € por juego (el canal de pago está pendiente).
+- Nombre visible «Falcon engine»; `productName`, `appId`, instaladores y carpeta de proyectos no cambian.
+- Calidad automática con histéresis: baja por debajo de 42 FPS y sube por encima de 58 (PR #8).
+- Mallas básicas con el mismo color comparten material; Lumbre calcula las matrices una vez por fotograma y sigue las luces de sombra desde su registro.
+
+### Corregido
+- Espejo curvo quemado por el bloom: el parche de Lumbre limita el brillo lineal a 16, escalando por el canal mayor.
+- Liberación de geometrías, materiales y texturas al destruir escenas 3D (PR #11).
+
 ## [1.4.0] — 2026-11-21
 
 Sale en el canal Pruebas (prerelease de GitHub). Notas para usuarios: `notas/v1.4.0.md`.

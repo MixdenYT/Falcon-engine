@@ -3,6 +3,10 @@
 import * as THREE from 'three';
 
 export const INTENSIDAD_GI = { value: 1 };
+// Brillo máximo de un píxel (lineal, antes del tonemapping). El destello del sol en una superficie casi espejo
+// vale cientos: tras ACES ya era blanco igual, pero el bloom lo convertía en un halo que tapaba la esfera entera
+// (S05) y el filtrado de los reflejos lo repartía. Por encima de ~16 el tonemapping no distingue nada.
+const LIMITE_BRILLO = '16.0';
 
 const SC = THREE.ShaderChunk;
 if (!SC.__lumbre) {
@@ -117,9 +121,10 @@ export function prepararMaterial(m) {
     sh.uniforms.lumbreAOTex = AO_PANTALLA.textura;
     sh.uniforms.lumbreAOInv = AO_PANTALLA.inv;
     sh.fragmentShader = '#define USE_LUMBRE\nuniform float lumbreAO;\nuniform sampler2D lumbreAOTex;\nuniform vec2 lumbreAOInv;\n'
-      + sh.fragmentShader.replace('#include <aomap_fragment>', '#include <aomap_fragment>' + CODIGO_AO);
+      + sh.fragmentShader.replace('#include <aomap_fragment>', '#include <aomap_fragment>' + CODIGO_AO)
+        .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n\tgl_FragColor.rgb = min( gl_FragColor.rgb, vec3( ' + LIMITE_BRILLO + ' ) );');
   };
   const clave = m.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : null;
-  m.customProgramCacheKey = () => (clave ? clave() : '') + '|lumbre2';
+  m.customProgramCacheKey = () => (clave ? clave() : '') + '|lumbre3';
   m.needsUpdate = true;
 }

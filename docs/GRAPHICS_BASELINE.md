@@ -217,7 +217,13 @@ Límite aceptado: con `pases.gpu` encendido, `RelojGPU` de Lumbre no mide las so
 
 La línea base se ejecuta en CI, en el trabajo `linea-base-grafica` de `verificar-actualizaciones.yml`. Mide con el Chromium que trae Electron (44.11.5, Chromium 152), con SwiftShader. Ese Chromium lo fija `package-lock.json`, así que un Chrome nuevo no mueve las capturas. Además, es el mismo que ejecuta el juego. El trabajo guarda siempre las capturas y `resultados.json` como artefacto.
 
-Comprobado en este contenedor: las referencias, que se generaron con Chromium 158 de Playwright, dan **0 px** con Electron en las 10 escenas, y el cambio deliberado de S02 se sigue detectando (958 px). Con `CHROME_PATH` se puede seguir midiendo con otro Chrome.
+Con `CHROME_PATH` se puede seguir midiendo con otro Chrome.
+
+**Capturas que no dependen de la velocidad del equipo.** En el primer intento en CI, P03 y P04 salían distintas, y distintas también entre dos ejecuciones (de 147 a 1.707 px y de 5.568 a 2.590 px). El ejecutor es mucho más lento que este contenedor, y Lumbre se adapta a la velocidad del equipo en dos sitios. Aquí se reprodujo limitando la medición a un núcleo (`taskset -c 0`): P04 daba 3.554 px. Para que la imagen dependa solo del número de fotograma, la página:
+- reparte la GI con un coste por sonda fijo de 2 ms (`msSonda`), no con el medido;
+- mide la exposición automática cada 6 fotogramas y espera a su lectura asíncrona.
+
+Con eso, P04 da la misma captura, byte a byte, con 1 y con 4 núcleos, y las 11 comprobaciones pasan con 1 núcleo. Las referencias de S03, S04, S05, P03 y P04 se han regenerado, porque el reparto de la GI ya no es el del equipo. El tiempo de CPU sigue midiéndose con el reloj real. Pero en las escenas con GI no es el que daría el reparto adaptativo del juego: aquí cada fotograma captura tantas sondas como si cada una costara 2 ms. Además, el lienzo 2D se dibuja por software (`--disable-accelerated-2d-canvas`), porque S01 salía distinta en el ejecutor (587 px).
 
 ## Hallazgos
 

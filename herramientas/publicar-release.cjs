@@ -20,9 +20,9 @@ try { existente = JSON.parse(gh('release', 'view', tag, '--json', 'isDraft,tagNa
   catch (error) { if (!String(error.stderr || error.message).includes('HTTP 404')) throw error; }
 }
 if (existente && !existente.isDraft) throw Error('Esta versión ya está publicada; no se reemplazan binarios públicos');
-if (!existente) gh('release', 'create', tag, '--draft', '--target', process.env.RELEASE_COMMIT, '--title', `Falcon Engine ${version}`, '--notes-file', notas, ...(canal === 'pruebas' ? ['--prerelease'] : []));
+if (!existente) gh('release', 'create', tag, '--draft', '--target', process.env.RELEASE_COMMIT, '--title', `Falcon engine ${version}`, '--notes-file', notas, ...(canal === 'pruebas' ? ['--prerelease'] : []));
 gh('release', 'upload', tag, ...archivos.map(a => path.join('instaladores', a)), '--clobber');
 const remoto = JSON.parse(gh('release', 'view', tag, '--json', 'assets,isDraft'));
 if (!remoto.isDraft || archivos.some(n => !remoto.assets.some(a => a.name === n && a.size === fs.statSync(path.join('instaladores', n)).size))) throw Error('No se publicará: la subida está incompleta');
-gh('release', 'edit', tag, '--draft=false', ...tipo, '--title', `Falcon Engine ${version}`, '--notes-file', notas);
+gh('release', 'edit', tag, '--draft=false', ...tipo, '--title', `Falcon engine ${version}`, '--notes-file', notas);
 console.log(gh('release', 'view', tag, '--json', 'url', '--jq', '.url').trim());

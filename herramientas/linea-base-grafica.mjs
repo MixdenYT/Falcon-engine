@@ -55,7 +55,9 @@ if (process.env.CHROME_PATH) {
   version = `Chrome ${navegador.version()}`;
   nuevaPagina = () => navegador.newPage({ deviceScaleFactor: 1 });
 } else {
-  navegador = await _electron.launch({ executablePath: requerir('electron'), args: ['--no-sandbox', ...(process.platform === 'linux' ? ['--ozone-platform=headless'] : []), join(raiz, 'herramientas/linea-base-electron.cjs')] });
+  // Los interruptores van en la línea de órdenes: puestos desde el proceso principal llegan tarde al sandbox y a la GPU.
+  navegador = await _electron.launch({ executablePath: requerir('electron'), args: ['--no-sandbox', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
+    ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']), ...(process.platform === 'linux' ? ['--ozone-platform=headless'] : []), join(raiz, 'herramientas/linea-base-electron.cjs')] });
   version = await navegador.evaluate(() => `Electron ${process.versions.electron} (Chromium ${process.versions.chrome})`);
   // Ventana visible y sin frenado en segundo plano: una oculta puede dejar de recibir requestAnimationFrame.
   nuevaPagina = async () => (await Promise.all([navegador.waitForEvent('window'), navegador.evaluate(({ BrowserWindow }) => {
@@ -94,6 +96,7 @@ try {
     if (!bien) fallidas++;
     resultados.escenas[id] = r;
     console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo} (máx. ${r.render?.llamadasDibujoMax ?? '—'}); ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px)' : 'referencia guardada'}`);
+    if (r.gpu && !resultados.plataforma.webgl) console.log(`WebGL: ${resultados.plataforma.webgl = r.gpu}`);
     if (r.errores.length) console.log(r.errores.join('\n'));
   }
   // Un cambio deliberado de material tiene que notarse; si no, la comparación no sirve.

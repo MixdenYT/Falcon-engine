@@ -43,3 +43,30 @@ jobs:
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
         run: node pruebas/webgl.test.mjs
+  # Juega las plantillas con Electron real antes de fusionar, como hace releases.yml antes de publicar.
+  # En 1.5.0 dos errores que paraban el juego 3D pasaron las pruebas de Node y solo los cazó esta prueba al publicar.
+  jugar-plantillas:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Reconstruir los GLB del CQB
+        run: node herramientas/reconstruir-cqb.cjs
+      - name: Empaquetar la app para Linux x64 (carpeta, sin AppImage)
+        run: npx electron-builder --config electron-builder.config.cjs --linux dir --x64 --publish never
+      - name: Crear, abrir y jugar todas las plantillas y la partida CQB con Electron real
+        env:
+          FALCON_QA_EXE: dist-actualizaciones/linux-unpacked/falcon-engine
+        run: node herramientas/probar-instalado.cjs
+      - name: Conservar evidencias si falla
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pruebas-plantillas-pr
+          path: pruebas-instalador/
+          if-no-files-found: ignore
+          retention-days: 14

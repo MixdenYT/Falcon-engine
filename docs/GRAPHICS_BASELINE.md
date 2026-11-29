@@ -13,7 +13,7 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 
 | Variable | Qué hace |
 |---|---|
-| `CHROME_PATH` | Chromium que se usa. Por defecto, el de Playwright. |
+| `CHROME_PATH` | Mide con ese Chrome en lugar del Chromium de Electron, que es el de por defecto. Sus capturas pueden no coincidir con las referencias. |
 | `LINEA_BASE_GPU=1` | Usa la GPU del equipo en vez de SwiftShader. Las referencias versionadas son de SwiftShader: con GPU real, la comparación de imágenes no aplica, pero las métricas sí. |
 | `LINEA_BASE_SALIDA` | Carpeta de resultados. Por defecto `pruebas/linea-base/salida/` (ignorada por git): una captura por escena y `resultados.json`. |
 
@@ -21,7 +21,7 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 |---|---|
 | `pruebas/linea-base/escenas.js` | Datos de las escenas patrón: nodos del motor, cámara y calidad. |
 | `pruebas/linea-base/pagina.html` | Monta cada escena con el código real (`render2d.js`, `escena3d.js`, `lumbre.js`), mide, captura y compara. |
-| `herramientas/linea-base-grafica.mjs` | Sirve el repositorio, abre Chromium, recorre las escenas y escribe `resultados.json`. Sale con 1 si una escena falla. |
+| `herramientas/linea-base-grafica.mjs` | Sirve el repositorio, abre Electron (o Chrome con `CHROME_PATH`), recorre las escenas y escribe `resultados.json`. Sale con 1 si una escena falla. |
 | `pruebas/linea-base/referencias/*.png` | Capturas de referencia (SwiftShader, 384×216, DPR 1). |
 
 ## Qué se mide y cómo
@@ -213,6 +213,12 @@ Sigue igual que antes del cambio: `lumbre-proxy` no incluye la rugosidad en la f
 
 Límite aceptado: con `pases.gpu` encendido, `RelojGPU` de Lumbre no mide las sondas (su consulta caería dentro de la del pase `gi`), así que el reparto de GI se guía solo por la CPU. El editor no enciende `pases.gpu`.
 
+### En CI con el Chromium de Electron
+
+La línea base se ejecuta en CI, en el trabajo `linea-base-grafica` de `verificar-actualizaciones.yml`. Mide con el Chromium que trae Electron (44.11.5, Chromium 152), con SwiftShader. Ese Chromium lo fija `package-lock.json`, así que un Chrome nuevo no mueve las capturas. Además, es el mismo que ejecuta el juego. El trabajo guarda siempre las capturas y `resultados.json` como artefacto.
+
+Comprobado en este contenedor: las referencias, que se generaron con Chromium 158 de Playwright, dan **0 px** con Electron en las 10 escenas, y el cambio deliberado de S02 se sigue detectando (958 px). Con `CHROME_PATH` se puede seguir midiendo con otro Chrome.
+
 ## Hallazgos
 
 1. ~~**Metales negros en calidad `baja` (S02).**~~ **Era un error de la medición, no del motor.** La página no aplicaba el entorno de reserva que el juego sí aplica (`aplicarReflejos`). Con él, los metales reflejan en `baja`. Corregido en la página.
@@ -260,7 +266,6 @@ Hoy no puede, porque ese código no está en `main`.
 - Lo marcado como pendiente en cada escena: texto en S01; normal, emisión y transparencia en S02; emisores y cámara en movimiento en S03.
 - Tiempo de GPU medido en hardware real (bajo, medio y alto) con `LINEA_BASE_GPU=1`, y registro del driver.
 - Medir en GPU real la GPU por pase (F1-02), que hoy solo está probada con un contexto simulado.
-- Paso en CI. No se ha añadido porque Chrome cambia de versión en CI y puede mover píxeles fuera de la tolerancia: primero hay que fijar la versión del navegador o generar las referencias en CI.
 - Inventario detallado de materiales, shaders y recursos GPU. Hoy está en `GRAPHICS.md` (leyendo el código) y aquí solo como recuentos.
 
 ## Estado del roadmap gráfico

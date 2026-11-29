@@ -70,3 +70,29 @@ jobs:
           path: pruebas-instalador/
           if-no-files-found: ignore
           retention-days: 14
+
+  # Línea base gráfica (docs/GRAPHICS_BASELINE.md): S01–S06 y P01–P04 con el Chromium de Electron y SwiftShader.
+  # Electron fija la versión del navegador, así que las capturas no cambian cuando sale un Chrome nuevo.
+  linea-base-grafica:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Reconstruir los GLB del CQB
+        run: node herramientas/reconstruir-cqb.cjs
+      - name: Instalar playwright-core
+        run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.56.1
+      - name: Medir y comparar las capturas
+        run: node herramientas/linea-base-grafica.mjs
+      - name: Conservar capturas y resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linea-base-grafica
+          path: pruebas/linea-base/salida/
+          if-no-files-found: ignore
+          retention-days: 14

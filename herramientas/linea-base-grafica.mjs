@@ -55,7 +55,7 @@ if (process.env.CHROME_PATH) {
   version = `Chrome ${navegador.version()}`;
   nuevaPagina = () => navegador.newPage({ deviceScaleFactor: 1 });
 } else {
-  navegador = await _electron.launch({ executablePath: requerir('electron'), args: [...(process.platform === 'linux' ? ['--ozone-platform=headless'] : []), join(raiz, 'herramientas/linea-base-electron.cjs')] });
+  navegador = await _electron.launch({ executablePath: requerir('electron'), args: ['--no-sandbox', ...(process.platform === 'linux' ? ['--ozone-platform=headless'] : []), join(raiz, 'herramientas/linea-base-electron.cjs')] });
   version = await navegador.evaluate(() => `Electron ${process.versions.electron} (Chromium ${process.versions.chrome})`);
   // Ventana visible y sin frenado en segundo plano: una oculta puede dejar de recibir requestAnimationFrame.
   nuevaPagina = async () => (await Promise.all([navegador.waitForEvent('window'), navegador.evaluate(({ BrowserWindow }) => {

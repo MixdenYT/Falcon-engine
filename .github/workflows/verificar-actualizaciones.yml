@@ -84,13 +84,12 @@ jobs:
       - run: npm ci
       - name: Reconstruir los GLB del CQB
         run: node herramientas/reconstruir-cqb.cjs
-      # En otra carpeta: instalarlo en node_modules con --ignore-scripts reinstala Electron sin su binario.
+      # En otra carpeta, para no tocar el node_modules que dejó npm ci.
       - name: Instalar playwright-core
         run: npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-package-lock --ignore-scripts playwright-core@1.56.1
       - name: Medir y comparar las capturas
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
-          DEBUG: pw:browser
         run: node herramientas/linea-base-grafica.mjs
       - name: Conservar capturas y resultados
         if: always()

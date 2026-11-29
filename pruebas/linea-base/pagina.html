@@ -159,7 +159,7 @@
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
       lumbre.pases.gpu = !!ext;
       const pasesPorCuadro = [];
-      const tiempos = [];
+      const tiempos = [], todos = [];
       let info = null, maxDibujos = 0, maxTriangulos = 0;
       for (let i = 0; i < calentamiento + cuadros; i++) {
         renderer.info.reset();
@@ -170,11 +170,19 @@
         if (i >= calentamiento) { pasesPorCuadro.push({ cuadro: lumbre.pases.cuadro - 1, pases: (lumbre.pases.ultimo || []).length }); for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p); }
         const dt = performance.now() - t;
         if (i >= calentamiento) tiempos.push(dt);
+        todos.push(dt);
         if (i >= calentamiento) { maxDibujos = Math.max(maxDibujos, renderer.info.render.calls); maxTriangulos = Math.max(maxTriangulos, renderer.info.render.triangles); }
         info = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points, lines: renderer.info.render.lines };
         await new Promise(requestAnimationFrame);
       }
       r.cpuMs = resumen(tiempos);
+      // Arranque: el calentamiento no entra en cpuMs, pero es donde se notan los tirones (compilación de shaders,
+      // primeras capturas). Tirón = fotograma de más de 50 ms en toda la ejecución.
+      r.arranque = {
+        primerosMs: todos.slice(0, 10).map(t => Math.round(t * 10) / 10),
+        peorMs: Math.round(Math.max(...todos) * 10) / 10,
+        tirones50: todos.filter(t => t > 50).length,
+      };
       // GPU de cada fotograma medido = suma de los resultados de sus propios pases (PerfilPases los etiqueta con el
       // fotograma). Se espera a los que faltan (máx. 2 s); un fotograma con algún pase sin resultado es «perdido».
       const porNombre = {};

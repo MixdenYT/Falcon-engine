@@ -148,6 +148,26 @@ S01–S05 no cambian (todas dan IGUAL). `ao` no mejora porque GTAO ya dibuja con
 - una luz direccional que añada un script tarda hasta 30 fotogramas en seguir a la cámara;
 - si en el futuro algo mueve objetos entre `actualizar` y `renderizar`, deberá llamar a `updateMatrixWorld` él mismo.
 
+### F2-03: el primer reflejo, durante la carga
+
+**Métrica nueva.** `render.arranque` guarda el tiempo de CPU de los 10 primeros fotogramas, el peor de toda la ejecución y cuántos superan 50 ms. Los fotogramas de calentamiento no entran en `cpuMs`, y es justo ahí donde se notan los tirones de arranque.
+
+**Lo que mostró.** Tras la carga había un segundo parón en los fotogramas 4 y 5:
+- P04: 433 + 138 ms; P03: 327 + 136 ms; S05: 106 ms.
+- Es el momento en que llega el primer reflejo: `scene.environment` cambia, y todos los materiales se recompilan con la escena ya a la vista.
+
+**Cambio.** El primer reflejo se hace entero (6 caras y filtrado PMREM) en el fotograma 1, antes que la GI. Los siguientes siguen repartidos: dos caras por fotograma y el filtrado al siguiente.
+
+| Escena | Fotogramas 0–5 antes (ms) | Después (ms) | Tirones > 50 ms |
+|---|---|---|---|
+| P04 | 1.046 · 587 · 10 · 7 · **433** · **138** | 920 · 1.218 · 9 · 5 · 4 · 4 | 4 → 2 |
+| P03 | 709 · 407 · 5 · 5 · **327** · **136** | 762 · 770 · 4 · 4 · 3 · 6 | 4 → 2 |
+| S05 | 403 · 203 · 3 · 4 · **106** · 15 | 437 · 412 · 3 · 6 · 4 · 6 | 3 → 2 |
+
+- **No acorta la carga:** el trabajo es el mismo y se concentra en los fotogramas 0 y 1. Lo que desaparece es el parón con la escena ya a la vista.
+- **Capturas:** cambian S05 (207 px, solo dentro de la esfera de espejo curvo, porque el reflejo general llega antes) y P04 (30 px). Referencias regeneradas; todas dan 0 px entre ejecuciones.
+- Cifras de SwiftShader; sin verificar en GPU real.
+
 ## Revisión cruzada
 
 La hizo un agente distinto del autor, que leyó el código y ejecutó la batería. No encontró nada crítico en SwiftShader. Hallazgos y qué se hizo:

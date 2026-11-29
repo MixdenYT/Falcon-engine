@@ -1270,11 +1270,15 @@ export class Lumbre {
     this.r.shadowMap.autoUpdate = false;
     ocultar();
     ESPEJOS_ACTIVOS.value = 0;
-    dibujarCaras(this.r, this.scene, rf.camara, rf.cara, rf.cara + 2);
-    rf.cara += 2;
+    // Sin reflejo previo se capturan las seis caras de golpe (ver actualizar); después, dos por fotograma.
+    const hasta = rf.rt ? rf.cara + 2 : 6;
+    dibujarCaras(this.r, this.scene, rf.camara, rf.cara, hasta);
+    rf.cara = hasta;
     ESPEJOS_ACTIVOS.value = 1;
     restaurar();
     this.r.shadowMap.autoUpdate = sombras;
+    // El primero se filtra y se aplica en la misma llamada.
+    if (!rf.rt && rf.cara >= 6) this.actualizarReflejo(camara, 0, ocultar, restaurar, cambioLuz);
   }
 
   // ---------- Posproceso ----------
@@ -1408,8 +1412,13 @@ export class Lumbre {
     for (const l of this.luces.keys()) if (l.shadow && l.shadow.needsUpdate) { l.shadow.needsUpdate = false; aplazadas.push(l); }
     try {
       const P = this.pases;
+      // El primer reflejo se hace entero y antes que la GI: cambia scene.environment, y si llegara fotogramas
+      // después (como los siguientes, repartidos) los materiales se recompilarían con el juego ya en marcha
+      // (~460-570 ms de parón en las plantillas Mazmorra y Pruebas de iluminación). Así cae en la carga.
+      const primerReflejo = this.usaReflejos && camara && this._dibujada && !this.reflejo?.rt;
+      if (primerReflejo) P.medir('reflejo', () => this.actualizarReflejo(camara, dt, ocultar, restaurar, true));
       if (this.usaGI) P.medir('gi', () => this.actualizarGI(camara || this.scene, ocultar, restaurar, dt));
-      if (this.usaReflejos && camara && this._dibujada) P.medir('reflejo', () => this.actualizarReflejo(camara, dt, ocultar, restaurar, cambioLuz || this._forzar));
+      if (!primerReflejo && this.usaReflejos && camara && this._dibujada) P.medir('reflejo', () => this.actualizarReflejo(camara, dt, ocultar, restaurar, cambioLuz || this._forzar));
       if (camara && this._dibujada) P.medir('espejos', () => this.actualizarEspejos(camara, dt, ancho, alto, () => ocultar(false), restaurar, hayCambios));
     } finally {
       for (const l of aplazadas) l.shadow.needsUpdate = true;

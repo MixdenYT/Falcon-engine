@@ -39,7 +39,7 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 | Carga de escena | `Escena3D.construir()` | Solo primitivas: sin GLB ni texturas. |
 | Comparación visual | Píxel a píxel, máximo de los canales RGB | Distinto si la diferencia es mayor que `umbral` (16/255). La escena falla si los píxeles distintos superan su `tolerancia` (en `escenas.js`: 0,05 % en todas). Los dos se cambian con `?umbral=` y `?tolerancia=`. |
 
-**Por qué estas tolerancias.** Desde el 28-11-2026 la página fija una semilla de `Math.random`. GTAO genera su ruido con él, y antes cada captura salía distinta: S03 variaba entre 57 y 106 px, y S06 unos 150 px cuando se añadió el entorno de reserva. Con la semilla, las seis escenas dan 0 px en tres ejecuciones seguidas, así que todas usan 0,05 % (41 px), que solo cubre redondeos. El cambio deliberado de S02 da 958 px (1,2 %), 23 veces el límite.
+**Por qué estas tolerancias.** Desde el 28-11-2026 la página fija una semilla de `Math.random`. GTAO genera su ruido con él, y antes cada captura salía distinta: S03 variaba entre 57 y 106 px, y S06 unos 150 px cuando se añadió el entorno de reserva. Con la semilla, las seis escenas dan 0 px en tres ejecuciones seguidas, así que todas usan 0,05 % (41 px), que solo cubre redondeos. El cambio deliberado de S02 daba 958 px (1,2 %), 23 veces el límite; con los objetos de material propio da 906 px.
 
 **Entorno de reserva.** Desde la misma fecha, la página llama a `aplicarReflejos(renderer, escena, 0.35)` antes de crear Lumbre, como hace `Mundo3D.construir`. Antes no lo hacía, y las escenas se veían sin el mapa de entorno que tiene el juego. Las referencias se regeneraron. Las cifras de las tablas anteriores a esta fecha se midieron sin él.
 
@@ -47,8 +47,8 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 
 | ID | Escena | Estado | Qué cubre |
 |---|---|---|---|
-| S01 | Render 2D | Hecha | Fondo, mosaicos, plataforma, sprites con forma, escala no uniforme, rotación, alpha, orden por `z`, fotograma de un atlas 2×2, partículas congeladas, panel de UI. **Sin texto**, porque las fuentes cambian entre sistemas; queda pendiente. |
-| S02 | PBR Lab | Hecha | 8 esferas: metálico 0/1 × rugosidad 0,05/0,35/0,65/0,95, sol con sombra, calidad `baja`. Pendiente: normal, emisión, transparencia y UV (necesitan archivos `.mat`). |
+| S01 | Render 2D | Hecha | Fondo, mosaicos, plataforma, sprites con forma, escala no uniforme, rotación, alpha, orden por `z`, fotograma de un atlas 2×2, partículas congeladas, panel de UI. **Sin texto**, porque las fuentes cambian entre sistemas y la captura de este contenedor no coincidiría con la de CI. Para cubrirlo haría falta una fuente incluida en el repositorio. |
+| S02 | PBR Lab | Hecha | 8 esferas: metálico 0/1 × rugosidad 0,05/0,35/0,65/0,95, sol con sombra, calidad `baja`. Delante, tres objetos con material propio (`.mat` creado en memoria con `materialBasico`, como las plantillas): una esfera emisiva, una de vidrio transparente y un bloque con relieve (mapa de normales de `texturaRelieve`). Comprobado que la comparación nota si falta cada uno: sin emisión, 722 px; sin transparencia, 577 px; sin relieve, 180 px (límite: 41 px). El relieve va en un bloque porque en una esfera pequeña no cambiaba ningún píxel. |
 | S03 | Lumbre Interior | Hecha | Habitación cerrada con ventana, bombilla con sombra, GI por sondas, calidad `media` (GI, GTAO, bloom). Pendiente: emisores móviles y cámara en movimiento. |
 | S04 | Lumbre Exterior | Hecha | Sol bajo con sombra, cielo, niebla, GI, casa y 18 «árboles» a entre 5 y 60 m. **Sin vegetación** (son conos: el motor no tiene vegetación) y **sin cascadas** (Lumbre usa un solo mapa de sombra del sol, que sigue a la cámara). |
 | S05 | Reflections | Hecha | Sonda de reflejo, espejo plano («agua»), espejo curvo y metal rugoso. Hay también un objeto metálico fuera de pantalla que **no aparece reflejado**: el espejo plano no lo alcanza y el curvo sale quemado (hallazgo 5). **Sin SSR** (no existe en el motor) y sin agua animada. |
@@ -221,7 +221,8 @@ Con `CHROME_PATH` se puede seguir midiendo con otro Chrome.
 
 **Capturas que no dependen de la velocidad del equipo.** En el primer intento en CI, P03 y P04 salían distintas, y distintas también entre dos ejecuciones (de 147 a 1.707 px y de 5.568 a 2.590 px). El ejecutor es mucho más lento que este contenedor, y Lumbre se adapta a la velocidad del equipo en dos sitios. Aquí se reprodujo limitando la medición a un núcleo (`taskset -c 0`): P04 daba 3.554 px. Para que la imagen dependa solo del número de fotograma, la página:
 - reparte la GI con un coste por sonda fijo de 2 ms (`msSonda`), no con el medido;
-- mide la exposición automática cada 6 fotogramas y espera a su lectura asíncrona.
+- mide la exposición automática cada 6 fotogramas y espera a su lectura asíncrona;
+- espera a que carguen todas las texturas de la escena antes del primer fotograma (como mucho 10 s).
 
 Con eso, P04 da la misma captura, byte a byte, con 1 y con 4 núcleos, y las 11 comprobaciones pasan con 1 núcleo. Las referencias de S03, S04, S05, P03 y P04 se han regenerado, porque el reparto de la GI ya no es el del equipo. El tiempo de CPU sigue midiéndose con el reloj real. Pero en las escenas con GI no es el que daría el reparto adaptativo del juego: aquí cada fotograma captura tantas sondas como si cada una costara 2 ms. Además, el lienzo 2D se dibuja por software (`--disable-accelerated-2d-canvas`), porque S01 salía distinta en el ejecutor (587 px).
 
@@ -269,7 +270,7 @@ Hoy no puede, porque ese código no está en `main`.
 ## Qué falta para cerrar GFX-00
 
 - S07 con comparación de capturas o comandos de dibujo. Necesita Windows, el compilador de Ara y un runtime nativo que dibuje 3D.
-- Lo marcado como pendiente en cada escena: texto en S01; normal, emisión y transparencia en S02; emisores y cámara en movimiento en S03.
+- Lo marcado como pendiente en cada escena: texto en S01 (necesita una fuente incluida en el repositorio) y emisores y cámara en movimiento en S03.
 - Tiempo de GPU medido en hardware real (bajo, medio y alto) con `LINEA_BASE_GPU=1`, y registro del driver.
 - Medir en GPU real la GPU por pase (F1-02), que hoy solo está probada con un contexto simulado.
 - Inventario detallado de materiales, shaders y recursos GPU. Hoy está en `GRAPHICS.md` (leyendo el código) y aquí solo como recuentos.

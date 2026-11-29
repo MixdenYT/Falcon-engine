@@ -84,6 +84,22 @@
       return { raiz: escena.raiz || escena, proyecto: { url, leerJSON, ajustesImportacion: (rel) => importacion[rel] || {} }, escena: datos.escena_principal };
     }
 
+    // Escena patrón: sus materiales (.mat) y texturas de relieve se crean en memoria con el código de las plantillas.
+    async function proyectoEscena(def) {
+      const archivos = new Map();
+      if (def.materiales || def.relieves) {
+        const { materialBasico } = await import('/src/motor/plantillas.js');
+        const { texturaRelieve } = await import('/src/motor/generadores.js');
+        for (const [rel, op] of Object.entries(def.materiales || {})) archivos.set(rel, materialBasico(rel.split('/').pop().replace('.mat', ''), op));
+        for (const rel of def.relieves || []) archivos.set(rel, URL.createObjectURL(new Blob([await texturaRelieve()])));
+      }
+      return { raiz: def.raiz, proyecto: {
+        url: (rel) => archivos.has(rel) ? archivos.get(rel) : '/' + rel,
+        leerJSON: async (rel) => archivos.has(rel) ? structuredClone(archivos.get(rel)) : (await fetch('/' + rel)).json(),
+        ajustesImportacion: () => ({}),
+      } };
+    }
+
     async function medir2D(lienzo) {
       const { Render2D, CacheImagenes } = await import('/src/motor/render2d.js');
       lienzo.width = ancho; lienzo.height = alto;
@@ -116,14 +132,16 @@
       renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.info.autoReset = false;
       const gl = renderer.getContext();
-      const fuente = def.plantilla ? await cargarPlantilla(def.plantilla)
-        : { raiz: def.raiz, proyecto: { url: (ruta) => '/' + ruta, ajustesImportacion: () => ({}) } };
+      const fuente = def.plantilla ? await cargarPlantilla(def.plantilla) : await proyectoEscena(def);
       const escena = new Escena3D(fuente.proyecto);
       const raiz = structuredClone(fuente.raiz);
       if (q.get('alterar')) raiz.hijos.find(n => n.tipo === 'Malla3D' && n.props.malla !== 'plano').props.color = '#2E86DE';
       const t0 = performance.now();
       await escena.construir(raiz);
       r.cargaMs = +(performance.now() - t0).toFixed(3);
+      // Las texturas cargan en segundo plano: la captura no debe depender de cuándo llegan (fuera de cargaMs).
+      const limiteTex = performance.now() + 10000;
+      while ([...escena.texturas.values()].some(t => !t.image) && performance.now() < limiteTex) await new Promise(ok => setTimeout(ok, 5));
       aplicarReflejos(renderer, escena.scene, 0.35);   // como Mundo3D.construir: entorno de reserva antes de Lumbre
       const lumbre = new Lumbre(renderer, escena, {});
       lumbre.pases.activo = true;

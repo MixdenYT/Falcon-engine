@@ -37,7 +37,14 @@ export const ESCENAS = {
   S02: {
     nombre: 'PBR Lab', tipo: '3d', calidad: 'baja', tolerancia: 0.0005,
     camara: { pos: [0, 2.6, 7.5], mira: [0, 0.6, 0], fov: 45 },
-    // Rejilla de esferas: metálico por filas, rugosidad por columnas; más un emisor y un transparente pendientes de material propio.
+    // Rejilla de esferas: metálico por filas, rugosidad por columnas. Delante, tres con material propio (.mat):
+    // emisión, transparencia y relieve (mapa de normales generado como en las plantillas).
+    materiales: {
+      'materiales/emisor.mat': { color: '#3A2A1A', rugosidad: 0.6, emision: '#FF8A3D' },
+      'materiales/vidrio.mat': { color: '#A9C8D9', rugosidad: 0.05, metalico: 0.1, opacidad: 0.35, superficie: 'transparente' },
+      'materiales/relieve.mat': { color: '#C9BFAA', rugosidad: 0.7, relieve: 'texturas/relieve.png' },
+    },
+    relieves: ['texturas/relieve.png'],
     raiz: nodo('raiz', 'Escena', {}, [
       nodo('entorno', 'Entorno', { cielo: '#1B2A3A', horizonte: '#6B7C8C', ambiente: 0.4 }),
       nodo('sol', 'Luz3D', { tipo_luz: 'direccional', intensidad: 2.5, sombras: true, posicion: [4, 8, 5], rotacion: [-50, 35, 0] }),
@@ -46,6 +53,11 @@ export const ESCENAS = {
         malla: 'esfera', posicion: [-2.25 + c * 1.5, 0.6 + f * 1.3, 0], escala: [1, 1, 1],
         color: f ? '#D9A441' : '#C0392B', metalico: f, rugosidad: [0.05, 0.35, 0.65, 0.95][c],
       }))),
+      ...['emisor', 'vidrio'].map((m, i) => nodo(`esfera_${m}`, 'Malla3D', {
+        malla: 'esfera', posicion: [-1.6 + i * 1.6, 0.4, 1.6], escala: [0.7, 0.7, 0.7], material: `materiales/${m}.mat`,
+      })),
+      // El relieve se ve en un bloque de caras planas; en una esfera pequeña no cambiaba ningún píxel.
+      nodo('bloque_relieve', 'Malla3D', { malla: 'cubo', posicion: [2.3, 0.65, 2.6], rotacion: [0, -30, 0], escala: [1.3, 1.3, 1.3], material: 'materiales/relieve.mat' }),
     ]),
   },
   S03: {

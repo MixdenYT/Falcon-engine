@@ -4,8 +4,11 @@
 //   node herramientas/linea-base-grafica.mjs --actualizar    guarda las capturas como nuevas referencias
 //   node herramientas/linea-base-grafica.mjs S02 S03         solo esas escenas
 //
-// Variables: CHROME_PATH (navegador; por defecto el de Playwright), LINEA_BASE_GPU=1 (usar la GPU real en
-// vez de SwiftShader), LINEA_BASE_SALIDA (carpeta de resultados; por defecto pruebas/linea-base/salida).
+// Por defecto mide con el Chromium de Electron: su versión la fija package-lock, así que las capturas no cambian
+// cuando se actualiza Chrome, y es el mismo que ejecuta el juego. Las referencias se generaron así.
+// Variables: CHROME_PATH (medir con ese Chrome; sus capturas pueden no coincidir con las referencias),
+// LINEA_BASE_GPU=1 (GPU real en vez de SwiftShader), LINEA_BASE_SALIDA (carpeta de resultados; por defecto
+// pruebas/linea-base/salida).
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -26,8 +29,8 @@ const lista = ids.length ? ids : Object.keys(ESCENAS);
 
 // playwright-core en CI; playwright si está instalado a nivel global (NODE_PATH).
 const requerir = createRequire(import.meta.url);
-let chromium;
-for (const m of ['playwright-core', 'playwright']) { try { ({ chromium } = requerir(m)); break; } catch {} }
+let chromium, _electron;
+for (const m of ['playwright-core', 'playwright']) { try { ({ chromium, _electron } = requerir(m)); break; } catch {} }
 if (!chromium) { console.error('Falta playwright-core (npm install --no-save playwright-core).'); process.exit(2); }
 
 const tipos = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.png': 'image/png', '.wasm': 'application/wasm' };
@@ -42,14 +45,28 @@ await new Promise(ok => servidor.listen(0, '127.0.0.1', ok));
 const base = `http://127.0.0.1:${servidor.address().port}`;
 
 const gpuReal = process.env.LINEA_BASE_GPU === '1';
-const navegador = await chromium.launch({
-  executablePath: process.env.CHROME_PATH || undefined,
-  args: ['--no-sandbox', '--ignore-gpu-blocklist', '--enable-webgl', ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']),
-    '--enable-features=WebGLDraftExtensions', '--enable-privileged-webgl-extensions', '--force-device-scale-factor=1'],
-});
+let navegador, version, nuevaPagina;
+if (process.env.CHROME_PATH) {
+  navegador = await chromium.launch({
+    executablePath: process.env.CHROME_PATH,
+    args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--enable-webgl', ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']),
+      '--enable-features=WebGLDraftExtensions', '--enable-privileged-webgl-extensions', '--force-device-scale-factor=1'],
+  });
+  version = `Chrome ${navegador.version()}`;
+  nuevaPagina = () => navegador.newPage({ deviceScaleFactor: 1 });
+} else {
+  // Los interruptores van en la línea de órdenes: puestos desde el proceso principal llegan tarde al sandbox y a la GPU.
+  navegador = await _electron.launch({ executablePath: requerir('electron'), args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
+    ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']), ...(process.platform === 'linux' ? ['--ozone-platform=headless'] : []), join(raiz, 'herramientas/linea-base-electron.cjs')] });
+  version = await navegador.evaluate(() => `Electron ${process.versions.electron} (Chromium ${process.versions.chrome})`);
+  // Ventana visible y sin frenado en segundo plano: una oculta puede dejar de recibir requestAnimationFrame.
+  nuevaPagina = async () => (await Promise.all([navegador.waitForEvent('window'), navegador.evaluate(({ BrowserWindow }) => {
+    new BrowserWindow({ width: 640, height: 400, webPreferences: { backgroundThrottling: false } }).loadURL('about:blank');
+  })]))[0];
+}
 
 async function ejecutar(id, extra = '') {
-  const pagina = await navegador.newPage({ deviceScaleFactor: 1 });
+  const pagina = await nuevaPagina();
   const fallos = [];
   pagina.on('pageerror', e => fallos.push(e.message));
   pagina.on('console', m => { if (m.type() === 'error') fallos.push(m.text()); });
@@ -62,7 +79,7 @@ async function ejecutar(id, extra = '') {
   return r;
 }
 
-const resultados = { fecha: new Date().toISOString(), commit: null, plataforma: { so: `${os.type()} ${os.release()} ${os.arch()}`, cpu: os.cpus()[0]?.model, nucleos: os.cpus().length, node: process.version, navegador: navegador.version(), rasterizador: gpuReal ? 'GPU del sistema' : 'SwiftShader (CPU)' }, escenas: {} };
+const resultados = { fecha: new Date().toISOString(), commit: null, plataforma: { so: `${os.type()} ${os.release()} ${os.arch()}`, cpu: os.cpus()[0]?.model, nucleos: os.cpus().length, node: process.version, navegador: version, rasterizador: gpuReal ? 'GPU del sistema' : 'SwiftShader (CPU)' }, escenas: {} };
 try { resultados.commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: raiz, encoding: 'utf8' }).trim(); } catch {}
 let fallidas = 0;
 await mkdir(salida, { recursive: true });
@@ -79,6 +96,7 @@ try {
     if (!bien) fallidas++;
     resultados.escenas[id] = r;
     console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo} (máx. ${r.render?.llamadasDibujoMax ?? '—'}); ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px)' : 'referencia guardada'}`);
+    if (r.gpu && !resultados.plataforma.webgl) console.log(`WebGL: ${resultados.plataforma.webgl = r.gpu}`);
     if (r.errores.length) console.log(r.errores.join('\n'));
   }
   // Un cambio deliberado de material tiene que notarse; si no, la comparación no sirve.

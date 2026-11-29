@@ -13,7 +13,7 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 
 | Variable | Qué hace |
 |---|---|
-| `CHROME_PATH` | Chromium que se usa. Por defecto, el de Playwright. |
+| `CHROME_PATH` | Mide con ese Chrome en lugar del Chromium de Electron, que es el de por defecto. Sus capturas pueden no coincidir con las referencias. |
 | `LINEA_BASE_GPU=1` | Usa la GPU del equipo en vez de SwiftShader. Las referencias versionadas son de SwiftShader: con GPU real, la comparación de imágenes no aplica, pero las métricas sí. |
 | `LINEA_BASE_SALIDA` | Carpeta de resultados. Por defecto `pruebas/linea-base/salida/` (ignorada por git): una captura por escena y `resultados.json`. |
 
@@ -21,7 +21,7 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 |---|---|
 | `pruebas/linea-base/escenas.js` | Datos de las escenas patrón: nodos del motor, cámara y calidad. |
 | `pruebas/linea-base/pagina.html` | Monta cada escena con el código real (`render2d.js`, `escena3d.js`, `lumbre.js`), mide, captura y compara. |
-| `herramientas/linea-base-grafica.mjs` | Sirve el repositorio, abre Chromium, recorre las escenas y escribe `resultados.json`. Sale con 1 si una escena falla. |
+| `herramientas/linea-base-grafica.mjs` | Sirve el repositorio, abre Electron (o Chrome con `CHROME_PATH`), recorre las escenas y escribe `resultados.json`. Sale con 1 si una escena falla. |
 | `pruebas/linea-base/referencias/*.png` | Capturas de referencia (SwiftShader, 384×216, DPR 1). |
 
 ## Qué se mide y cómo
@@ -213,6 +213,18 @@ Sigue igual que antes del cambio: `lumbre-proxy` no incluye la rugosidad en la f
 
 Límite aceptado: con `pases.gpu` encendido, `RelojGPU` de Lumbre no mide las sondas (su consulta caería dentro de la del pase `gi`), así que el reparto de GI se guía solo por la CPU. El editor no enciende `pases.gpu`.
 
+### En CI con el Chromium de Electron
+
+La línea base se ejecuta en CI, en el trabajo `linea-base-grafica` de `verificar-actualizaciones.yml`. Mide con el Chromium que trae Electron (44.11.5, Chromium 152), con SwiftShader. Ese Chromium lo fija `package-lock.json`, así que un Chrome nuevo no mueve las capturas. Además, es el mismo que ejecuta el juego. El trabajo guarda siempre las capturas y `resultados.json` como artefacto.
+
+Con `CHROME_PATH` se puede seguir midiendo con otro Chrome.
+
+**Capturas que no dependen de la velocidad del equipo.** En el primer intento en CI, P03 y P04 salían distintas, y distintas también entre dos ejecuciones (de 147 a 1.707 px y de 5.568 a 2.590 px). El ejecutor es mucho más lento que este contenedor, y Lumbre se adapta a la velocidad del equipo en dos sitios. Aquí se reprodujo limitando la medición a un núcleo (`taskset -c 0`): P04 daba 3.554 px. Para que la imagen dependa solo del número de fotograma, la página:
+- reparte la GI con un coste por sonda fijo de 2 ms (`msSonda`), no con el medido;
+- mide la exposición automática cada 6 fotogramas y espera a su lectura asíncrona.
+
+Con eso, P04 da la misma captura, byte a byte, con 1 y con 4 núcleos, y las 11 comprobaciones pasan con 1 núcleo. Las referencias de S03, S04, S05, P03 y P04 se han regenerado, porque el reparto de la GI ya no es el del equipo. El tiempo de CPU sigue midiéndose con el reloj real. Pero en las escenas con GI no es el que daría el reparto adaptativo del juego: aquí cada fotograma captura tantas sondas como si cada una costara 2 ms. Además, el lienzo 2D se dibuja por software (`--disable-accelerated-2d-canvas`), porque S01 salía distinta en el ejecutor (587 px).
+
 ## Hallazgos
 
 1. ~~**Metales negros en calidad `baja` (S02).**~~ **Era un error de la medición, no del motor.** La página no aplicaba el entorno de reserva que el juego sí aplica (`aplicarReflejos`). Con él, los metales reflejan en `baja`. Corregido en la página.
@@ -260,7 +272,6 @@ Hoy no puede, porque ese código no está en `main`.
 - Lo marcado como pendiente en cada escena: texto en S01; normal, emisión y transparencia en S02; emisores y cámara en movimiento en S03.
 - Tiempo de GPU medido en hardware real (bajo, medio y alto) con `LINEA_BASE_GPU=1`, y registro del driver.
 - Medir en GPU real la GPU por pase (F1-02), que hoy solo está probada con un contexto simulado.
-- Paso en CI. No se ha añadido porque Chrome cambia de versión en CI y puede mover píxeles fuera de la tolerancia: primero hay que fijar la versión del navegador o generar las referencias en CI.
 - Inventario detallado de materiales, shaders y recursos GPU. Hoy está en `GRAPHICS.md` (leyendo el código) y aquí solo como recuentos.
 
 ## Estado del roadmap gráfico

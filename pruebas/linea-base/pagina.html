@@ -161,14 +161,21 @@
       const pasesPorCuadro = [];
       const tiempos = [], todos = [];
       let info = null, maxDibujos = 0, maxTriangulos = 0;
+      // Lumbre se adapta a la velocidad del equipo en dos sitios, y en un equipo más lento (el ejecutor de CI) la
+      // captura cambiaría. Para que la imagen dependa solo del número de fotograma:
+      // - el reparto de la GI usa un coste por sonda fijo (2 ms), no el medido;
+      // - la exposición automática se mide cada 6 fotogramas (100 ms a 60 FPS) y se espera a su lectura asíncrona.
+      Object.defineProperty(lumbre, 'msSonda', { get: () => 2 });
       for (let i = 0; i < calentamiento + cuadros; i++) {
         renderer.info.reset();
+        if (lumbre.pasoExposicion) lumbre.pasoExposicion.ultima = i % 6 === 0 ? -Infinity : Infinity;
         const t = performance.now();
         // Paso fijo: el reparto de trabajo de Lumbre depende de dt y debe repetirse igual.
         lumbre.actualizar(cam, 1 / 60, ancho, alto);
         lumbre.renderizar(cam, ancho, alto);
         if (i >= calentamiento) { pasesPorCuadro.push({ cuadro: lumbre.pases.cuadro - 1, pases: (lumbre.pases.ultimo || []).length }); for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p); }
         const dt = performance.now() - t;
+        while (lumbre.pasoExposicion?.leyendo) await new Promise(ok => setTimeout(ok, 1));
         if (i >= calentamiento) tiempos.push(dt);
         todos.push(dt);
         if (i >= calentamiento) { maxDibujos = Math.max(maxDibujos, renderer.info.render.calls); maxTriangulos = Math.max(maxTriangulos, renderer.info.render.triangles); }

@@ -90,6 +90,7 @@ jobs:
       - name: Medir y comparar las capturas
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
+          DEBUG: pw:browser
         run: node herramientas/linea-base-grafica.mjs
       - name: Conservar capturas y resultados
         if: always()

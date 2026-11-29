@@ -168,6 +168,10 @@ S01–S05 no cambian (todas dan IGUAL). `ao` no mejora porque GTAO ya dibuja con
 - **Capturas:** cambian S05 (207 px, solo dentro de la esfera de espejo curvo, porque el reflejo general llega antes) y P04 (30 px). Referencias regeneradas; todas dan 0 px entre ejecuciones.
 - Cifras de SwiftShader; sin verificar en GPU real.
 
+**Revisión cruzada (F2-03).** No encontró nada crítico: la recursión entra una sola vez en la rama del filtrado PMREM y la cámara siempre está definida. Límites aceptados:
+- al cambiar la calidad o activar los reflejos, el reflejo completo se hace en un solo fotograma, en lugar de repartirse; el total es parecido y coincide con la recompilación de `configurar`;
+- las primeras sondas de GI capturan con un reflejo sin luz rebotada, que se renueva en 3 s como mucho.
+
 ## Revisión cruzada
 
 La hizo un agente distinto del autor, que leyó el código y ejecutó la batería. No encontró nada crítico en SwiftShader. Hallazgos y qué se hizo:

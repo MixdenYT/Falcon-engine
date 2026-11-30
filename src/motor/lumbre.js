@@ -25,6 +25,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { restarCajas } from './huecos.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { INTENSIDAD_GI, ESPEJOS_ACTIVOS, AO_PANTALLA, prepararMaterial, prepararEspejo, ajustarSesgo } from './lumbre-parche.js';
 import { CALIDADES, soportaGI, leerEstadisticasRenderer, PerfilPases } from './graficos.js';
 import { ProxyCapturas, QUIETO } from './lumbre-proxy.js';
@@ -1235,6 +1236,8 @@ export class Lumbre {
   quitarReflejo() {
     if (!this.reflejo) return;
     if (this.scene.environment === this.reflejo.rt?.texture) this.scene.environment = this.reflejo.entornoPrevio;
+    // Sin reflejo vuelve el entorno de reserva original (ver igualarEntornoReserva).
+    if (this._entornoOriginal && this.scene.environment === this.reflejo.entornoPrevio) { this.scene.environment = this._entornoOriginal; this._entornoOriginal = null; }
     this.reflejo.cubo.dispose();
     this.reflejo.rt?.dispose();
     this.reflejo.pmrem.dispose();
@@ -1282,6 +1285,77 @@ export class Lumbre {
   }
 
   // ---------- Posproceso ----------
+  /**
+   * Compila durante la carga los shaders que los primeros fotogramas compilarían de uno en uno, con la imagen
+   * congelada: en una RTX 4070 con Direct3D 11, de 1 a 2,8 s en las plantillas con GI (docs/GRAPHICS_BASELINE.md).
+   * Con KHR_parallel_shader_compile, compileAsync los compila en paralelo y sin bloquear. Cada variante depende del
+   * destino (pantalla o textura) y del entorno, así que se compila contra los mismos que usará el motor:
+   * - el entorno de reserva pasa a tener el tamaño del reflejo: three.js elige la variante de cada material por
+   *   el tamaño del entorno (cubeUV), y con tamaños distintos todos los materiales se compilaban dos veces, una en
+   *   el fotograma 0 y otra cuando llegaba el primer reflejo;
+   * - los materiales de la escena, contra la textura del composer (si no hay rejillas de sondas: ver abajo);
+   * - los materiales del posproceso (oclusión, bloom), cada uno con la geometría de FullScreenQuad.
+   * Lo que no se puede adelantar: las variantes con sondas de GI (three.js solo cuenta las rejillas de sondas al
+   * dibujar de verdad, no en compile) y las de sombras.
+   */
+  async precompilar(camara, ancho, alto) {
+    const r = this.r;
+    if (!camara || !r.compileAsync) return;
+    if (this.usaReflejos) this.igualarEntornoReserva();
+    const previo = r.getRenderTarget(), tareas = [];
+    try {
+      if (this.usaComposer) this.asegurarComposer(ancho, alto, camara);
+      // Con rejillas de sondas, las variantes que daría compile no son las que se usan (les falta la marca de la
+      // rejilla): compilarlas solo alargaría la carga.
+      let conRejillas = false;
+      this.scene.traverse(o => { if (o.isLightProbeGrid) conRejillas = true; });
+      r.setRenderTarget(this.composer?.renderTarget1 || null);
+      if (!conRejillas) tareas.push(r.compileAsync(this.scene, camara));
+      const post = this.materialesPosproceso();
+      if (post.length) {
+        const sc = new THREE.Scene(), orto = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        // La geometría de FullScreenQuad es compartida: no se libera.
+        for (const m of post) sc.add(new FullScreenQuad(m)._mesh);
+        tareas.push(r.compileAsync(sc, orto));
+      }
+    } catch (e) { console.warn('Lumbre: precompilar', e); }
+    finally { r.setRenderTarget(previo); }
+    await Promise.all(tareas.map(t => t.catch(e => console.warn('Lumbre: precompilar', e))));
+  }
+
+  // Sustituye el entorno de reserva (aplicarReflejos, RoomEnvironment de 256) por uno del tamaño del reflejo, para
+  // que el reflejo no obligue a recompilar los materiales. Se deshace en quitarReflejo.
+  igualarEntornoReserva() {
+    const env = this.scene.environment, lado = this.aj.reflejoTam || 128;
+    if (!env || env.mapping !== THREE.CubeUVReflectionMapping || env.image?.height === lado * 4 || this.reflejo?.rt) return;
+    let porTam = ENTORNOS_RESERVA.get(this.r);
+    if (!porTam) ENTORNOS_RESERVA.set(this.r, porTam = new Map());
+    if (!porTam.has(lado)) {
+      const pmrem = new THREE.PMREMGenerator(this.r);
+      porTam.set(lado, pmrem.fromScene(new RoomEnvironment(), 0.04, 0.1, 100, { size: lado }).texture);
+      pmrem.dispose();
+    }
+    this._entornoOriginal = env;
+    this.scene.environment = porTam.get(lado);
+    if (this.reflejo) this.reflejo.entornoPrevio = this.scene.environment;
+  }
+
+  // Materiales de los pases de posproceso (oclusión y los del composer), buscados en sus propiedades.
+  materialesPosproceso() {
+    const lista = new Set();
+    const mirar = (v) => {
+      if (!v || typeof v !== 'object') return;
+      if (v.isMaterial) lista.add(v);
+      else if (v.material?.isMaterial) lista.add(v.material);   // FullScreenQuad
+    };
+    // El pase de salida decide sus defines al dibujar por primera vez: compilarlo antes daría otra variante.
+    for (const p of [this.pasoAO, ...(this.composer?.passes || [])]) {
+      if (!p || p.isOutputPass) continue;
+      for (const v of Object.values(p)) Array.isArray(v) ? v.forEach(mirar) : mirar(v);
+    }
+    return [...lista];
+  }
+
   asegurarComposer(ancho, alto, camara) {
     const pr = this.pixelRatio();
     const clave = `${ancho}x${alto}@${pr}|${this.nivel}`;
@@ -1486,6 +1560,9 @@ export class Lumbre {
     this.e.factorAmbiente = 1;
   }
 }
+
+// Entornos de reserva del tamaño de cada reflejo, por renderer (ver Lumbre.igualarEntornoReserva).
+const ENTORNOS_RESERVA = new WeakMap();
 
 // Guarda en `f` la transformación de una malla (las 12 cifras de la matriz afín) y si se ve;
 // devuelve true si ha cambiado. Antes solo se miraban 6 cifras y no se notaba, por ejemplo,

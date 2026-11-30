@@ -63,16 +63,18 @@ const avisosGPU = [];
 if (process.env.CHROME_PATH) {
   navegador = await chromium.launch({
     executablePath: process.env.CHROME_PATH, env: entorno,
-    args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--disable-gpu-watchdog', '--enable-webgl', ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']),
+    args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--disable-gpu-watchdog', '--disable-gpu-shader-disk-cache', '--disable-gpu-program-cache', '--enable-webgl', ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']),
       '--enable-features=WebGLDraftExtensions', '--enable-privileged-webgl-extensions', '--force-device-scale-factor=1'],
   });
   version = `Chrome ${navegador.version()}`;
   nuevaPagina = () => navegador.newPage({ deviceScaleFactor: 1 });
 } else {
+  // --disable-gpu-shader-disk-cache y --disable-gpu-program-cache: cada medición arranca con la caché de shaders vacía,
+  // como la primera vez que se abre un juego. Si no, la segunda ejecución sale mucho más rápida y el A/B engaña.
   // --disable-gpu-watchdog: en CI (ejecutor lento, GPU por software) S06 perdió el contexto WebGL dos veces; el watchdog
   // mata el proceso de GPU si un fotograma tarda demasiado. Aquí se mide, no se juega: mejor esperar.
   // Los interruptores van en la línea de órdenes: puestos desde el proceso principal llegan tarde al sandbox y a la GPU.
-  navegador = await _electron.launch({ executablePath: ejecutableElectron(), env: entorno, args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--disable-gpu-watchdog', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
+  navegador = await _electron.launch({ executablePath: ejecutableElectron(), env: entorno, args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--disable-gpu-watchdog', '--disable-gpu-shader-disk-cache', '--disable-gpu-program-cache', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
     ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']), ...(process.platform === 'linux' ? ['--ozone-platform=headless'] : []), join(raiz, 'herramientas/linea-base-electron.cjs')] });
   version = await navegador.evaluate(() => `Electron ${process.versions.electron} (Chromium ${process.versions.chrome})`);
   // Mensajes del proceso de GPU (watchdog, contexto perdido): se imprimen al final si alguna escena falla.
@@ -90,6 +92,10 @@ async function ejecutar(id, extra = '') {
   pagina.on('console', m => { if (m.type() === 'error') fallos.push(m.text()); });
   const ref = actualizar || soloMedir ? '' : `&referencia=/pruebas/linea-base/referencias/${id}.png`;
   if (resolucion) extra += `&ancho=${resolucion[1]}&alto=${resolucion[2]}`;
+  if (process.env.LINEA_BASE_SIN_PRECOMPILAR === '1') extra += '&sinPrecompilar=1';
+  if (process.env.LINEA_BASE_USADOS) extra += '&usados=1';
+  // Más fotogramas medidos: con GPU real y poca carga, 60 fotogramas (1 s) dependen demasiado de los relojes de la GPU.
+  if (/^\d+$/.test(process.env.LINEA_BASE_CUADROS || '')) extra += `&cuadros=${process.env.LINEA_BASE_CUADROS}`;
   await pagina.goto(`${base}/pruebas/linea-base/pagina.html?escena=${id}${ref}${extra}`);
   await pagina.waitForFunction(() => window.__LINEA_BASE__, null, { timeout: 180000 });
   const r = await pagina.evaluate(() => window.__LINEA_BASE__);

@@ -50,6 +50,10 @@ export class Mundo3D {
       this.m.op.alCalidad && this.m.op.alCalidad(nivel);
     });
     this.aplicarCalidad();
+    // Los shaders se compilan durante la carga, en paralelo si la GPU lo permite, en vez de congelar los primeros
+    // fotogramas (de 1 a 2,8 s en una RTX 4070 en las plantillas con GI: docs/GRAPHICS_BASELINE.md).
+    const cam = this.escena.camaraActiva()?.camara;
+    if (cam) await this.lumbre.precompilar(cam, this.lienzo.clientWidth || 1280, this.lienzo.clientHeight || 720);
     if (!this.m.ctx) this.m.ctx = this.m.lienzo.getContext('2d');
     this.prepararRaton();
     if (!this.controles.lienzo) this.controles.conectar(this.m.lienzo);

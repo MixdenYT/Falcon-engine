@@ -297,6 +297,66 @@ Primera medición en hardware real. La hizo el usuario con el paquete de medici�
 - **Siguiente bloque:** precompilar las variantes durante la carga con `compileAsync`, que con `KHR_parallel_shader_compile` (esta GPU lo tiene) no bloquea y compila en paralelo. Hay que precompilar contra los destinos reales: el composer, las capturas de GI y los espejos. Si no, three.js prepara otra variante y no sirve; ya se vio con SwiftShader.
 - **Los picos de p99 de GPU** (20–35 ms en S03, S04 y P03) caen en `escena` y `gi`. Coinciden con fotogramas de captura de sondas o sombras; están por investigar.
 
+### F2-04: precompilar los shaders durante la carga
+
+**Qué pasaba.** La 4070 lo midió: el arranque se congelaba entre 1 y 2,8 s compilando shaders. Contando los programas que se crean en cada fotograma (`render.arranque.programasNuevos`, una medida exacta incluso con SwiftShader), en P04 eran:
+- **fotograma 0, 22 programas:** materiales, sombras, GTAO, bloom y salida;
+- **fotograma 1, otros 16:** PMREM, shaders internos de la GI y **otra vez todos los materiales**.
+
+Se repetían por una razón: three.js elige la variante de cada material según el tamaño del entorno (cubeUV). El de reserva (RoomEnvironment de 256, cubeUV 1024) y el del primer reflejo (128 en `media`, cubeUV 512) no coincidían.
+
+**Cambio.** `Lumbre.precompilar(camara, ancho, alto)`, que `Mundo3D.construir()` espera antes del primer fotograma:
+1. **Entorno de reserva del tamaño del reflejo** (`igualarEntornoReserva`), así los materiales se compilan una sola vez. Al quitar el reflejo, por ejemplo al bajar a `baja`, vuelve el entorno original.
+2. **Materiales de la escena con `compileAsync`** contra la textura del composer. Con `KHR_parallel_shader_compile` se compilan en paralelo y sin bloquear. Solo si no hay rejillas de sondas: three.js marca las variantes con rejilla solo al dibujar de verdad, no en `compile`, así que en escenas con GI compilarlas no serviría.
+3. **Materiales del posproceso** (GTAO, bloom, copias) con `compileAsync`, con la geometría de `FullScreenQuad`. Con otra geometría la variante no coincide.
+
+**Medido aquí (programas que aún se crean en los fotogramas 0 y 1; SwiftShader):**
+
+| Escena | Antes | Después |
+|---|---|---|
+| P04 | 22 + 16 | 10 + 13 |
+| P03 | 21 + 15 | 9 + 13 |
+| P02 | 19 + 0 | 6 + 0 |
+
+En P04, los fotogramas 0 y 1 bajan de unos 1.350 + 680 ms a unos 570 + 360 ms en SwiftShader.
+
+**En la 4070, primera medida y por qué no vale todavía.** Con la precompilación, los fotogramas 0 y 1 dieron:
+- P04: de 1.190 + 1.657 a 85 + 89 ms;
+- P03: de 944 + 1.388 a 72 + 68 ms;
+- P02: de 1.264 a 107 ms.
+
+Pero la ejecución anterior se hizo con la caché de shaders en disco vacía, y esta probablemente no. Además, el tiempo de GPU por fotograma subió en unas escenas y bajó en otras. Desde entonces el medidor:
+- arranca sin caché de shaders (`--disable-gpu-shader-disk-cache`, `--disable-gpu-program-cache`);
+- admite `LINEA_BASE_SIN_PRECOMPILAR=1` para medir sin precompilar.
+
+El A/B intercalado (sin, con, sin, con) en la misma sesión es el que vale.
+
+**A/B en la 4070** (1920×1080, sin caché de shaders, 4 rondas). Las dos rondas de cada modo coinciden en menos de un 2 %.
+
+| Escena | Fotogramas 0 + 1 sin precompilar | Con precompilar | Peor fotograma | Precompilar (durante la carga) |
+|---|---|---|---|---|
+| P01 | 424 ms | 51 ms | 420 → 47 ms | 190 ms |
+| P02 | 988 ms | 283 ms | 985 → 279 ms | 272 ms |
+| P03 | 2.473 ms | 1.300 ms | 1.736 → 703 ms | 553 ms |
+| P04 | 2.297 ms | 1.405 ms | 1.361 → 918 ms | 28 ms |
+| S03 | 519 ms | 356 ms | 325 → 179 ms | 29 ms |
+
+- **El arranque mejora en todas las escenas.** En P03 el tiempo total hasta el fotograma 2 (precompilar + fotogramas 0 y 1) baja de 2,5 a 1,9 s, y el peor parón de 1,7 a 0,7 s.
+- **GPU por fotograma: diferencias que no vienen de los shaders.**
+  - Con precompilar, P02 pasó de 5,4 a 8,9 ms, P04 de 5,5 a 6,6 y S03 de 4,6 a 6,6; P03, en cambio, bajó de 4,3 a 3,2.
+  - Comprobado aquí con `?usados=1`: al final los materiales usan exactamente los mismos programas de shader con y sin precompilar (P02 3/3, P04 7/7, S03 2/2).
+  - En la 4070, las capturas de P02 con y sin precompilar son idénticas (0 px).
+  - Hipótesis: con 5 ms de 16 la GPU está casi parada y sus relojes cambian según lo que se hizo justo antes; 60 fotogramas (1 s) es poco. Para comprobarlo, `LINEA_BASE_CUADROS=600` mide 10 s por escena.
+
+**Lo que sigue compilándose al dibujar:**
+- los materiales con rejilla de sondas (escenas con GI), una vez;
+- sombras (`depth` y `distance`) y fondo;
+- el pase de normales de GTAO;
+- la salida (decide sus defines al dibujar);
+- PMREM y los shaders internos de la GI, que son privados del módulo de three.js.
+
+**Capturas.** Cambian S03 (63 px), S04 (4 px) y P04 (7 px): el primer reflejo se captura con el entorno de reserva más pequeño. Referencias regeneradas; dan 0 px también con 1 núcleo. Las plantillas instaladas se crean, abren y juegan, y el CQB se completa (`probar-instalado`).
+
 ### Capacidades del backend
 
 `capacidadesGraficas(renderer)` (`src/motor/graficos.js`) describe en un único objeto lo que ofrece el backend:

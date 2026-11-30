@@ -178,15 +178,20 @@
         cam.position.set(...def.camara.pos); cam.lookAt(...def.camara.mira);
       }
       // Compilación de shaders: CPU hasta que three.js entrega los programas (el driver puede seguir compilando).
+      // Como Mundo3D.construir: Lumbre precompila los shaders durante la carga (compileAsync).
       const tc = performance.now();
-      renderer.compile(escena.scene, cam);
+      // ?sinPrecompilar=1: como antes de F2-04, para comparar el arranque con y sin precompilar (A/B).
+      if (!q.get('sinPrecompilar')) await lumbre.precompilar(cam, ancho, alto);
+      r.precompilado = !q.get('sinPrecompilar');
       r.compilacionShadersMs = +(performance.now() - tc).toFixed(3);
 
       // Tiempo de GPU por pase (PerfilPases) si el contexto ofrece consultas de tiempo. No hay consulta por
       // fotograma completo: se anidaría con las de los pases. La GPU del fotograma es la suma de sus pases.
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
       lumbre.pases.gpu = !!ext;
-      const pasesPorCuadro = [], primerosPases = [];
+      const pasesPorCuadro = [], primerosPases = [], programasNuevos = [], vistos = new Set(renderer.info.programs || []);
+      r.programasAntes = vistos.size;
+      r.programasAntesClaves = [...vistos].map(x => x.name + ' | ' + String(x.cacheKey));
       const tiempos = [], todos = [];
       let info = null, maxDibujos = 0, maxTriangulos = 0;
       // Lumbre se adapta a la velocidad del equipo en dos sitios, y en un equipo más lento (el ejecutor de CI) la
@@ -215,6 +220,8 @@
         lumbre.actualizar(cam, 1 / 60, ancho, alto);
         lumbre.renderizar(cam, ancho, alto);
         // Arranque: en qué pase se va el tiempo de los 3 primeros fotogramas (compilación de shaders, primeras capturas).
+        // Programas de shader creados en cada uno de los primeros fotogramas (lo que se compila al primer dibujo).
+        if (i < 3) { const ps = renderer.info.programs || []; programasNuevos.push(ps.filter(x => !vistos.has(x)).map(x => x.name + ' | ' + String(x.cacheKey))); ps.forEach(x => vistos.add(x)); }
         if (i < 3) primerosPases.push(Object.fromEntries((lumbre.pases.ultimo || []).map(p => [p.nombre, Math.round(p.cpuMs * 10) / 10])));
         if (i >= calentamiento) { pasesPorCuadro.push({ cuadro: lumbre.pases.cuadro - 1, pases: (lumbre.pases.ultimo || []).length }); for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p); }
         const dt = performance.now() - t;
@@ -228,9 +235,13 @@
       r.cpuMs = resumen(tiempos);
       // Arranque: el calentamiento no entra en cpuMs, pero es donde se notan los tirones (compilación de shaders,
       // primeras capturas). Tirón = fotograma de más de 50 ms en toda la ejecución.
+      // ?usados=1: el programa de shader que usa de verdad cada material al final (comparar variantes en un A/B).
+      if (q.get('usados')) { const usados = new Set(); escena.scene.traverse(o => { const ms = o.material ? [].concat(o.material) : []; for (const m of ms) { const p = renderer.properties.get(m).currentProgram; if (p) usados.add(p.name + '|' + p.cacheKey); } }); r.programasUsados = [...usados].sort(); }
       r.arranque = {
         primerosMs: todos.slice(0, 10).map(t => Math.round(t * 10) / 10),
         primerosPases,
+        programasNuevos: programasNuevos.map(l => l.length),
+        programasNuevosNombres: programasNuevos,
         peorMs: Math.round(Math.max(...todos) * 10) / 10,
         tirones50: todos.filter(t => t > 50).length,
       };

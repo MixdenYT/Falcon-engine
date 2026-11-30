@@ -14,8 +14,33 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 | Variable | Qué hace |
 |---|---|
 | `CHROME_PATH` | Mide con ese Chrome en lugar del Chromium de Electron, que es el de por defecto. Sus capturas pueden no coincidir con las referencias. |
-| `LINEA_BASE_GPU=1` | Usa la GPU del equipo en vez de SwiftShader. Las referencias versionadas son de SwiftShader: con GPU real, la comparación de imágenes no aplica, pero las métricas sí. |
+| `LINEA_BASE_GPU=1` | Usa la GPU del equipo en vez de SwiftShader. Solo mide: las referencias son de SwiftShader, así que las capturas no se comparan. Una escena falla si da errores, no por sus píxeles. |
+| `LINEA_BASE_RESOLUCION=1920x1080` | Mide a esa resolución. Por defecto es 384×216, la de las referencias; con otra, también solo mide. |
 | `LINEA_BASE_SALIDA` | Carpeta de resultados. Por defecto `pruebas/linea-base/salida/` (ignorada por git): una captura por escena y `resultados.json`. |
+
+### Medir en una GPU real
+
+1. **Clona o actualiza el repositorio e instala las dependencias.** Hace falta Node 22 o superior.
+   ```sh
+   git pull
+   npm ci
+   ```
+2. **Reconstruye los modelos del CQB e instala playwright-core.**
+   ```sh
+   node herramientas/reconstruir-cqb.cjs
+   npm install --no-save playwright-core@1.56.1
+   ```
+3. **Mide a 1920×1080 con la GPU.** En PowerShell (Windows):
+   ```powershell
+   $env:LINEA_BASE_GPU="1"; $env:LINEA_BASE_RESOLUCION="1920x1080"; node herramientas/linea-base-grafica.mjs
+   ```
+   En bash (Linux/macOS):
+   ```sh
+   LINEA_BASE_GPU=1 LINEA_BASE_RESOLUCION=1920x1080 node herramientas/linea-base-grafica.mjs
+   ```
+4. **Envía `pruebas/linea-base/salida/resultados.json`.** Guarda la GPU, sus capacidades, el tiempo de CPU y de GPU de cada escena y pase, y el arranque. Añade la versión del driver: en NVIDIA, la primera línea de `nvidia-smi`.
+
+Mientras mide se abren y cierran ventanas pequeñas; no hay que tocarlas. Tarda unos minutos.
 
 | Pieza | Qué hace |
 |---|---|

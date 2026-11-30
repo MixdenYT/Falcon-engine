@@ -45,6 +45,12 @@ await new Promise(ok => servidor.listen(0, '127.0.0.1', ok));
 const base = `http://127.0.0.1:${servidor.address().port}`;
 
 const gpuReal = process.env.LINEA_BASE_GPU === '1';
+// LINEA_BASE_RESOLUCION=1920x1080: medir a esa resolución (por defecto, 384×216, la de las capturas de referencia).
+const resolucion = /^(\d+)x(\d+)$/.exec(process.env.LINEA_BASE_RESOLUCION || '');
+// Con GPU real o con otra resolución las capturas no pueden coincidir con las referencias (hechas con SwiftShader a
+// 384×216): solo se mide. Una escena falla si da errores, no por sus píxeles.
+const soloMedir = gpuReal || !!resolucion;
+if (soloMedir && actualizar) { console.error('--actualizar solo vale con SwiftShader y la resolución por defecto.'); process.exit(2); }
 // Rasterizado de texto fijo en Linux (ver linea-base-fuentes.conf); en otros sistemas no se usa fontconfig.
 const entorno = process.platform === 'linux' ? { ...process.env, FONTCONFIG_FILE: join(raiz, 'herramientas/linea-base-fuentes.conf') } : process.env;
 let navegador, version, nuevaPagina;
@@ -72,7 +78,8 @@ async function ejecutar(id, extra = '') {
   const fallos = [];
   pagina.on('pageerror', e => fallos.push(e.message));
   pagina.on('console', m => { if (m.type() === 'error') fallos.push(m.text()); });
-  const ref = actualizar ? '' : `&referencia=/pruebas/linea-base/referencias/${id}.png`;
+  const ref = actualizar || soloMedir ? '' : `&referencia=/pruebas/linea-base/referencias/${id}.png`;
+  if (resolucion) extra += `&ancho=${resolucion[1]}&alto=${resolucion[2]}`;
   await pagina.goto(`${base}/pruebas/linea-base/pagina.html?escena=${id}${ref}${extra}`);
   await pagina.waitForFunction(() => window.__LINEA_BASE__, null, { timeout: 180000 });
   const r = await pagina.evaluate(() => window.__LINEA_BASE__);
@@ -81,7 +88,7 @@ async function ejecutar(id, extra = '') {
   return r;
 }
 
-const resultados = { fecha: new Date().toISOString(), commit: null, plataforma: { so: `${os.type()} ${os.release()} ${os.arch()}`, cpu: os.cpus()[0]?.model, nucleos: os.cpus().length, node: process.version, navegador: version, rasterizador: gpuReal ? 'GPU del sistema' : 'SwiftShader (CPU)' }, escenas: {} };
+const resultados = { fecha: new Date().toISOString(), commit: null, plataforma: { so: `${os.type()} ${os.release()} ${os.arch()}`, cpu: os.cpus()[0]?.model, nucleos: os.cpus().length, node: process.version, navegador: version, rasterizador: gpuReal ? 'GPU del sistema' : 'SwiftShader (CPU)', resolucion: resolucion ? `${resolucion[1]}x${resolucion[2]}` : '384x216', soloMedir }, escenas: {} };
 try { resultados.commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: raiz, encoding: 'utf8' }).trim(); } catch {}
 let fallidas = 0;
 await mkdir(salida, { recursive: true });
@@ -92,12 +99,12 @@ try {
     const png = r.captura ? Buffer.from(r.captura.split(',')[1], 'base64') : null;
     delete r.captura;
     if (png) await writeFile(join(salida, `${id}.png`), png);
-    const bien = !!png && r.ok && !r.errores.length && (actualizar || r.comparacion?.estado === 'IGUAL');
+    const bien = !!png && r.ok && !r.errores.length && (actualizar || soloMedir || r.comparacion?.estado === 'IGUAL');
     // Una escena con errores no se convierte en referencia.
     if (actualizar && bien) await writeFile(join(carpeta, 'referencias', `${id}.png`), png);
     if (!bien) fallidas++;
     resultados.escenas[id] = r;
-    console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo} (máx. ${r.render?.llamadasDibujoMax ?? '—'}); ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px' + (r.comparacion.estado === 'DISTINTA' ? `, dif. media ${r.comparacion.difMedia}, máx. ${r.comparacion.difMax}` : '') + ')' : 'referencia guardada'}`);
+    console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo} (máx. ${r.render?.llamadasDibujoMax ?? '—'}); ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px' + (r.comparacion.estado === 'DISTINTA' ? `, dif. media ${r.comparacion.difMedia}, máx. ${r.comparacion.difMax}` : '') + ')' : soloMedir ? 'sin comparar' : 'referencia guardada'}`);
     if (r.capacidades && !resultados.plataforma.capacidades) {
       const c = resultados.plataforma.capacidades = r.capacidades;
       const si = (v) => v ? 'sí' : 'no';
@@ -106,7 +113,8 @@ try {
     if (r.errores.length) console.log(r.errores.join('\n'));
   }
   // Un cambio deliberado de material tiene que notarse; si no, la comparación no sirve.
-  if (!actualizar && lista.includes('S02')) {
+  if (soloMedir) console.log('Solo medición (GPU real u otra resolución): las capturas no se comparan con las referencias.');
+  else if (!actualizar && lista.includes('S02')) {
     const r = await ejecutar('S02', '&alterar=1');
     const detectado = r.comparacion?.estado === 'DISTINTA';
     if (!detectado) fallidas++;

@@ -14,7 +14,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 
@@ -23,7 +23,8 @@ const carpeta = join(raiz, 'pruebas/linea-base');
 const salida = process.env.LINEA_BASE_SALIDA || join(carpeta, 'salida');
 const args = process.argv.slice(2);
 const actualizar = args.includes('--actualizar');
-const { ESCENAS } = await import(join(carpeta, 'escenas.js'));
+// import() necesita una URL file://: en Windows una ruta absoluta (C:\...) se toma como un esquema «c:» y falla.
+const { ESCENAS } = await import(pathToFileURL(join(carpeta, 'escenas.js')).href);
 const ids = args.filter(a => !a.startsWith('--'));
 const lista = ids.length ? ids : Object.keys(ESCENAS);
 

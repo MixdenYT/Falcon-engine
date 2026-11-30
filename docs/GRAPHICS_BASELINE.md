@@ -47,7 +47,7 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 
 | ID | Escena | Estado | Qué cubre |
 |---|---|---|---|
-| S01 | Render 2D | Hecha | Fondo, mosaicos, plataforma, sprites con forma, escala no uniforme, rotación, alpha, orden por `z`, fotograma de un atlas 2×2, partículas congeladas, panel de UI. **Sin texto**, porque las fuentes cambian entre sistemas y la captura de este contenedor no coincidiría con la de CI. Para cubrirlo haría falta una fuente incluida en el repositorio. |
+| S01 | Render 2D | Hecha | Fondo, mosaicos, plataforma, sprites con forma, escala no uniforme, rotación, alpha, orden por `z`, fotograma de un atlas 2×2, partículas congeladas, panel de UI. Texto: una etiqueta con fondo («Puntos: 120 · ñandú») y un botón, en Manrope, la fuente del motor. La página la carga desde `node_modules/@fontsource/manrope` antes de dibujar, así que no depende de las fuentes del sistema; si no carga, la página falla. Sin Manrope la captura cambia en 1.017 px. |
 | S02 | PBR Lab | Hecha | 8 esferas: metálico 0/1 × rugosidad 0,05/0,35/0,65/0,95, sol con sombra, calidad `baja`. Delante, tres objetos con material propio (`.mat` creado en memoria con `materialBasico`, como las plantillas): una esfera emisiva, una de vidrio transparente y un bloque con relieve (mapa de normales de `texturaRelieve`). Comprobado que la comparación nota si falta cada uno: sin emisión, 722 px; sin transparencia, 577 px; sin relieve, 180 px (límite: 41 px). El relieve va en un bloque porque en una esfera pequeña no cambiaba ningún píxel. |
 | S03 | Lumbre Interior | Hecha | Habitación cerrada con ventana, bombilla con sombra, GI por sondas, calidad `media` (GI, GTAO, bloom). Pendiente: emisores móviles y cámara en movimiento. |
 | S04 | Lumbre Exterior | Hecha | Sol bajo con sombra, cielo, niebla, GI, casa y 18 «árboles» a entre 5 y 60 m. **Sin vegetación** (son conos: el motor no tiene vegetación) y **sin cascadas** (Lumbre usa un solo mapa de sombra del sol, que sigue a la cámara). |
@@ -270,7 +270,7 @@ Hoy no puede, porque ese código no está en `main`.
 ## Qué falta para cerrar GFX-00
 
 - S07 con comparación de capturas o comandos de dibujo. Necesita Windows, el compilador de Ara y un runtime nativo que dibuje 3D.
-- Lo marcado como pendiente en cada escena: texto en S01 (necesita una fuente incluida en el repositorio) y emisores y cámara en movimiento en S03.
+- Lo marcado como pendiente en cada escena: emisores y cámara en movimiento en S03.
 - Tiempo de GPU medido en hardware real (bajo, medio y alto) con `LINEA_BASE_GPU=1`, y registro del driver.
 - Medir en GPU real la GPU por pase (F1-02), que hoy solo está probada con un contexto simulado.
 - Inventario detallado de materiales, shaders y recursos GPU. Hoy está en `GRAPHICS.md` (leyendo el código) y aquí solo como recuentos.

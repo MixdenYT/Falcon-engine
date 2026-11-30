@@ -29,7 +29,12 @@ export const ESCENAS = {
       // Atlas 2×2: se dibuja el fotograma 3.
       nodo('atlas', 'Sprite', { posicion: [40, -18], imagen: 'recursos/cqb/texturas/pared.png', ancho: 24, alto: 24, cuadro: 3 }),
       Object.assign(nodo('chispas', 'Particulas2D', { posicion: [0, 0], color: '#FFD27A', tam: 3 }), { _particulas: particulas }),
-      nodo('hud', 'Interfaz', {}, [nodo('panel', 'PanelUI', { posicion: [8, 8], ancho: 90, alto: 20, color: '#000000', opacidad: 0.6 })]),
+      // Texto con Manrope, la fuente del motor: la página la carga desde node_modules para no depender del sistema.
+      nodo('hud', 'Interfaz', {}, [
+        nodo('panel', 'PanelUI', { posicion: [8, 8], ancho: 90, alto: 20, color: '#000000', opacidad: 0.6 }),
+        nodo('etiqueta', 'Etiqueta', { posicion: [104, 10], texto: 'Puntos: 120 · ñandú', tam: 14, fondo: true }),
+        nodo('boton', 'Boton', { posicion: [290, 172], ancho: 84, alto: 34, texto: 'Jugar', color: '#4FD68A' }),
+      ]),
     ]),
     // Atlas 2×2 de la imagen del sprite.
     ajustes: { 'recursos/cqb/texturas/pared.png': { columnas: 2, filas: 2, filtro: 'pixel' } },

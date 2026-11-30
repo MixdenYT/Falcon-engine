@@ -331,6 +331,23 @@ Pero la ejecución anterior se hizo con la caché de shaders en disco vacía, y 
 
 El A/B intercalado (sin, con, sin, con) en la misma sesión es el que vale.
 
+**A/B en la 4070** (1920×1080, sin caché de shaders, 4 rondas). Las dos rondas de cada modo coinciden en menos de un 2 %.
+
+| Escena | Fotogramas 0 + 1 sin precompilar | Con precompilar | Peor fotograma | Precompilar (durante la carga) |
+|---|---|---|---|---|
+| P01 | 424 ms | 51 ms | 420 → 47 ms | 190 ms |
+| P02 | 988 ms | 283 ms | 985 → 279 ms | 272 ms |
+| P03 | 2.473 ms | 1.300 ms | 1.736 → 703 ms | 553 ms |
+| P04 | 2.297 ms | 1.405 ms | 1.361 → 918 ms | 28 ms |
+| S03 | 519 ms | 356 ms | 325 → 179 ms | 29 ms |
+
+- **El arranque mejora en todas las escenas.** En P03 el tiempo total hasta el fotograma 2 (precompilar + fotogramas 0 y 1) baja de 2,5 a 1,9 s, y el peor parón de 1,7 a 0,7 s.
+- **GPU por fotograma: diferencias que no vienen de los shaders.**
+  - Con precompilar, P02 pasó de 5,4 a 8,9 ms, P04 de 5,5 a 6,6 y S03 de 4,6 a 6,6; P03, en cambio, bajó de 4,3 a 3,2.
+  - Comprobado aquí con `?usados=1`: al final los materiales usan exactamente los mismos programas de shader con y sin precompilar (P02 3/3, P04 7/7, S03 2/2).
+  - En la 4070, las capturas de P02 con y sin precompilar son idénticas (0 px).
+  - Hipótesis: con 5 ms de 16 la GPU está casi parada y sus relojes cambian según lo que se hizo justo antes; 60 fotogramas (1 s) es poco. Para comprobarlo, `LINEA_BASE_CUADROS=600` mide 10 s por escena.
+
 **Lo que sigue compilándose al dibujar:**
 - los materiales con rejilla de sondas (escenas con GI), una vez;
 - sombras (`depth` y `distance`) y fondo;

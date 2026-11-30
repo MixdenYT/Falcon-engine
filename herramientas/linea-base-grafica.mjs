@@ -93,6 +93,9 @@ async function ejecutar(id, extra = '') {
   const ref = actualizar || soloMedir ? '' : `&referencia=/pruebas/linea-base/referencias/${id}.png`;
   if (resolucion) extra += `&ancho=${resolucion[1]}&alto=${resolucion[2]}`;
   if (process.env.LINEA_BASE_SIN_PRECOMPILAR === '1') extra += '&sinPrecompilar=1';
+  if (process.env.LINEA_BASE_USADOS) extra += '&usados=1';
+  // Más fotogramas medidos: con GPU real y poca carga, 60 fotogramas (1 s) dependen demasiado de los relojes de la GPU.
+  if (/^\d+$/.test(process.env.LINEA_BASE_CUADROS || '')) extra += `&cuadros=${process.env.LINEA_BASE_CUADROS}`;
   await pagina.goto(`${base}/pruebas/linea-base/pagina.html?escena=${id}${ref}${extra}`);
   await pagina.waitForFunction(() => window.__LINEA_BASE__, null, { timeout: 180000 });
   const r = await pagina.evaluate(() => window.__LINEA_BASE__);

@@ -235,6 +235,8 @@
       r.cpuMs = resumen(tiempos);
       // Arranque: el calentamiento no entra en cpuMs, pero es donde se notan los tirones (compilación de shaders,
       // primeras capturas). Tirón = fotograma de más de 50 ms en toda la ejecución.
+      // ?usados=1: el programa de shader que usa de verdad cada material al final (comparar variantes en un A/B).
+      if (q.get('usados')) { const usados = new Set(); escena.scene.traverse(o => { const ms = o.material ? [].concat(o.material) : []; for (const m of ms) { const p = renderer.properties.get(m).currentProgram; if (p) usados.add(p.name + '|' + p.cacheKey); } }); r.programasUsados = [...usados].sort(); }
       r.arranque = {
         primerosMs: todos.slice(0, 10).map(t => Math.round(t * 10) / 10),
         primerosPases,

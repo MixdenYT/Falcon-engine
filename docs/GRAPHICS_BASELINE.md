@@ -226,6 +226,8 @@ Con `CHROME_PATH` se puede seguir midiendo con otro Chrome.
 
 Con eso, P04 da la misma captura, byte a byte, con 1 y con 4 núcleos, y las 11 comprobaciones pasan con 1 núcleo. Las referencias de S03, S04, S05, P03 y P04 se han regenerado, porque el reparto de la GI ya no es el del equipo. El tiempo de CPU sigue midiéndose con el reloj real. Pero en las escenas con GI no es el que daría el reparto adaptativo del juego: aquí cada fotograma captura tantas sondas como si cada una costara 2 ms. Además, el lienzo 2D se dibuja por software (`--disable-accelerated-2d-canvas`), porque S01 salía distinta en el ejecutor (587 px).
 
+**Fallo aislado de S06 en CI (30-11-2026).** En una ejecución, S06 salió distinta en 78.862 de 82.944 px. No tocaba ningún cambio de S06, y en las ejecuciones anteriores y siguientes dio 0 px. Que cambie casi toda la imagen apunta a un fotograma roto, no a una diferencia de render. No se pudo ver la captura: el artefacto está en un servidor al que este entorno no llega. Desde entonces, la página anota como error la pérdida del contexto WebGL, y el registro muestra la diferencia media y máxima de cada captura distinta. Si se repite, esos datos dirán si es eso.
+
 ## Hallazgos
 
 1. ~~**Metales negros en calidad `baja` (S02).**~~ **Era un error de la medición, no del motor.** La página no aplicaba el entorno de reserva que el juego sí aplica (`aplicarReflejos`). Con él, los metales reflejan en `baja`. Corregido en la página.

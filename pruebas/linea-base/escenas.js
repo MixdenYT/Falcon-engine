@@ -68,6 +68,12 @@ export const ESCENAS = {
   S03: {
     nombre: 'Lumbre Interior', tipo: '3d', calidad: 'media', tolerancia: 0.0005,
     camara: { pos: [0, 1.6, 3.6], mira: [0, 1.2, -1], fov: 60 },
+    // Movimiento (interpolado por número de fotograma, de 0 al último, calentamiento incluido): la cámara se desplaza y la
+    // bombilla cruza la habitación. Prueba lo que se rehace al moverse: sombras, sondas de GI que cambian y reflejos.
+    movimiento: {
+      camara: { pos: [[0, 1.6, 3.6], [-0.8, 1.5, 3.0]], mira: [[0, 1.2, -1], [0.4, 1.1, -1.5]] },
+      objetos: { bombilla: [[-1.5, 2.4, -1], [1.6, 2.2, -0.4]] },
+    },
     // Habitación cerrada con una ventana, una bombilla y un objeto rojo que debe teñir el suelo por GI.
     raiz: nodo('raiz', 'Escena', {}, [
       nodo('entorno', 'Entorno', { cielo: '#8EC3F0', horizonte: '#DDE8F0', ambiente: 0.5, iluminacion_global: true, exposicion_automatica: false }),

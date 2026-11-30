@@ -192,8 +192,21 @@
       // - el reparto de la GI usa un coste por sonda fijo (2 ms), no el medido;
       // - la exposición automática se mide cada 6 fotogramas (100 ms a 60 FPS) y se espera a su lectura asíncrona.
       Object.defineProperty(lumbre, 'msSonda', { get: () => 2 });
+      // Movimiento de la escena (def.movimiento): posiciones interpoladas por número de fotograma, sin reloj.
+      const mov = def.movimiento, total = calentamiento + cuadros;
+      const lerp = ([a, b], t) => a.map((v, k) => v + (b[k] - v) * t);
+      const mover = (i) => {
+        const t = total > 1 ? i / (total - 1) : 0;
+        if (mov.camara) { cam.position.set(...lerp(mov.camara.pos, t)); cam.lookAt(...lerp(mov.camara.mira, t)); cam.updateMatrixWorld(); }
+        for (const [id, tramo] of Object.entries(mov.objetos || {})) {
+          const o = escena.objetos.get(id);
+          if (!o) throw new Error(`movimiento: no existe el objeto ${id}`);
+          o.position.set(...lerp(tramo, t));
+        }
+      };
       for (let i = 0; i < calentamiento + cuadros; i++) {
         renderer.info.reset();
+        if (mov) mover(i);
         if (lumbre.pasoExposicion) lumbre.pasoExposicion.ultima = i % 6 === 0 ? -Infinity : Infinity;
         const t = performance.now();
         // Paso fijo: el reparto de trabajo de Lumbre depende de dt y debe repetirse igual.

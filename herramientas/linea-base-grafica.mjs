@@ -54,19 +54,24 @@ if (soloMedir && actualizar) { console.error('--actualizar solo vale con SwiftSh
 // Rasterizado de texto fijo en Linux (ver linea-base-fuentes.conf); en otros sistemas no se usa fontconfig.
 const entorno = process.platform === 'linux' ? { ...process.env, FONTCONFIG_FILE: join(raiz, 'herramientas/linea-base-fuentes.conf') } : process.env;
 let navegador, version, nuevaPagina;
+const avisosGPU = [];
 if (process.env.CHROME_PATH) {
   navegador = await chromium.launch({
     executablePath: process.env.CHROME_PATH, env: entorno,
-    args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--enable-webgl', ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']),
+    args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--disable-gpu-watchdog', '--enable-webgl', ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']),
       '--enable-features=WebGLDraftExtensions', '--enable-privileged-webgl-extensions', '--force-device-scale-factor=1'],
   });
   version = `Chrome ${navegador.version()}`;
   nuevaPagina = () => navegador.newPage({ deviceScaleFactor: 1 });
 } else {
+  // --disable-gpu-watchdog: en CI (ejecutor lento, GPU por software) S06 perdió el contexto WebGL dos veces; el watchdog
+  // mata el proceso de GPU si un fotograma tarda demasiado. Aquí se mide, no se juega: mejor esperar.
   // Los interruptores van en la línea de órdenes: puestos desde el proceso principal llegan tarde al sandbox y a la GPU.
-  navegador = await _electron.launch({ executablePath: requerir('electron'), env: entorno, args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
+  navegador = await _electron.launch({ executablePath: requerir('electron'), env: entorno, args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--disable-gpu-watchdog', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
     ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']), ...(process.platform === 'linux' ? ['--ozone-platform=headless'] : []), join(raiz, 'herramientas/linea-base-electron.cjs')] });
   version = await navegador.evaluate(() => `Electron ${process.versions.electron} (Chromium ${process.versions.chrome})`);
+  // Mensajes del proceso de GPU (watchdog, contexto perdido): se imprimen al final si alguna escena falla.
+  navegador.process().stderr?.on('data', d => { for (const l of String(d).split('\n')) if (/gpu|watchdog|hung|context lost|lost context/i.test(l)) avisosGPU.push(l.trim()); });
   // Ventana visible y sin frenado en segundo plano: una oculta puede dejar de recibir requestAnimationFrame.
   nuevaPagina = async () => (await Promise.all([navegador.waitForEvent('window'), navegador.evaluate(({ BrowserWindow }) => {
     new BrowserWindow({ width: 640, height: 400, webPreferences: { backgroundThrottling: false } }).loadURL('about:blank');
@@ -125,6 +130,8 @@ try {
   await navegador.close();
   servidor.close();
 }
+if (avisosGPU.length) resultados.avisosGPU = avisosGPU.slice(0, 50);
+if (fallidas && avisosGPU.length) console.log('Avisos del proceso de GPU:\n' + avisosGPU.slice(0, 20).join('\n'));
 await writeFile(join(salida, 'resultados.json'), JSON.stringify(resultados, null, 2));
 console.log(`Resultados en ${join(salida, 'resultados.json')}`);
 assert.equal(fallidas, 0, `${fallidas} comprobaciones de la línea base fallaron`);

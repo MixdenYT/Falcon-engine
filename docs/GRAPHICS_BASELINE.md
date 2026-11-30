@@ -292,6 +292,12 @@ Que no haya compilación en paralelo encaja con el arranque medido abajo: aquí 
 
 **Fallo aislado de S06 en CI (30-11-2026).** En una ejecución, S06 salió distinta en 78.862 de 82.944 px. No tocaba ningún cambio de S06, y en las ejecuciones anteriores y siguientes dio 0 px. Que cambie casi toda la imagen apunta a un fotograma roto, no a una diferencia de render. No se pudo ver la captura: el artefacto está en un servidor al que este entorno no llega. Desde entonces, la página anota como error la pérdida del contexto WebGL, y el registro muestra la diferencia media y máxima de cada captura distinta. Si se repite, esos datos dirán si es eso.
 
+**Se repitió (PR #26), y es eso:** S06 dio otra vez 78.862 px, con «Contexto WebGL perdido» en el registro. Es la escena más pesada (3.216 dibujos por fotograma) y solo pasa en ejecutores lentos; aquí no se reproduce ni con 1 núcleo. La causa más probable es el watchdog de GPU de Chromium, que mata el proceso de GPU si un fotograma tarda demasiado. Desde entonces:
+- el medidor arranca con `--disable-gpu-watchdog`;
+- se guardan los mensajes del proceso de GPU en `resultados.json` (`avisosGPU`) y se imprimen si algo falla.
+
+Si vuelve a perderse el contexto, esos mensajes dirán por qué.
+
 ## Hallazgos
 
 1. ~~**Metales negros en calidad `baja` (S02).**~~ **Era un error de la medición, no del motor.** La página no aplicaba el entorno de reserva que el juego sí aplica (`aplicarReflejos`). Con él, los metales reflejan en `baja`. Corregido en la página.

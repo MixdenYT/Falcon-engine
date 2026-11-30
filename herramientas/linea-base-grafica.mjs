@@ -52,7 +52,11 @@ const resolucion = /^(\d+)x(\d+)$/.exec(process.env.LINEA_BASE_RESOLUCION || '')
 const soloMedir = gpuReal || !!resolucion;
 if (soloMedir && actualizar) { console.error('--actualizar solo vale con SwiftShader y la resolución por defecto.'); process.exit(2); }
 // Rasterizado de texto fijo en Linux (ver linea-base-fuentes.conf); en otros sistemas no se usa fontconfig.
-const entorno = process.platform === 'linux' ? { ...process.env, FONTCONFIG_FILE: join(raiz, 'herramientas/linea-base-fuentes.conf') } : process.env;
+const entorno = { ...process.env, ...(process.platform === 'linux' ? { FONTCONFIG_FILE: join(raiz, 'herramientas/linea-base-fuentes.conf') } : {}) };
+// Paquete de medición sin Node: el propio Electron ejecuta este script (ELECTRON_RUN_AS_NODE=1). El Electron que abre
+// las ventanas es el mismo ejecutable, y no debe heredar esa variable o arrancaría también como Node.
+delete entorno.ELECTRON_RUN_AS_NODE;
+const ejecutableElectron = () => process.versions.electron ? process.execPath : requerir('electron');
 let navegador, version, nuevaPagina;
 const avisosGPU = [];
 if (process.env.CHROME_PATH) {
@@ -67,7 +71,7 @@ if (process.env.CHROME_PATH) {
   // --disable-gpu-watchdog: en CI (ejecutor lento, GPU por software) S06 perdió el contexto WebGL dos veces; el watchdog
   // mata el proceso de GPU si un fotograma tarda demasiado. Aquí se mide, no se juega: mejor esperar.
   // Los interruptores van en la línea de órdenes: puestos desde el proceso principal llegan tarde al sandbox y a la GPU.
-  navegador = await _electron.launch({ executablePath: requerir('electron'), env: entorno, args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--disable-gpu-watchdog', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
+  navegador = await _electron.launch({ executablePath: ejecutableElectron(), env: entorno, args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--disable-gpu-watchdog', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
     ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']), ...(process.platform === 'linux' ? ['--ozone-platform=headless'] : []), join(raiz, 'herramientas/linea-base-electron.cjs')] });
   version = await navegador.evaluate(() => `Electron ${process.versions.electron} (Chromium ${process.versions.chrome})`);
   // Mensajes del proceso de GPU (watchdog, contexto perdido): se imprimen al final si alguna escena falla.
@@ -94,7 +98,9 @@ async function ejecutar(id, extra = '') {
 }
 
 const resultados = { fecha: new Date().toISOString(), commit: null, plataforma: { so: `${os.type()} ${os.release()} ${os.arch()}`, cpu: os.cpus()[0]?.model, nucleos: os.cpus().length, node: process.version, navegador: version, rasterizador: gpuReal ? 'GPU del sistema' : 'SwiftShader (CPU)', resolucion: resolucion ? `${resolucion[1]}x${resolucion[2]}` : '384x216', soloMedir }, escenas: {} };
-try { resultados.commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: raiz, encoding: 'utf8' }).trim(); } catch {}
+try { resultados.commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: raiz, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+// Fuera de un repositorio (paquete de medición en ZIP), el commit viene en COMMIT.txt.
+catch { try { resultados.commit = (await readFile(join(raiz, 'COMMIT.txt'), 'utf8')).trim(); } catch {} }
 let fallidas = 0;
 await mkdir(salida, { recursive: true });
 try {

@@ -42,6 +42,14 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 
 Mientras mide se abren y cierran ventanas pequeñas; no hay que tocarlas. Tarda unos minutos.
 
+**Sin Node.** El script también puede ejecutarse dentro de Electron: `ELECTRON_RUN_AS_NODE=1 electron herramientas/linea-base-grafica.mjs`. En ese caso usa el mismo ejecutable para abrir las ventanas. Así se arma un paquete de medición para Windows que solo lleva:
+- el Electron del proyecto;
+- `src/`, `herramientas/`, `pruebas/linea-base/` y `recursos/` (con los GLB ya reconstruidos);
+- `three`, `three-mesh-bvh`, `@fontsource/manrope` y `playwright-core`;
+- un `MEDIR.bat`.
+
+Fuera de un repositorio, el commit medido se lee de `COMMIT.txt`.
+
 | Pieza | Qué hace |
 |---|---|
 | `pruebas/linea-base/escenas.js` | Datos de las escenas patrón: nodos del motor, cámara y calidad. |

@@ -42,6 +42,14 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 
 Mientras mide se abren y cierran ventanas pequeñas; no hay que tocarlas. Tarda unos minutos.
 
+**Sin Node.** El script también puede ejecutarse dentro de Electron: `ELECTRON_RUN_AS_NODE=1 electron herramientas/linea-base-grafica.mjs`. En ese caso usa el mismo ejecutable para abrir las ventanas. Así se arma un paquete de medición para Windows que solo lleva:
+- el Electron del proyecto;
+- `src/`, `herramientas/`, `pruebas/linea-base/` y `recursos/` (con los GLB ya reconstruidos);
+- `three`, `three-mesh-bvh`, `@fontsource/manrope` y `playwright-core`;
+- un `MEDIR.bat`.
+
+Fuera de un repositorio, el commit medido se lee de `COMMIT.txt`.
+
 | Pieza | Qué hace |
 |---|---|
 | `pruebas/linea-base/escenas.js` | Datos de las escenas patrón: nodos del motor, cámara y calidad. |
@@ -251,6 +259,44 @@ Con `CHROME_PATH` se puede seguir midiendo con otro Chrome.
 
 Con eso, P04 da la misma captura, byte a byte, con 1 y con 4 núcleos, y las 11 comprobaciones pasan con 1 núcleo. Las referencias de S03, S04, S05, P03 y P04 se han regenerado, porque el reparto de la GI ya no es el del equipo. El tiempo de CPU sigue midiéndose con el reloj real. Pero en las escenas con GI no es el que daría el reparto adaptativo del juego: aquí cada fotograma captura tantas sondas como si cada una costara 2 ms. Además, el lienzo 2D se dibuja por software (`--disable-accelerated-2d-canvas`), porque S01 salía distinta en el ejecutor (587 px).
 
+### GPU real: RTX 4070 (30-11-2026)
+
+Primera medición en hardware real. La hizo el usuario con el paquete de medición para Windows (`MEDIR.bat`, sin Node).
+
+**Equipo:**
+- GPU: NVIDIA GeForce RTX 4070, con ANGLE sobre Direct3D 11 y driver 621.01.
+- CPU: AMD Ryzen 7 5800X3D.
+- Sistema y navegador: Windows 10.0.26300, Electron 44.11.5 (Chromium 152).
+- Medición: 1920×1080, DPR 1, calidad de cada escena (`media` en S03–S06 y en las plantillas).
+- Commit `1d4e48c`.
+
+**Capacidades:**
+- WebGL 2.
+- Textura 16384, MSAA 8.
+- Tiempo de GPU: sí.
+- **Compilación en paralelo: sí.**
+- GI: sí.
+
+| Escena | CPU media / p99 | GPU media / p99 | Pase de GPU más caro (media) | Fotogramas 0 · 1 |
+|---|---|---|---|---|
+| S02 (`baja`) | 0,33 / 0,9 ms | 1,6 / 3,9 ms | — | 142 · 1 ms |
+| S03 | 1,4 / 4,3 ms | 4,7 / 20,3 ms | `escena` 3,4 ms | 504 · 1.009 ms |
+| S04 | 1,7 / 3,0 ms | 5,7 / 31,8 ms | `escena` 4,1 ms | 176 · 308 ms |
+| S05 | 1,1 / 3,0 ms | 5,7 / 8,1 ms | `escena` 3,9 ms | 327 · 462 ms |
+| S06 | 9,4 / 11,4 ms | 10,0 / 19,1 ms | `escena` 6,8 ms, `ao` 3,2 ms | 599 · 13 ms |
+| P01 Base abierta | 1,1 / 1,8 ms | 8,7 / 17,1 ms | `escena` 8,4 ms | 178 · 4 ms |
+| P02 CQB | 1,4 / 1,9 ms | 8,0 / 10,5 ms | `escena` 5,9 ms, `ao` 2,1 ms | 1.264 · 4 ms |
+| P03 Mazmorra | 2,7 / 11,4 ms | 6,7 / 34,8 ms | `escena` 4,1 ms, `gi` 1,9 ms | 944 · 1.388 ms |
+| P04 Iluminación | 4,0 / 8,1 ms | 5,6 / 18,9 ms | `gi` 2,9 ms, `escena` 2,1 ms | 1.190 · 1.657 ms |
+
+- **Una vez arrancado, va sobrado.** Ninguna escena pasa de 10 ms de GPU de media, es decir, más de 100 FPS a 1080p en `media`. La GI cuesta 2–3 ms de GPU en las plantillas que la usan. En esta tarjeta no hay que optimizar el fotograma normal.
+- **El problema es el arranque: entre 1 y 2,8 s con la imagen congelada** en P02, P03 y P04, en una 4070.
+  - Fotograma 0: el pase `escena` se lleva 900–1.155 ms.
+  - Fotograma 1: `gi` (570 ms) y `espejos` (1.072 ms en P04).
+  - Es compilación de shaders. Con ANGLE sobre D3D11, cada variante se traduce a HLSL y se compila con el compilador de Direct3D, en el primer dibujo.
+- **Siguiente bloque:** precompilar las variantes durante la carga con `compileAsync`, que con `KHR_parallel_shader_compile` (esta GPU lo tiene) no bloquea y compila en paralelo. Hay que precompilar contra los destinos reales: el composer, las capturas de GI y los espejos. Si no, three.js prepara otra variante y no sirve; ya se vio con SwiftShader.
+- **Los picos de p99 de GPU** (20–35 ms en S03, S04 y P03) caen en `escena` y `gi`. Coinciden con fotogramas de captura de sondas o sombras; están por investigar.
+
 ### Capacidades del backend
 
 `capacidadesGraficas(renderer)` (`src/motor/graficos.js`) describe en un único objeto lo que ofrece el backend:
@@ -350,7 +396,7 @@ Hoy no puede, porque ese código no está en `main`.
 
 | Fase | Estado |
 |---|---|
-| F0: validación y línea base | En desarrollo: escenas S01–S06 completas y en CI, inventario de capacidades del backend hecho; faltan S07 (Windows) y la medición en GPU real |
+| F0: validación y línea base | En desarrollo: escenas S01–S06 completas y en CI, inventario de capacidades hecho, primera medición en GPU real (RTX 4070); falta S07 (Windows) |
 | F1: fundación del renderer | En desarrollo: F1-01 coste por pase (CPU y dibujos), visible en el panel del editor; F1-02 GPU por pase (sin verificar en GPU real); falta el Render Graph |
 | F2: eficiencia del render | En desarrollo: F2-01, materiales compartidos, en revisión |
 | F3–F8 | Pendiente |

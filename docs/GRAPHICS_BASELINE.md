@@ -226,6 +226,21 @@ Con `CHROME_PATH` se puede seguir midiendo con otro Chrome.
 
 Con eso, P04 da la misma captura, byte a byte, con 1 y con 4 núcleos, y las 11 comprobaciones pasan con 1 núcleo. Las referencias de S03, S04, S05, P03 y P04 se han regenerado, porque el reparto de la GI ya no es el del equipo. El tiempo de CPU sigue midiéndose con el reloj real. Pero en las escenas con GI no es el que daría el reparto adaptativo del juego: aquí cada fotograma captura tantas sondas como si cada una costara 2 ms. Además, el lienzo 2D se dibuja por software (`--disable-accelerated-2d-canvas`), porque S01 salía distinta en el ejecutor (587 px).
 
+### Arranque: dónde se van los primeros fotogramas
+
+`render.arranque.primerosPases` guarda el coste de CPU de cada pase en los 3 primeros fotogramas. Medido aquí (SwiftShader, 30-11-2026):
+
+| Escena | Fotograma 0 | Fotograma 1 |
+|---|---|---|
+| P04 | `escena` 852 ms, `ao` 378 ms | `gi` 457 ms, `espejos` 413 ms |
+| P03 | `escena` 752 ms, `ao` 166 ms | `gi` 346 ms, `escena` 319 ms |
+| S03 | `escena` 166 ms, `ao` 88 ms | `gi` 242 ms |
+
+- **Es la compilación de shaders en el primer dibujo de cada variante:** la escena por el composer, el pase de normales de GTAO, las capturas de GI y los espejos.
+- **El juego no precompila nada.** `Mundo3D.construir` empieza a dibujar directamente.
+- **Se probó compilar antes con `renderer.compile`, también contra el destino del composer, y no cambia nada.** El fotograma 0 de P04 sigue en unos 830 ms. Con ANGLE y SwiftShader cada programa se compila de verdad en su primer dibujo, así que adelantar el coste obliga a dibujar durante la carga.
+- **No se ha tocado el motor.** Cuánto cuesta y si conviene adelantarlo depende del driver: en GPU real con `KHR_parallel_shader_compile` el reparto es otro. Hay que medirlo antes con `LINEA_BASE_GPU=1`.
+
 **Fallo aislado de S06 en CI (30-11-2026).** En una ejecución, S06 salió distinta en 78.862 de 82.944 px. No tocaba ningún cambio de S06, y en las ejecuciones anteriores y siguientes dio 0 px. Que cambie casi toda la imagen apunta a un fotograma roto, no a una diferencia de render. No se pudo ver la captura: el artefacto está en un servidor al que este entorno no llega. Desde entonces, la página anota como error la pérdida del contexto WebGL, y el registro muestra la diferencia media y máxima de cada captura distinta. Si se repite, esos datos dirán si es eso.
 
 ## Hallazgos

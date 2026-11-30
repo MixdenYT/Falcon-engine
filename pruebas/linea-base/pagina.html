@@ -184,7 +184,7 @@
       // fotograma completo: se anidaría con las de los pases. La GPU del fotograma es la suma de sus pases.
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
       lumbre.pases.gpu = !!ext;
-      const pasesPorCuadro = [];
+      const pasesPorCuadro = [], primerosPases = [];
       const tiempos = [], todos = [];
       let info = null, maxDibujos = 0, maxTriangulos = 0;
       // Lumbre se adapta a la velocidad del equipo en dos sitios, y en un equipo más lento (el ejecutor de CI) la
@@ -212,6 +212,8 @@
         // Paso fijo: el reparto de trabajo de Lumbre depende de dt y debe repetirse igual.
         lumbre.actualizar(cam, 1 / 60, ancho, alto);
         lumbre.renderizar(cam, ancho, alto);
+        // Arranque: en qué pase se va el tiempo de los 3 primeros fotogramas (compilación de shaders, primeras capturas).
+        if (i < 3) primerosPases.push(Object.fromEntries((lumbre.pases.ultimo || []).map(p => [p.nombre, Math.round(p.cpuMs * 10) / 10])));
         if (i >= calentamiento) { pasesPorCuadro.push({ cuadro: lumbre.pases.cuadro - 1, pases: (lumbre.pases.ultimo || []).length }); for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p); }
         const dt = performance.now() - t;
         while (lumbre.pasoExposicion?.leyendo) await new Promise(ok => setTimeout(ok, 1));
@@ -226,6 +228,7 @@
       // primeras capturas). Tirón = fotograma de más de 50 ms en toda la ejecución.
       r.arranque = {
         primerosMs: todos.slice(0, 10).map(t => Math.round(t * 10) / 10),
+        primerosPases,
         peorMs: Math.round(Math.max(...todos) * 10) / 10,
         tirones50: todos.filter(t => t > 50).length,
       };

@@ -297,6 +297,38 @@ Primera medición en hardware real. La hizo el usuario con el paquete de medici�
 - **Siguiente bloque:** precompilar las variantes durante la carga con `compileAsync`, que con `KHR_parallel_shader_compile` (esta GPU lo tiene) no bloquea y compila en paralelo. Hay que precompilar contra los destinos reales: el composer, las capturas de GI y los espejos. Si no, three.js prepara otra variante y no sirve; ya se vio con SwiftShader.
 - **Los picos de p99 de GPU** (20–35 ms en S03, S04 y P03) caen en `escena` y `gi`. Coinciden con fotogramas de captura de sondas o sombras; están por investigar.
 
+### F2-04: precompilar los shaders durante la carga
+
+**Qué pasaba.** La 4070 lo midió: el arranque se congelaba entre 1 y 2,8 s compilando shaders. Contando los programas que se crean en cada fotograma (`render.arranque.programasNuevos`, una medida exacta incluso con SwiftShader), en P04 eran:
+- **fotograma 0, 22 programas:** materiales, sombras, GTAO, bloom y salida;
+- **fotograma 1, otros 16:** PMREM, shaders internos de la GI y **otra vez todos los materiales**.
+
+Se repetían por una razón: three.js elige la variante de cada material según el tamaño del entorno (cubeUV). El de reserva (RoomEnvironment de 256, cubeUV 1024) y el del primer reflejo (128 en `media`, cubeUV 512) no coincidían.
+
+**Cambio.** `Lumbre.precompilar(camara, ancho, alto)`, que `Mundo3D.construir()` espera antes del primer fotograma:
+1. **Entorno de reserva del tamaño del reflejo** (`igualarEntornoReserva`), así los materiales se compilan una sola vez. Al quitar el reflejo, por ejemplo al bajar a `baja`, vuelve el entorno original.
+2. **Materiales de la escena con `compileAsync`** contra la textura del composer. Con `KHR_parallel_shader_compile` se compilan en paralelo y sin bloquear. Solo si no hay rejillas de sondas: three.js marca las variantes con rejilla solo al dibujar de verdad, no en `compile`, así que en escenas con GI compilarlas no serviría.
+3. **Materiales del posproceso** (GTAO, bloom, copias) con `compileAsync`, con la geometría de `FullScreenQuad`. Con otra geometría la variante no coincide.
+
+**Medido aquí (programas que aún se crean en los fotogramas 0 y 1; SwiftShader):**
+
+| Escena | Antes | Después |
+|---|---|---|
+| P04 | 22 + 16 | 10 + 13 |
+| P03 | 21 + 15 | 9 + 13 |
+| P02 | 19 + 0 | 6 + 0 |
+
+En P04, los fotogramas 0 y 1 bajan de unos 1.350 + 680 ms a unos 570 + 360 ms en SwiftShader. **En la 4070 está por medir.**
+
+**Lo que sigue compilándose al dibujar:**
+- los materiales con rejilla de sondas (escenas con GI), una vez;
+- sombras (`depth` y `distance`) y fondo;
+- el pase de normales de GTAO;
+- la salida (decide sus defines al dibujar);
+- PMREM y los shaders internos de la GI, que son privados del módulo de three.js.
+
+**Capturas.** Cambian S03 (63 px), S04 (4 px) y P04 (7 px): el primer reflejo se captura con el entorno de reserva más pequeño. Referencias regeneradas; dan 0 px también con 1 núcleo. Las plantillas instaladas se crean, abren y juegan, y el CQB se completa (`probar-instalado`).
+
 ### Capacidades del backend
 
 `capacidadesGraficas(renderer)` (`src/motor/graficos.js`) describe en un único objeto lo que ofrece el backend:

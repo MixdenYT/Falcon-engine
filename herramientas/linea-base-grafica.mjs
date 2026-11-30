@@ -98,7 +98,11 @@ try {
     if (!bien) fallidas++;
     resultados.escenas[id] = r;
     console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo} (máx. ${r.render?.llamadasDibujoMax ?? '—'}); ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px' + (r.comparacion.estado === 'DISTINTA' ? `, dif. media ${r.comparacion.difMedia}, máx. ${r.comparacion.difMax}` : '') + ')' : 'referencia guardada'}`);
-    if (r.gpu && !resultados.plataforma.webgl) console.log(`WebGL: ${resultados.plataforma.webgl = r.gpu}`);
+    if (r.capacidades && !resultados.plataforma.capacidades) {
+      const c = resultados.plataforma.capacidades = r.capacidades;
+      const si = (v) => v ? 'sí' : 'no';
+      console.log(`${c.backend}: ${c.gpu} · textura máx. ${c.texturaMax ?? 'NO SOPORTADO'} · MSAA ${c.muestrasMSAA ?? 'NO SOPORTADO'} · coma flotante ${si(c.destinoFlotante)} · tiempo GPU ${si(c.tiempoGPU)} · compilación paralela ${si(c.compilacionParalela)} · GI ${si(c.iluminacionGlobal)}`);
+    }
     if (r.errores.length) console.log(r.errores.join('\n'));
   }
   // Un cambio deliberado de material tiene que notarse; si no, la comparación no sirve.

@@ -226,6 +226,30 @@ Con `CHROME_PATH` se puede seguir midiendo con otro Chrome.
 
 Con eso, P04 da la misma captura, byte a byte, con 1 y con 4 núcleos, y las 11 comprobaciones pasan con 1 núcleo. Las referencias de S03, S04, S05, P03 y P04 se han regenerado, porque el reparto de la GI ya no es el del equipo. El tiempo de CPU sigue midiéndose con el reloj real. Pero en las escenas con GI no es el que daría el reparto adaptativo del juego: aquí cada fotograma captura tantas sondas como si cada una costara 2 ms. Además, el lienzo 2D se dibuja por software (`--disable-accelerated-2d-canvas`), porque S01 salía distinta en el ejecutor (587 px).
 
+### Capacidades del backend
+
+`capacidadesGraficas(renderer)` (`src/motor/graficos.js`) describe en un único objeto lo que ofrece el backend:
+- versión de WebGL y GPU;
+- tamaño máximo de textura, cubo, textura 3D y capas;
+- muestras MSAA, anisotropía y unidades de textura;
+- destino y filtrado en coma flotante;
+- consultas de tiempo de GPU y compilación de shaders en paralelo;
+- si la GI es posible.
+
+Lo que no existe es `null` o `false`, nunca 0. La línea base lo guarda en `plataforma.capacidades` de `resultados.json` y lo imprime una vez. Así cada medición, también la de GPU real, dice qué ofrecía la tarjeta.
+
+| Capacidad | Este contenedor (SwiftShader, Electron 44) |
+|---|---|
+| Backend | WebGL 2 |
+| Textura máx. / cubo / 3D / capas | 8192 / 16384 / 2048 / 2048 |
+| MSAA / anisotropía / unidades de textura | 4 / 16 / 32 |
+| Destino y filtrado en coma flotante | sí / sí |
+| Tiempo de GPU (`EXT_disjoint_timer_query_webgl2`) | no (en algunas ejecuciones de CI, sí) |
+| Compilación en paralelo (`KHR_parallel_shader_compile`) | no |
+| GI | sí |
+
+Que no haya compilación en paralelo encaja con el arranque medido abajo: aquí cada compilación de shader bloquea el fotograma. En GPU real con esa extensión, three.js puede compilar sin bloquear (`compileAsync`). Por eso hay que medirlo allí antes de cambiar el arranque.
+
 ### Arranque: dónde se van los primeros fotogramas
 
 `render.arranque.primerosPases` guarda el coste de CPU de cada pase en los 3 primeros fotogramas. Medido aquí (SwiftShader, 30-11-2026):
@@ -295,7 +319,7 @@ Hoy no puede, porque ese código no está en `main`.
 
 | Fase | Estado |
 |---|---|
-| F0: validación y línea base | En desarrollo (este bloque: En revisión) |
+| F0: validación y línea base | En desarrollo: escenas S01–S06 completas y en CI, inventario de capacidades del backend hecho; faltan S07 (Windows) y la medición en GPU real |
 | F1: fundación del renderer | En desarrollo: F1-01 coste por pase (CPU y dibujos), visible en el panel del editor; F1-02 GPU por pase (sin verificar en GPU real); falta el Render Graph |
 | F2: eficiencia del render | En desarrollo: F2-01, materiales compartidos, en revisión |
 | F3–F8 | Pendiente |

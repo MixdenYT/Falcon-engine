@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AjusteAutomatico, leerEstadisticasRenderer, PerfilPases } from '../src/motor/graficos.js';
+import { AjusteAutomatico, capacidadesGraficas, leerEstadisticasRenderer, PerfilPases } from '../src/motor/graficos.js';
 
 function medirVentana(ajuste, nivel, fps, segundos = 4) {
   const dt = 1 / fps;
@@ -199,4 +199,43 @@ test('el perfil de pases mide la GPU por pase sin anidar consultas y descarta la
   gl.createQuery = () => null;
   perfil.medir('gi', () => {});
   assert.equal(globalThis.__falconConsultaGPU, false);
+});
+
+// Contexto WebGL simulado: parámetros por nombre y una lista de extensiones.
+function rendererFalso({ webgl2 = true, extensiones = [], parametros = {}, anisotropia = 16 } = {}) {
+  const P = { MAX_TEXTURE_SIZE: 1, MAX_CUBE_MAP_TEXTURE_SIZE: 2, MAX_3D_TEXTURE_SIZE: 3, MAX_ARRAY_TEXTURE_LAYERS: 4, MAX_SAMPLES: 5, MAX_TEXTURE_IMAGE_UNITS: 6, RENDERER: 7 };
+  const valores = { 1: 16384, 2: 16384, 3: 2048, 4: 2048, 5: 4, 6: 16, 7: 'GPU de prueba', ...parametros };
+  const gl = { ...P, getParameter: (p) => valores[p], getExtension: (n) => extensiones.includes(n) ? {} : null };
+  return {
+    getContext: () => gl,
+    capabilities: { isWebGL2: webgl2, getMaxAnisotropy: () => anisotropia },
+    extensions: { has: (n) => extensiones.includes(n) },
+  };
+}
+
+test('las capacidades del backend leen límites y extensiones de WebGL 2', () => {
+  const c = capacidadesGraficas(rendererFalso({ extensiones: ['EXT_color_buffer_float', 'OES_texture_float_linear', 'KHR_parallel_shader_compile'] }));
+  assert.equal(c.backend, 'WebGL 2');
+  assert.equal(c.gpu, 'GPU de prueba');
+  assert.equal(c.texturaMax, 16384);
+  assert.equal(c.textura3DMax, 2048);
+  assert.equal(c.muestrasMSAA, 4);
+  assert.equal(c.anisotropiaMax, 16);
+  assert.equal(c.destinoFlotante, true);
+  assert.equal(c.compilacionParalela, true);
+  assert.equal(c.tiempoGPU, false);
+  assert.equal(c.iluminacionGlobal, true);
+});
+
+test('lo que el backend no ofrece queda en null o false, nunca en 0', () => {
+  const c = capacidadesGraficas(rendererFalso({ webgl2: false, anisotropia: 0, parametros: { 1: 0, 2: undefined } }));
+  assert.equal(c.backend, 'WebGL 1');
+  assert.equal(c.texturaMax, null);
+  assert.equal(c.cuboMax, null);
+  assert.equal(c.textura3DMax, null);
+  assert.equal(c.muestrasMSAA, null);
+  assert.equal(c.anisotropiaMax, null);
+  assert.equal(c.iluminacionGlobal, false);
+  assert.equal(capacidadesGraficas(null), null);
+  assert.equal(capacidadesGraficas({}), null);
 });

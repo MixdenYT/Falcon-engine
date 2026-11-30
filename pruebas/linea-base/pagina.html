@@ -138,6 +138,8 @@
       renderer.info.autoReset = false;
       // Una captura casi entera distinta (S06 en CI, 78.862 de 82.944 px, una sola vez) apunta a un fotograma roto:
       // si el contexto se pierde, que el registro lo diga.
+      const { capacidadesGraficas } = await import('/src/motor/graficos.js');
+      r.capacidades = capacidadesGraficas(renderer);
       lienzo.addEventListener('webglcontextlost', () => r.errores.push('Contexto WebGL perdido'));
       const gl = renderer.getContext();
       const fuente = def.plantilla ? await cargarPlantilla(def.plantilla) : await proyectoEscena(def);

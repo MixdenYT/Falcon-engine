@@ -51,6 +51,34 @@ export function soportaGI(renderer) {
 }
 
 /**
+ * Qué ofrece el backend gráfico (hoy, WebGL de three.js). Lo que no existe es null o false, nunca 0: así un
+ * informe distingue «no lo hay» de un valor medido. Lo usan la línea base y el diagnóstico.
+ */
+export function capacidadesGraficas(renderer) {
+  const gl = renderer?.getContext?.();
+  if (!gl) return null;
+  const ext = (n) => !!gl.getExtension(n);
+  const num = (p) => { try { const v = gl.getParameter(p); return Number.isFinite(v) && v > 0 ? v : null; } catch { return null; } };
+  const webgl2 = !!renderer.capabilities?.isWebGL2;
+  return {
+    backend: webgl2 ? 'WebGL 2' : 'WebGL 1',
+    gpu: nombreGPU(renderer) || null,
+    texturaMax: num(gl.MAX_TEXTURE_SIZE),
+    cuboMax: num(gl.MAX_CUBE_MAP_TEXTURE_SIZE),
+    textura3DMax: webgl2 ? num(gl.MAX_3D_TEXTURE_SIZE) : null,
+    capasMax: webgl2 ? num(gl.MAX_ARRAY_TEXTURE_LAYERS) : null,
+    muestrasMSAA: webgl2 ? num(gl.MAX_SAMPLES) : null,
+    anisotropiaMax: renderer.capabilities?.getMaxAnisotropy?.() || null,
+    unidadesTextura: num(gl.MAX_TEXTURE_IMAGE_UNITS),
+    destinoFlotante: ext('EXT_color_buffer_float'),
+    filtradoFlotante: ext('OES_texture_float_linear'),
+    tiempoGPU: ext(webgl2 ? 'EXT_disjoint_timer_query_webgl2' : 'EXT_disjoint_timer_query'),
+    compilacionParalela: ext('KHR_parallel_shader_compile'),
+    iluminacionGlobal: soportaGI(renderer),
+  };
+}
+
+/**
  * Elige un nivel a partir del nombre de la gráfica. Si no se reconoce, se
  * empieza en «media» y el ajuste automático baja el nivel si va lento.
  */

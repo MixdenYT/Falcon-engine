@@ -47,7 +47,7 @@ node herramientas/linea-base-grafica.mjs S03            # solo una escena
 
 | ID | Escena | Estado | Qué cubre |
 |---|---|---|---|
-| S01 | Render 2D | Hecha | Fondo, mosaicos, plataforma, sprites con forma, escala no uniforme, rotación, alpha, orden por `z`, fotograma de un atlas 2×2, partículas congeladas, panel de UI. **Sin texto**, porque las fuentes cambian entre sistemas y la captura de este contenedor no coincidiría con la de CI. Para cubrirlo haría falta una fuente incluida en el repositorio. |
+| S01 | Render 2D | Hecha | Fondo, mosaicos, plataforma, sprites con forma, escala no uniforme, rotación, alpha, orden por `z`, fotograma de un atlas 2×2, partículas congeladas, panel de UI. Texto: una etiqueta con fondo («Puntos: 120 · ñandú») y un botón, en Manrope, la fuente del motor. La página la carga desde `node_modules/@fontsource/manrope` antes de dibujar, así que no depende de las fuentes del sistema; si no carga, la página falla. Sin Manrope la captura cambia en 1.017 px. En Linux, Chromium rasteriza el texto con los ajustes de fontconfig del sistema: en el ejecutor de CI (Ubuntu, `hintslight`) daba 355 px distintos, y con `hintslight` aquí sale exactamente lo mismo. Por eso Electron arranca con `FONTCONFIG_FILE=herramientas/linea-base-fuentes.conf`, que fija antialias en gris sin hinting. |
 | S02 | PBR Lab | Hecha | 8 esferas: metálico 0/1 × rugosidad 0,05/0,35/0,65/0,95, sol con sombra, calidad `baja`. Delante, tres objetos con material propio (`.mat` creado en memoria con `materialBasico`, como las plantillas): una esfera emisiva, una de vidrio transparente y un bloque con relieve (mapa de normales de `texturaRelieve`). Comprobado que la comparación nota si falta cada uno: sin emisión, 722 px; sin transparencia, 577 px; sin relieve, 180 px (límite: 41 px). El relieve va en un bloque porque en una esfera pequeña no cambiaba ningún píxel. |
 | S03 | Lumbre Interior | Hecha | Habitación cerrada con ventana, bombilla con sombra, GI por sondas, calidad `media` (GI, GTAO, bloom). Pendiente: emisores móviles y cámara en movimiento. |
 | S04 | Lumbre Exterior | Hecha | Sol bajo con sombra, cielo, niebla, GI, casa y 18 «árboles» a entre 5 y 60 m. **Sin vegetación** (son conos: el motor no tiene vegetación) y **sin cascadas** (Lumbre usa un solo mapa de sombra del sol, que sigue a la cámara). |
@@ -226,6 +226,8 @@ Con `CHROME_PATH` se puede seguir midiendo con otro Chrome.
 
 Con eso, P04 da la misma captura, byte a byte, con 1 y con 4 núcleos, y las 11 comprobaciones pasan con 1 núcleo. Las referencias de S03, S04, S05, P03 y P04 se han regenerado, porque el reparto de la GI ya no es el del equipo. El tiempo de CPU sigue midiéndose con el reloj real. Pero en las escenas con GI no es el que daría el reparto adaptativo del juego: aquí cada fotograma captura tantas sondas como si cada una costara 2 ms. Además, el lienzo 2D se dibuja por software (`--disable-accelerated-2d-canvas`), porque S01 salía distinta en el ejecutor (587 px).
 
+**Fallo aislado de S06 en CI (30-11-2026).** En una ejecución, S06 salió distinta en 78.862 de 82.944 px. No tocaba ningún cambio de S06, y en las ejecuciones anteriores y siguientes dio 0 px. Que cambie casi toda la imagen apunta a un fotograma roto, no a una diferencia de render. No se pudo ver la captura: el artefacto está en un servidor al que este entorno no llega. Desde entonces, la página anota como error la pérdida del contexto WebGL, y el registro muestra la diferencia media y máxima de cada captura distinta. Si se repite, esos datos dirán si es eso.
+
 ## Hallazgos
 
 1. ~~**Metales negros en calidad `baja` (S02).**~~ **Era un error de la medición, no del motor.** La página no aplicaba el entorno de reserva que el juego sí aplica (`aplicarReflejos`). Con él, los metales reflejan en `baja`. Corregido en la página.
@@ -270,7 +272,7 @@ Hoy no puede, porque ese código no está en `main`.
 ## Qué falta para cerrar GFX-00
 
 - S07 con comparación de capturas o comandos de dibujo. Necesita Windows, el compilador de Ara y un runtime nativo que dibuje 3D.
-- Lo marcado como pendiente en cada escena: texto en S01 (necesita una fuente incluida en el repositorio) y emisores y cámara en movimiento en S03.
+- Lo marcado como pendiente en cada escena: emisores y cámara en movimiento en S03.
 - Tiempo de GPU medido en hardware real (bajo, medio y alto) con `LINEA_BASE_GPU=1`, y registro del driver.
 - Medir en GPU real la GPU por pase (F1-02), que hoy solo está probada con un contexto simulado.
 - Inventario detallado de materiales, shaders y recursos GPU. Hoy está en `GRAPHICS.md` (leyendo el código) y aquí solo como recuentos.

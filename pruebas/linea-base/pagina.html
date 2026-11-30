@@ -105,6 +105,11 @@
       lienzo.width = ancho; lienzo.height = alto;
       const c = lienzo.getContext('2d');
       const cache = new CacheImagenes({ url: (rel) => '/' + rel, ajustesImportacion: (rel) => def.ajustes?.[rel] || {} });
+      // Manrope, la fuente del motor, desde node_modules (como el editor): el texto no depende de las fuentes del sistema.
+      // Si no carga, la página falla en vez de dibujar con otra fuente.
+      for (const peso of [700, 800]) {
+        document.fonts.add(await new FontFace('Manrope', `url(/node_modules/@fontsource/manrope/files/manrope-latin-${peso}-normal.woff2)`, { weight: String(peso) }).load());
+      }
       // Precarga de imágenes: la captura no debe depender de cuándo llegan.
       for (const rel of Object.keys(def.ajustes || {})) { const e = cache.obtener(rel); await e.img.decode(); e.listo = true; }
       const render = new Render2D(cache);
@@ -131,6 +136,9 @@
       renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.info.autoReset = false;
+      // Una captura casi entera distinta (S06 en CI, 78.862 de 82.944 px, una sola vez) apunta a un fotograma roto:
+      // si el contexto se pierde, que el registro lo diga.
+      lienzo.addEventListener('webglcontextlost', () => r.errores.push('Contexto WebGL perdido'));
       const gl = renderer.getContext();
       const fuente = def.plantilla ? await cargarPlantilla(def.plantilla) : await proyectoEscena(def);
       const escena = new Escena3D(fuente.proyecto);

@@ -180,7 +180,9 @@
       // Compilación de shaders: CPU hasta que three.js entrega los programas (el driver puede seguir compilando).
       // Como Mundo3D.construir: Lumbre precompila los shaders durante la carga (compileAsync).
       const tc = performance.now();
-      await lumbre.precompilar(cam, ancho, alto);
+      // ?sinPrecompilar=1: como antes de F2-04, para comparar el arranque con y sin precompilar (A/B).
+      if (!q.get('sinPrecompilar')) await lumbre.precompilar(cam, ancho, alto);
+      r.precompilado = !q.get('sinPrecompilar');
       r.compilacionShadersMs = +(performance.now() - tc).toFixed(3);
 
       // Tiempo de GPU por pase (PerfilPases) si el contexto ofrece consultas de tiempo. No hay consulta por

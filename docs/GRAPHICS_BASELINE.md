@@ -318,7 +318,18 @@ Se repetían por una razón: three.js elige la variante de cada material según 
 | P03 | 21 + 15 | 9 + 13 |
 | P02 | 19 + 0 | 6 + 0 |
 
-En P04, los fotogramas 0 y 1 bajan de unos 1.350 + 680 ms a unos 570 + 360 ms en SwiftShader. **En la 4070 está por medir.**
+En P04, los fotogramas 0 y 1 bajan de unos 1.350 + 680 ms a unos 570 + 360 ms en SwiftShader.
+
+**En la 4070, primera medida y por qué no vale todavía.** Con la precompilación, los fotogramas 0 y 1 dieron:
+- P04: de 1.190 + 1.657 a 85 + 89 ms;
+- P03: de 944 + 1.388 a 72 + 68 ms;
+- P02: de 1.264 a 107 ms.
+
+Pero la ejecución anterior se hizo con la caché de shaders en disco vacía, y esta probablemente no. Además, el tiempo de GPU por fotograma subió en unas escenas y bajó en otras. Desde entonces el medidor:
+- arranca sin caché de shaders (`--disable-gpu-shader-disk-cache`, `--disable-gpu-program-cache`);
+- admite `LINEA_BASE_SIN_PRECOMPILAR=1` para medir sin precompilar.
+
+El A/B intercalado (sin, con, sin, con) en la misma sesión es el que vale.
 
 **Lo que sigue compilándose al dibujar:**
 - los materiales con rejilla de sondas (escenas con GI), una vez;

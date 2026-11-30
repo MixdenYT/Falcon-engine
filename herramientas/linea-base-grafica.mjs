@@ -45,10 +45,12 @@ await new Promise(ok => servidor.listen(0, '127.0.0.1', ok));
 const base = `http://127.0.0.1:${servidor.address().port}`;
 
 const gpuReal = process.env.LINEA_BASE_GPU === '1';
+// Rasterizado de texto fijo en Linux (ver linea-base-fuentes.conf); en otros sistemas no se usa fontconfig.
+const entorno = process.platform === 'linux' ? { ...process.env, FONTCONFIG_FILE: join(raiz, 'herramientas/linea-base-fuentes.conf') } : process.env;
 let navegador, version, nuevaPagina;
 if (process.env.CHROME_PATH) {
   navegador = await chromium.launch({
-    executablePath: process.env.CHROME_PATH,
+    executablePath: process.env.CHROME_PATH, env: entorno,
     args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--enable-webgl', ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']),
       '--enable-features=WebGLDraftExtensions', '--enable-privileged-webgl-extensions', '--force-device-scale-factor=1'],
   });
@@ -56,7 +58,7 @@ if (process.env.CHROME_PATH) {
   nuevaPagina = () => navegador.newPage({ deviceScaleFactor: 1 });
 } else {
   // Los interruptores van en la línea de órdenes: puestos desde el proceso principal llegan tarde al sandbox y a la GPU.
-  navegador = await _electron.launch({ executablePath: requerir('electron'), args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
+  navegador = await _electron.launch({ executablePath: requerir('electron'), env: entorno, args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
     ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']), ...(process.platform === 'linux' ? ['--ozone-platform=headless'] : []), join(raiz, 'herramientas/linea-base-electron.cjs')] });
   version = await navegador.evaluate(() => `Electron ${process.versions.electron} (Chromium ${process.versions.chrome})`);
   // Ventana visible y sin frenado en segundo plano: una oculta puede dejar de recibir requestAnimationFrame.
@@ -95,7 +97,7 @@ try {
     if (actualizar && bien) await writeFile(join(carpeta, 'referencias', `${id}.png`), png);
     if (!bien) fallidas++;
     resultados.escenas[id] = r;
-    console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo} (máx. ${r.render?.llamadasDibujoMax ?? '—'}); ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px)' : 'referencia guardada'}`);
+    console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo} (máx. ${r.render?.llamadasDibujoMax ?? '—'}); ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px' + (r.comparacion.estado === 'DISTINTA' ? `, dif. media ${r.comparacion.difMedia}, máx. ${r.comparacion.difMax}` : '') + ')' : 'referencia guardada'}`);
     if (r.gpu && !resultados.plataforma.webgl) console.log(`WebGL: ${resultados.plataforma.webgl = r.gpu}`);
     if (r.errores.length) console.log(r.errores.join('\n'));
   }

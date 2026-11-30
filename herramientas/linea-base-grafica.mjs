@@ -45,22 +45,33 @@ await new Promise(ok => servidor.listen(0, '127.0.0.1', ok));
 const base = `http://127.0.0.1:${servidor.address().port}`;
 
 const gpuReal = process.env.LINEA_BASE_GPU === '1';
+// LINEA_BASE_RESOLUCION=1920x1080: medir a esa resolución (por defecto, 384×216, la de las capturas de referencia).
+const resolucion = /^(\d+)x(\d+)$/.exec(process.env.LINEA_BASE_RESOLUCION || '');
+// Con GPU real o con otra resolución las capturas no pueden coincidir con las referencias (hechas con SwiftShader a
+// 384×216): solo se mide. Una escena falla si da errores, no por sus píxeles.
+const soloMedir = gpuReal || !!resolucion;
+if (soloMedir && actualizar) { console.error('--actualizar solo vale con SwiftShader y la resolución por defecto.'); process.exit(2); }
 // Rasterizado de texto fijo en Linux (ver linea-base-fuentes.conf); en otros sistemas no se usa fontconfig.
 const entorno = process.platform === 'linux' ? { ...process.env, FONTCONFIG_FILE: join(raiz, 'herramientas/linea-base-fuentes.conf') } : process.env;
 let navegador, version, nuevaPagina;
+const avisosGPU = [];
 if (process.env.CHROME_PATH) {
   navegador = await chromium.launch({
     executablePath: process.env.CHROME_PATH, env: entorno,
-    args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--enable-webgl', ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']),
+    args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--disable-gpu-watchdog', '--enable-webgl', ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']),
       '--enable-features=WebGLDraftExtensions', '--enable-privileged-webgl-extensions', '--force-device-scale-factor=1'],
   });
   version = `Chrome ${navegador.version()}`;
   nuevaPagina = () => navegador.newPage({ deviceScaleFactor: 1 });
 } else {
+  // --disable-gpu-watchdog: en CI (ejecutor lento, GPU por software) S06 perdió el contexto WebGL dos veces; el watchdog
+  // mata el proceso de GPU si un fotograma tarda demasiado. Aquí se mide, no se juega: mejor esperar.
   // Los interruptores van en la línea de órdenes: puestos desde el proceso principal llegan tarde al sandbox y a la GPU.
-  navegador = await _electron.launch({ executablePath: requerir('electron'), env: entorno, args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
+  navegador = await _electron.launch({ executablePath: requerir('electron'), env: entorno, args: ['--no-sandbox', '--ignore-gpu-blocklist', '--disable-accelerated-2d-canvas', '--disable-gpu-watchdog', '--enable-unsafe-swiftshader', '--force-device-scale-factor=1',
     ...(gpuReal ? [] : ['--use-gl=angle', '--use-angle=swiftshader']), ...(process.platform === 'linux' ? ['--ozone-platform=headless'] : []), join(raiz, 'herramientas/linea-base-electron.cjs')] });
   version = await navegador.evaluate(() => `Electron ${process.versions.electron} (Chromium ${process.versions.chrome})`);
+  // Mensajes del proceso de GPU (watchdog, contexto perdido): se imprimen al final si alguna escena falla.
+  navegador.process().stderr?.on('data', d => { for (const l of String(d).split('\n')) if (/gpu|watchdog|hung|context lost|lost context/i.test(l)) avisosGPU.push(l.trim()); });
   // Ventana visible y sin frenado en segundo plano: una oculta puede dejar de recibir requestAnimationFrame.
   nuevaPagina = async () => (await Promise.all([navegador.waitForEvent('window'), navegador.evaluate(({ BrowserWindow }) => {
     new BrowserWindow({ width: 640, height: 400, webPreferences: { backgroundThrottling: false } }).loadURL('about:blank');
@@ -72,7 +83,8 @@ async function ejecutar(id, extra = '') {
   const fallos = [];
   pagina.on('pageerror', e => fallos.push(e.message));
   pagina.on('console', m => { if (m.type() === 'error') fallos.push(m.text()); });
-  const ref = actualizar ? '' : `&referencia=/pruebas/linea-base/referencias/${id}.png`;
+  const ref = actualizar || soloMedir ? '' : `&referencia=/pruebas/linea-base/referencias/${id}.png`;
+  if (resolucion) extra += `&ancho=${resolucion[1]}&alto=${resolucion[2]}`;
   await pagina.goto(`${base}/pruebas/linea-base/pagina.html?escena=${id}${ref}${extra}`);
   await pagina.waitForFunction(() => window.__LINEA_BASE__, null, { timeout: 180000 });
   const r = await pagina.evaluate(() => window.__LINEA_BASE__);
@@ -81,7 +93,7 @@ async function ejecutar(id, extra = '') {
   return r;
 }
 
-const resultados = { fecha: new Date().toISOString(), commit: null, plataforma: { so: `${os.type()} ${os.release()} ${os.arch()}`, cpu: os.cpus()[0]?.model, nucleos: os.cpus().length, node: process.version, navegador: version, rasterizador: gpuReal ? 'GPU del sistema' : 'SwiftShader (CPU)' }, escenas: {} };
+const resultados = { fecha: new Date().toISOString(), commit: null, plataforma: { so: `${os.type()} ${os.release()} ${os.arch()}`, cpu: os.cpus()[0]?.model, nucleos: os.cpus().length, node: process.version, navegador: version, rasterizador: gpuReal ? 'GPU del sistema' : 'SwiftShader (CPU)', resolucion: resolucion ? `${resolucion[1]}x${resolucion[2]}` : '384x216', soloMedir }, escenas: {} };
 try { resultados.commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: raiz, encoding: 'utf8' }).trim(); } catch {}
 let fallidas = 0;
 await mkdir(salida, { recursive: true });
@@ -92,12 +104,12 @@ try {
     const png = r.captura ? Buffer.from(r.captura.split(',')[1], 'base64') : null;
     delete r.captura;
     if (png) await writeFile(join(salida, `${id}.png`), png);
-    const bien = !!png && r.ok && !r.errores.length && (actualizar || r.comparacion?.estado === 'IGUAL');
+    const bien = !!png && r.ok && !r.errores.length && (actualizar || soloMedir || r.comparacion?.estado === 'IGUAL');
     // Una escena con errores no se convierte en referencia.
     if (actualizar && bien) await writeFile(join(carpeta, 'referencias', `${id}.png`), png);
     if (!bien) fallidas++;
     resultados.escenas[id] = r;
-    console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo} (máx. ${r.render?.llamadasDibujoMax ?? '—'}); ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px' + (r.comparacion.estado === 'DISTINTA' ? `, dif. media ${r.comparacion.difMedia}, máx. ${r.comparacion.difMax}` : '') + ')' : 'referencia guardada'}`);
+    console.log(`${bien ? 'ok' : 'FALLO'} ${id} ${r.nombre}: CPU media ${r.cpuMs?.media} ms, p95 ${r.cpuMs?.p95}, p99 ${r.cpuMs?.p99}; GPU ${typeof r.gpuMs === 'string' ? r.gpuMs : r.gpuMs?.media + ' ms'}; dibujos ${r.render?.llamadasDibujo} (máx. ${r.render?.llamadasDibujoMax ?? '—'}); ${r.comparacion ? r.comparacion.estado + ' (' + r.comparacion.pixelesDistintos + ' px' + (r.comparacion.estado === 'DISTINTA' ? `, dif. media ${r.comparacion.difMedia}, máx. ${r.comparacion.difMax}` : '') + ')' : soloMedir ? 'sin comparar' : 'referencia guardada'}`);
     if (r.capacidades && !resultados.plataforma.capacidades) {
       const c = resultados.plataforma.capacidades = r.capacidades;
       const si = (v) => v ? 'sí' : 'no';
@@ -106,7 +118,8 @@ try {
     if (r.errores.length) console.log(r.errores.join('\n'));
   }
   // Un cambio deliberado de material tiene que notarse; si no, la comparación no sirve.
-  if (!actualizar && lista.includes('S02')) {
+  if (soloMedir) console.log('Solo medición (GPU real u otra resolución): las capturas no se comparan con las referencias.');
+  else if (!actualizar && lista.includes('S02')) {
     const r = await ejecutar('S02', '&alterar=1');
     const detectado = r.comparacion?.estado === 'DISTINTA';
     if (!detectado) fallidas++;
@@ -117,6 +130,8 @@ try {
   await navegador.close();
   servidor.close();
 }
+if (avisosGPU.length) resultados.avisosGPU = avisosGPU.slice(0, 50);
+if (fallidas && avisosGPU.length) console.log('Avisos del proceso de GPU:\n' + avisosGPU.slice(0, 20).join('\n'));
 await writeFile(join(salida, 'resultados.json'), JSON.stringify(resultados, null, 2));
 console.log(`Resultados en ${join(salida, 'resultados.json')}`);
 assert.equal(fallidas, 0, `${fallidas} comprobaciones de la línea base fallaron`);

@@ -1305,12 +1305,18 @@ export class Lumbre {
     const previo = r.getRenderTarget(), tareas = [];
     try {
       if (this.usaComposer) this.asegurarComposer(ancho, alto, camara);
-      // Con rejillas de sondas, las variantes que daría compile no son las que se usan (les falta la marca de la
-      // rejilla): compilarlas solo alargaría la carga.
+      // Con rejillas de sondas, el compile de three.js sin parchear da variantes sin la marca de rejilla, que no se usan:
+      // compilarlas solo alargaría la carga. herramientas/parchear-three.cjs lo corrige y deja r.compilaRejillas.
       let conRejillas = false;
       this.scene.traverse(o => { if (o.isLightProbeGrid) conRejillas = true; });
+      // La escena simplificada de las capturas de GI (vértices con color: otra variante) se construía en la primera
+      // captura; hecha aquí, compile la encuentra (recorre también lo invisible) y sus materiales se precompilan.
+      if (conRejillas && r.compilaRejillas && this.usaGI && this.proxy.sucio) {
+        this.scene.updateMatrixWorld();
+        this.proxy.construir(this.mallas, this.cuadro, this.zonasProxy());
+      }
       r.setRenderTarget(this.composer?.renderTarget1 || null);
-      if (!conRejillas) tareas.push(r.compileAsync(this.scene, camara));
+      if (!conRejillas || r.compilaRejillas) tareas.push(r.compileAsync(this.scene, camara));
       const post = this.materialesPosproceso();
       if (post.length) {
         const sc = new THREE.Scene(), orto = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);

@@ -357,6 +357,42 @@ El A/B intercalado (sin, con, sin, con) en la misma sesión es el que vale.
 
 **Capturas.** Cambian S03 (63 px), S04 (4 px) y P04 (7 px): el primer reflejo se captura con el entorno de reserva más pequeño. Referencias regeneradas; dan 0 px también con 1 núcleo. Las plantillas instaladas se crean, abren y juegan, y el CQB se completa (`probar-instalado`).
 
+### F2-05: precompilar también las escenas con GI (parche de three.js)
+
+**Qué quedaba.** En el A/B de la 4070, con F2-04, P03 y P04 seguían congelando la imagen entre 1,3 y 1,4 s:
+- **fotograma 0, pase `escena` (670–900 ms):** las variantes de los materiales con rejilla de sondas;
+- **fotograma 1, pase `gi` (480–590 ms):** la primera captura de GI, con dos variantes de la escena simplificada de capturas (vértices con color) y los shaders internos de las sondas.
+
+**Causa de lo primero.** `WebGLRenderer.compile()` de three.js recoge las luces de la escena, pero no las rejillas de sondas, que `render()` sí recoge. Las variantes que prepara `compileAsync` no llevan la marca de rejilla y en escenas con GI no se usan.
+
+**Cambio.**
+- **`herramientas/parchear-three.cjs`**, que se ejecuta en `postinstall`:
+  - en `compile()` recoge las rejillas igual que `render()`, en sus dos pasadas;
+  - deja `renderer.compilaRejillas = true`.
+
+  Es idempotente. Si three.js cambia y el texto no encaja, avisa y no toca nada. `pruebas/parche-three.test.js` comprueba que sigue encajando con la versión instalada.
+- **`Lumbre.precompilar`** compila la escena también con rejillas cuando ve `compilaRejillas`. Además construye ahí la escena simplificada de las capturas (`ProxyCapturas`), que antes se hacía en la primera captura, para que sus materiales se precompilen también.
+
+**Medido aquí (programas creados en los fotogramas 0 y 1; SwiftShader):**
+
+| Escena | Sin precompilar | F2-04 | F2-05 |
+|---|---|---|---|
+| P04 | 22 + 16 | 10 + 13 | 5 + 11 |
+| P03 | 21 + 15 | 9 + 13 | 5 + 11 |
+| S03 | 16 + 13 | 6 + 12 | 5 + 11 |
+
+**Lo que queda son shaders pequeños internos de three.js:**
+- fotograma 0: sombras (`depth`, `distance`), fondo, normales de GTAO y salida;
+- fotograma 1: PMREM, una copia y los 8 de las sondas.
+
+Ningún material de la escena se compila ya al dibujar.
+
+**Comprobado:**
+- Las capturas no cambian: las 10 escenas dan 0 px con las referencias de F2-04, también con 1 núcleo.
+- La app empaquetada lleva el three.js parcheado, y `probar-instalado` pasa.
+
+**En la 4070 está por medir.**
+
 ### Capacidades del backend
 
 `capacidadesGraficas(renderer)` (`src/motor/graficos.js`) describe en un único objeto lo que ofrece el backend:

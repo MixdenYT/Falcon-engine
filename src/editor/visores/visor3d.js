@@ -104,7 +104,16 @@ export async function crearVisor3D(contenedor, op = {}) {
     if (!d) return;
     await escena.construir(d.datos.raiz);
     aplicarReflejos(renderer, escena.scene, 0.35);
-    if (typeof lumbre !== 'undefined') { lumbre.marcarCambio(); configurarLumbre(); }
+    if (typeof lumbre !== 'undefined') {
+      lumbre.marcarCambio(); configurarLumbre();
+      // Vista final: los shaders se compilan al abrir la escena, en paralelo si la GPU lo permite, en vez de
+      // congelar los primeros fotogramas (Lumbre.precompilar, como en el juego).
+      if (sombreado === 'final') {
+        const r = lienzo.getBoundingClientRect();
+        aplicarCamara();
+        await lumbre.precompilar(camara, r.width || 1280, r.height || 720);
+      }
+    }
     escena.scene.add(ayudantes, gizmo);
     vincularSeleccion();
     sucio = true;
@@ -459,6 +468,9 @@ export async function crearVisor3D(contenedor, op = {}) {
     bSombreado.innerHTML = `${NOMBRE_SOMBREADO[s]} ${icono('flechaAbajo', '', 13)}`;
     bSombreado.classList.toggle('activo', s === 'final');
     configurarLumbre();
+    // Al pasar a la vista final, Lumbre lanza la compilación de sus shaders en paralelo (sin esperar: lo que cambia
+    // precompilar ocurre antes de su primer await).
+    if (s === 'final') { const r = lienzo.getBoundingClientRect(); aplicarCamara(); void lumbre.precompilar(camara, r.width || 1280, r.height || 720); }
     sucio = true;
   }
   bSombreado.onclick = (e) => {

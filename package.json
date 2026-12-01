@@ -7,6 +7,7 @@
   "author": "Falcon Engine",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
+    "postinstall": "node herramientas/parchear-three.cjs",
     "start": "electron .",
     "prestart": "node herramientas/reconstruir-cqb.cjs",
     "pretest": "node herramientas/reconstruir-cqb.cjs",

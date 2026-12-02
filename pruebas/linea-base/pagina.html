@@ -189,7 +189,7 @@
       // fotograma completo: se anidaría con las de los pases. La GPU del fotograma es la suma de sus pases.
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
       lumbre.pases.gpu = !!ext;
-      const pasesPorCuadro = [], primerosPases = [], programasNuevos = [], vistos = new Set(renderer.info.programs || []);
+      const porCuadro = [], pasesPorCuadro = [], primerosPases = [], programasNuevos = [], vistos = new Set(renderer.info.programs || []);
       r.programasAntes = vistos.size;
       r.programasAntesClaves = [...vistos].map(x => x.name + ' | ' + String(x.cacheKey));
       const tiempos = [], todos = [];
@@ -214,7 +214,8 @@
       for (let i = 0; i < calentamiento + cuadros; i++) {
         renderer.info.reset();
         if (mov) mover(i);
-        if (lumbre.pasoExposicion) lumbre.pasoExposicion.ultima = i % 6 === 0 ? -Infinity : Infinity;
+        // ?sinExposicion=1: nunca se mide la exposición (ni su lectura de píxeles), para ver si causa picos de GPU.
+        if (lumbre.pasoExposicion) lumbre.pasoExposicion.ultima = i % 6 === 0 && !q.get('sinExposicion') ? -Infinity : Infinity;
         const t = performance.now();
         // Paso fijo: el reparto de trabajo de Lumbre depende de dt y debe repetirse igual.
         lumbre.actualizar(cam, 1 / 60, ancho, alto);
@@ -224,6 +225,9 @@
         if (i < 3) { const ps = renderer.info.programs || []; programasNuevos.push(ps.filter(x => !vistos.has(x)).map(x => x.name + ' | ' + String(x.cacheKey))); ps.forEach(x => vistos.add(x)); }
         if (i < 3) primerosPases.push(Object.fromEntries((lumbre.pases.ultimo || []).map(p => [p.nombre, Math.round(p.cpuMs * 10) / 10])));
         if (i >= calentamiento) { pasesPorCuadro.push({ cuadro: lumbre.pases.cuadro - 1, pases: (lumbre.pases.ultimo || []).length }); for (const p of lumbre.pases.ultimo || []) (porPase[p.nombre] ||= []).push(p); }
+        // Por fotograma (medidos): qué trabajo hizo, para localizar picos. d = dibujos por pase, s = sombras redibujadas,
+        // n = sondas capturadas, e = espejos, g = GPU por pase (ms; con consultas de tiempo), c = número de fotograma.
+        if (i >= calentamiento) porCuadro.push({ c: lumbre.pases.cuadro - 1, d: Object.fromEntries((lumbre.pases.ultimo || []).filter(p => p.llamadasDibujo).map(p => [p.nombre, p.llamadasDibujo])), s: lumbre.stats.sombras, n: lumbre.stats.sondas, e: lumbre.stats.espejos });
         const dt = performance.now() - t;
         while (lumbre.pasoExposicion?.leyendo) await new Promise(ok => setTimeout(ok, 1));
         if (i >= calentamiento) tiempos.push(dt);
@@ -233,6 +237,7 @@
         await new Promise(requestAnimationFrame);
       }
       r.cpuMs = resumen(tiempos);
+      r.porCuadro = porCuadro;
       // Arranque: el calentamiento no entra en cpuMs, pero es donde se notan los tirones (compilación de shaders,
       // primeras capturas). Tirón = fotograma de más de 50 ms en toda la ejecución.
       // ?usados=1: el programa de shader que usa de verdad cada material al final (comparar variantes en un A/B).
@@ -252,6 +257,8 @@
       if (ext) {
         const limite = performance.now() + 2000;
         while (lumbre.pases.pendientes.length && performance.now() < limite) { await new Promise(requestAnimationFrame); lumbre.pases.recogerGPU(); }
+        const porId = new Map(porCuadro.map(f => [f.c, f]));
+        for (const { cuadro, nombre, ms } of lumbre.pases.resueltos) { const f = porId.get(cuadro); if (f) (f.g ||= {})[nombre] = Math.round(ms * 100) / 100; }
         for (const { cuadro, nombre, ms } of lumbre.pases.resueltos) {
           const c = gpuCuadro.get(cuadro) || { ms: 0, n: 0 };
           c.ms += ms; c.n++; gpuCuadro.set(cuadro, c);

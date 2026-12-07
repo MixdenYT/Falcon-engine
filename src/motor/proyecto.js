@@ -10,10 +10,16 @@ export const TIPOS_RECURSO = {
   fuente: { ext: ['ttf', 'otf', 'woff', 'woff2'], etiqueta: 'FUENTE', nombre: 'Fuentes', color: 'var(--lila)', icono: 'fuente' },
   escena: { ext: ['fscn'], etiqueta: 'ESCENA', nombre: 'Escenas', color: 'var(--verde)', icono: 'escena' },
   blueprint: { ext: ['bp'], etiqueta: 'BP', nombre: 'Blueprints', color: 'var(--verde)', icono: 'blueprint' },
-  script: { ext: ['ara', 'agl'], etiqueta: 'SCRIPT', nombre: 'Scripts', color: 'var(--aviso)', icono: 'codigo' },
+  script: { ext: ['rau', 'agl', 'ara'], etiqueta: 'SCRIPT', nombre: 'Scripts', color: 'var(--aviso)', icono: 'codigo' },
   material: { ext: ['mat'], etiqueta: 'MAT', nombre: 'Materiales', color: 'var(--ambar)', icono: 'material' },
   malla: { ext: ['malla'], etiqueta: 'MALLA', nombre: 'Mallas', color: 'var(--ambar)', icono: 'malla' },
 };
+
+// Rau se llamaba Ara: los `.ara` de proyectos anteriores son scripts de Rau con la extensión antigua. Se leen y se
+// ejecutan igual, y el editor los renombra a `.rau` al abrir el proyecto (`renombrarScriptsAntiguos` en
+// src/rau/convertir.js).
+export const esScriptRau = (rel) => /\.(rau|ara)$/i.test(rel || '');
+export const esExtensionAntigua = (rel) => /\.ara$/i.test(rel || '');
 
 export function extension(ruta) {
   const m = /\.([^./\\]+)$/.exec(ruta || '');

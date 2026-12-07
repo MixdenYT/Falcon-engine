@@ -1,7 +1,7 @@
 // El juego 2D nativo (examples/native-2d) da lo mismo, bit a bit y en cada paso, que Falcon: el mismo nivel, con sus
 // scripts y Blueprints de verdad (en Falcon, compilados a WebAssembly con su anfitrión de JS; en el .exe, a código
-// máquina con el anfitrión del motor escrito en Ara, src/motor/nativo/anfitrion2d.ara), la misma entrada guionizada y la
-// misma física (src/motor/ara/fisica2d.ara). Necesita Windows y el compilador de Ara (ARA_DIR / ARA, ver
+// máquina con el anfitrión del motor escrito en Rau, src/motor/nativo/anfitrion2d.rau), la misma entrada guionizada y la
+// misma física (src/motor/rau/fisica2d.rau). Necesita Windows y el compilador de Rau (RAU_DIR / RAU, ver
 // herramientas/escena-nativa-2d.mjs); si no, se salta.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,12 +10,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import './dom.js';
-import { nucleoAra } from '../src/motor/nucleo-ara.js';
+import { nucleoRau } from '../src/motor/nucleo-rau.js';
 import { nivelPlataformas } from '../src/motor/plantillas.js';
-import { rutasAra, compilarNativo2d, mundoFalcon, estadoFalcon, leerEstadoNativo, GUION, expandirGuion } from '../herramientas/escena-nativa-2d.mjs';
+import { rutasRau, compilarNativo2d, mundoFalcon, estadoFalcon, leerEstadoNativo, GUION, expandirGuion } from '../herramientas/escena-nativa-2d.mjs';
 
-const rutas = rutasAra();
-const motivo = rutas ? false : 'falta el compilador de Ara para Windows x64 (ARA_DIR / ARA) o no es Windows: no se prueba el .exe nativo';
+const rutas = rutasRau();
+const motivo = rutas ? false : 'falta el compilador de Rau para Windows x64 (RAU_DIR / RAU) o no es Windows: no se prueba el .exe nativo';
 if (motivo) console.warn(`⚠ nativo-2d: ${motivo}`);
 
 /** Corre el .exe y Falcon con el mismo guion y compara su estado tras cada paso. Devuelve los estados de Falcon. */
@@ -23,7 +23,7 @@ async function comparar(exe, guion, pasos, nivel) {
   const salida = execFileSync(exe, { env: { ...process.env, FALCON_PASOS: String(pasos), FALCON_TRAZA: '1', FALCON_GUION: guion }, encoding: 'utf8', maxBuffer: 64 << 20 });
   const nativo = leerEstadoNativo(salida).pasos;
   assert.equal(nativo.size, pasos);
-  const f = await mundoFalcon(await nucleoAra(), guion, nivel);
+  const f = await mundoFalcon(await nucleoRau(), guion, nivel);
   const estados = [];
   for (let i = 0; i < pasos; i++) {
     await f.paso(i);

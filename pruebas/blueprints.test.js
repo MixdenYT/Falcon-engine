@@ -1,16 +1,16 @@
-// Pruebas del compilador de Blueprints (Blueprint → Ara).
+// Pruebas del compilador de Blueprints (Blueprint → Rau).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { blueprintVacio, claseBlueprint, generadoDe, NODOS } from '../src/motor/blueprints.js';
-import { cargarCompiladorBlueprints, compilarBlueprint } from '../src/motor/blueprints-ara.js';
-import { comprobarAra } from '../src/ara/puente.js';
+import { cargarCompiladorBlueprints, compilarBlueprint } from '../src/motor/blueprints-rau.js';
+import { comprobarRau } from '../src/rau/puente.js';
 
 await cargarCompiladorBlueprints();
 
-/** El código compila con el compilador de Ara de verdad (junto a motor.ara). */
+/** El código compila con el compilador de Rau de verdad (junto a motor.rau). */
 async function compila(r, rel = 'blueprints/x.bp') {
   assert.deepEqual(r.errores, []);
-  assert.deepEqual(await comprobarAra({ [generadoDe(rel)]: r.codigo }), [], r.codigo);
+  assert.deepEqual(await comprobarRau({ [generadoDe(rel)]: r.codigo }), [], r.codigo);
 }
 
 function bpSalto() {
@@ -43,7 +43,7 @@ function bpSalto() {
   return bp;
 }
 
-test('el ejemplo del salto: una clase de Ara con campos tipados y nombres sin «yo.»', async () => {
+test('el ejemplo del salto: una clase de Rau con campos tipados y nombres sin «yo.»', async () => {
   const r = compilarBlueprint(bpSalto(), 'blueprints/jugador.bp');
   assert.equal(r.clase, 'JugadorBp');
   assert.deepEqual(r.codigo.split('\n').slice(0, 9), [
@@ -189,7 +189,7 @@ test('errores claros en el bloque: tipos que no encajan, miembros que no existen
   };
   const r = compilarBlueprint(bp, 'x.bp');
   assert.deepEqual(r.errores.map((e) => [e.nodo, e.mensaje]), [
-    [null, 'La variable «si» no puede llamarse así: es una palabra de Ara. Cámbiale el nombre.'],
+    [null, 'La variable «si» no puede llamarse así: es una palabra de Rau. Cámbiale el nombre.'],
     ['f', '«valor» necesita un número, pero llega un objeto.'],
     ['k', 'Este nodo no tiene ningún método ni función «volar».'],
     ['m', '«mover» recibe 1 o 2 dato(s), no 3.'],
@@ -211,10 +211,10 @@ test('nombres: clases y archivos generados', () => {
   assert.equal(claseBlueprint('blueprints/enemigo_volador.bp'), 'EnemigoVoladorBp');
   assert.equal(claseBlueprint('blueprints/jefes/final.bp'), 'JefesFinalBp');
   assert.equal(claseBlueprint('2d.bp'), 'B2dBp');
-  assert.equal(generadoDe('blueprints/jefes/final.bp'), 'generado/blueprints/jefes/final.ara');
+  assert.equal(generadoDe('blueprints/jefes/final.bp'), 'generado/blueprints/jefes/final.rau');
 });
 
-test('todos los bloques del catálogo se compilan a Ara (los de acción en un evento, los de datos mostrados)', async () => {
+test('todos los bloques del catálogo se compilan a Rau (los de acción en un evento, los de datos mostrados)', async () => {
   const bp = blueprintVacio('todo', 'Personaje2D');
   const nodos = [{ id: 'ev', def: 'ev_empieza', x: 0, y: 0 }], conexiones = [];
   let anterior = 'ev';

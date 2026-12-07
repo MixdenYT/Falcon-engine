@@ -178,7 +178,7 @@ export async function irAError(archivo, linea) {
   if (!archivo) return;
   let rel = archivo;
   if (archivo.startsWith('generado/')) {
-    const bp = archivo.slice('generado/'.length).replace(/\.(ara|agl)$/, '.bp');
+    const bp = archivo.slice('generado/'.length).replace(/\.(rau|agl)$/, '.bp');
     if (est.archivos.some(a => a.rel === bp)) rel = bp;
   }
   await abrirArchivo(rel);

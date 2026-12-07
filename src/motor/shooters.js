@@ -1,4 +1,4 @@
-// Proyectos completos, sin modelos externos: geometría editable + lógica de Ara comentada.
+// Proyectos completos, sin modelos externos: geometría editable + lógica de Rau comentada.
 import { crearNodo } from './tipos.js';
 import { datosProyecto, escenaVacia } from './proyecto.js';
 import { sintetizar } from './generadores.js';
@@ -7,7 +7,7 @@ const N = (tipo, nombre, props = {}, hijos = [], extra = {}) => Object.assign(cr
 const caja = (nombre, x, y, z, sx, sy, sz, color = '#506579') => N('Malla3D', nombre, { posicion: [x, y, z], escala: [sx, sy, sz], malla: 'cubo', color, rugosidad: 0.82, colision: 'caja' });
 const texto = (nombre, contenido, x, y, tam = 18, color = '#E7EDE9') => N('Etiqueta', nombre, { texto: contenido, posicion: [x, y], tam, color });
 
-export const SCRIPT_JUGADOR_SHOOTER = `# jugador.ara — el mismo combate sirve para primera y tercera persona.
+export const SCRIPT_JUGADOR_SHOOTER = `# jugador.rau — el mismo combate sirve para primera y tercera persona.
 # Los controles integrados resuelven cámara, WASD, salto, carrera y colisión.
 clase Jugador extiende Personaje3D:
     exportar total_enemigos = 6
@@ -87,7 +87,7 @@ clase Jugador extiende Personaje3D:
         nodo("Objetivo").texto = "DRONES {bajas} / {total_enemigos}   |   PUNTOS {puntos()}"
 `;
 
-export const SCRIPT_ENEMIGO_SHOOTER = `# enemigo.ara — patrulla → detecta → persigue → ataca; cobertura corta la visión.
+export const SCRIPT_ENEMIGO_SHOOTER = `# enemigo.rau — patrulla → detecta → persigue → ataca; cobertura corta la visión.
 # perseguir usa la física del personaje, no navegación automática de rutas.
 clase Enemigo extiende Personaje3D:
     exportar punto_ax = 0.0
@@ -153,7 +153,7 @@ function enemigo(i, x, z, bx, bz, cqb) {
   return N('Personaje3D', 'Drone' + (i + 1), { posicion: [x, 0, z], controles: 'ninguno', color: '#D9984C', altura: 1.65, usa_gravedad: true }, [
     N('Nodo3D', 'Destino'),
     N('Malla3D', 'Visor', { posicion: [0, 1.35, -0.32], escala: [0.42, 0.16, 0.15], malla: 'cubo', color: '#FFCE66', colision: 'ninguna', sombras: false }),
-  ], { grupos: ['enemigos'], script: 'scripts/enemigo.ara', exportados: { punto_ax: x, punto_az: z, punto_bx: bx, punto_bz: bz, alcance: cqb ? 16 : 28, velocidad_ia: cqb ? 1.35 : 1.9 } });
+  ], { grupos: ['enemigos'], script: 'scripts/enemigo.rau', exportados: { punto_ax: x, punto_az: z, punto_bx: bx, punto_bz: bz, alcance: cqb ? 16 : 28, velocidad_ia: cqb ? 1.35 : 1.9 } });
 }
 
 function escenario(abierto) {
@@ -213,7 +213,7 @@ function escenaShooter(abierto) {
     N('Entorno', 'Entorno', { cielo: abierto ? '#7DACC3' : '#111923', horizonte: abierto ? '#C7DACB' : '#273C4C', ambiente: abierto ? 0.65 : 0.5, niebla: abierto, densidad: 0.005, intensidad_resplandor: 0.2, exposicion_automatica: false }),
     N('Luz3D', 'Sol', { posicion: [12, 20, 8], rotacion: [-55, 25, 0], tipo_luz: 'sol', intensidad: abierto ? 2.4 : 0.4, color: '#FFE5BD', sombras: true }),
     N('Nodo3D', 'Arquitectura', {}, escenario(abierto)),
-    N('Personaje3D', 'Jugador', { posicion: abierto ? [0, 0.05, 28] : [0, 0.05, 19], controles: abierto ? 'tercera_persona' : 'primera_persona', velocidad: 5, salto: 6, cambiar_vista: true, color: '#61C8C0' }, [N('Camara3D', 'Cámara', { posicion: [0.65, 2.7, 4.5], rotacion: [-12, 0, 0], fov: abierto ? 68 : 78 })], { script: 'scripts/jugador.ara', exportados: { total_enemigos: posiciones.length } }),
+    N('Personaje3D', 'Jugador', { posicion: abierto ? [0, 0.05, 28] : [0, 0.05, 19], controles: abierto ? 'tercera_persona' : 'primera_persona', velocidad: 5, salto: 6, cambiar_vista: true, color: '#61C8C0' }, [N('Camara3D', 'Cámara', { posicion: [0.65, 2.7, 4.5], rotacion: [-12, 0, 0], fov: abierto ? 68 : 78 })], { script: 'scripts/jugador.rau', exportados: { total_enemigos: posiciones.length } }),
     N('Nodo3D', 'Enemigos', {}, posiciones.map((p, i) => enemigo(i, ...p, !abierto))), ui,
   ]));
 }
@@ -224,7 +224,7 @@ export function plantillaShooter(nombre, vista = 'tercera_persona') {
   datos.escena_principal = vista === 'primera_persona' ? 'escenas/cqb.fscn' : 'escenas/base_abierta.fscn';
   const archivos = {
     'escenas/base_abierta.fscn': escenaShooter(true), 'escenas/cqb.fscn': escenaShooter(false),
-    'scripts/jugador.ara': SCRIPT_JUGADOR_SHOOTER, 'scripts/enemigo.ara': SCRIPT_ENEMIGO_SHOOTER,
+    'scripts/jugador.rau': SCRIPT_JUGADOR_SHOOTER, 'scripts/enemigo.rau': SCRIPT_ENEMIGO_SHOOTER,
     'sonidos/tiro.wav': sintetizar('golpe'), 'sonidos/baja.wav': sintetizar('moneda'),
     'GUIA_SHOOTER.md': `# Falcon Engine 1.1.1 — Shooter 3D de ejemplo
 
@@ -236,8 +236,8 @@ E inicia combate. Haz clic para capturar el ratón; WASD mueve, ratón mira, Esp
 ## Construir desde cero
 1. Crea un Juego 3D y añade suelo y muros Malla3D con colisión caja.
 2. Añade Personaje3D Jugador, controles primera_persona o tercera_persona y una Camara3D hija. Altura de ojos y cámara las gestionan los controles del motor.
-3. Copia scripts/jugador.ara al proyecto y asígnalo a Jugador. Crea las etiquetas Estado, Objetivo, Aviso e Instrucciones dentro de Interfaz: el script usa esos nombres exactos.
-4. Añade Personaje3D Drone con controles ninguno y grupo enemigos. Asigna scripts/enemigo.ara. Añade un Nodo3D hijo llamado Destino, que sirve de baliza invisible para patrullar. Configura las variables exportadas punto_ax, punto_az, punto_bx y punto_bz en coordenadas del mundo.
+3. Copia scripts/jugador.rau al proyecto y asígnalo a Jugador. Crea las etiquetas Estado, Objetivo, Aviso e Instrucciones dentro de Interfaz: el script usa esos nombres exactos.
+4. Añade Personaje3D Drone con controles ninguno y grupo enemigos. Asigna scripts/enemigo.rau. Añade un Nodo3D hijo llamado Destino, que sirve de baliza invisible para patrullar. Configura las variables exportadas punto_ax, punto_az, punto_bx y punto_bz en coordenadas del mundo.
 5. Ajusta total_enemigos del Jugador al número real de drones. Configura las acciones recargar = R y ayuda = H en ajustes del proyecto. Los demás controles ya vienen por defecto.
 6. Copia los WAV de sonidos. Ejecuta, inicia con E, dispara tres veces a un drone y verifica que sube DRONES. Comprueba también que una pared impide hacer daño.
 
@@ -251,11 +251,11 @@ ve_a(jugador, alcance) comprueba distancia y oclusión entre los cuerpos. No usa
 - Añade un drone, fija sus puntos de patrulla y aumenta total_enemigos.
 - Cambia una cobertura a 2 m de alto y comprueba que corta visión y disparos.
 - Amplía una sala cambiando escala y posición de sus paredes; conserva pasos de al menos 1,2 m.
-- Conecta una recogida de vida con Blueprint: Al tocar → Es Jugador → Si → Emitir señal; recíbela en jugador.ara (cuando recibe) y limita vida a 100.
+- Conecta una recogida de vida con Blueprint: Al tocar → Es Jugador → Si → Emitir señal; recíbela en jugador.rau (cuando recibe) y limita vida a 100.
 - Añade una tercera escena y selecciónala como principal en ajustes.
 
 ## Archivos
-Los mapas se construyen con primitivas nativas para que cada muro, cubierta, luz, puerta y enemigo pueda editarse en el Inspector. CQB tiene un pasillo central, seis zonas laterales, puertas recortadas con modo hueco y iluminación de salas. La base tiene cuatro almacenes, siete coberturas, flancos y perímetro. Las mecánicas de combate y IA están comentadas en Ara porque el catálogo actual de Blueprint no ofrece bloques de rayos ni posición Z.
+Los mapas se construyen con primitivas nativas para que cada muro, cubierta, luz, puerta y enemigo pueda editarse en el Inspector. CQB tiene un pasillo central, seis zonas laterales, puertas recortadas con modo hueco y iluminación de salas. La base tiene cuatro almacenes, siete coberturas, flancos y perímetro. Las mecánicas de combate y IA están comentadas en Rau porque el catálogo actual de Blueprint no ofrece bloques de rayos ni posición Z.
 `,
   };
   return { datos, archivos, carpetas: ['escenas', 'scripts', 'sonidos'], abrir: [datos.escena_principal], importacion: {} };

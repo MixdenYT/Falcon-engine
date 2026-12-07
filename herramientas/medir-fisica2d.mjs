@@ -1,10 +1,10 @@
-// Mide la física 2D por paso (Mundo.fisica2d y Mundo.contactos2d), en JS y con el núcleo de Ara.
+// Mide la física 2D por paso (Mundo.fisica2d y Mundo.contactos2d), en JS y con el núcleo de Rau.
 // Uso: node herramientas/medir-fisica2d.mjs [pasos]   (por defecto 2000, tras 300 de calentamiento)
 // Escenas: 200 Personaje2D con 21 plataformas, y 200 con un mosaico de 450 celdas.
 import { performance } from 'node:perf_hooks';
 import '../pruebas/dom.js';
 import { Mundo, NodoVivo } from '../src/motor/mundo.js';
-import { nucleoAra } from '../src/motor/nucleo-ara.js';
+import { nucleoRau } from '../src/motor/nucleo-rau.js';
 
 const PASOS = Number(process.argv[2]) || 2000;
 const nodo = (tipo, nombre, props = {}, hijos = []) => ({ id: nombre, tipo, nombre, props: { posicion: [0, 0], ...props }, hijos });
@@ -48,8 +48,8 @@ function medir(escena, nucleo, conContactos) {
   return (performance.now() - t) / PASOS;
 }
 
-const nucleo = await nucleoAra();
+const nucleo = await nucleoRau();
 for (const [nombre, escena] of Object.entries(escenas)) for (const contactos of [false, true]) {
-  const js = medir(escena, null, contactos), ara = medir(escena, nucleo, contactos);
-  console.log(`${nombre}${contactos ? ' + contactos2d' : ''}: JS ${js.toFixed(3)} ms, Ara ${ara.toFixed(3)} ms (Ara ${(js / ara).toFixed(2)}×)`);
+  const js = medir(escena, null, contactos), rau = medir(escena, nucleo, contactos);
+  console.log(`${nombre}${contactos ? ' + contactos2d' : ''}: JS ${js.toFixed(3)} ms, Rau ${rau.toFixed(3)} ms (Rau ${(js / rau).toFixed(2)}×)`);
 }

@@ -68,10 +68,10 @@ export const LECCIONES = [
     codigo: 'cuando toca(otro):\n    si otro.es("Jugador"):\n        ganar_puntos(1)\n        eliminar()',
   },
   {
-    id: 'hola', titulo: 'Tu primera línea de Ara',
-    descripcion: 'Los bloques y Ara hacen lo mismo. Prueba a escribir una orden.',
+    id: 'hola', titulo: 'Tu primera línea de Rau',
+    descripcion: 'Los bloques y Rau hacen lo mismo. Prueba a escribir una orden.',
     pasos: [
-      { texto: 'Selecciona al Jugador y pulsa «Escribir en Ara»', pista: 'El botón está bajo «Añadir Blueprint».', foco: '[data-accion="escribir-aguila"]', comprobar: (ed) => !!ed.scriptDe('Jugador'), solucion: (ed) => ed.crearScriptSencillo('Jugador') },
+      { texto: 'Selecciona al Jugador y pulsa «Escribir en Rau»', pista: 'El botón está bajo «Añadir Blueprint».', foco: '[data-accion="escribir-aguila"]', comprobar: (ed) => !!ed.scriptDe('Jugador'), solucion: (ed) => ed.crearScriptSencillo('Jugador') },
       { texto: 'Dentro de «cuando empieza():» cambia «pasar» por imprimir("¡Hola!")', pista: 'Escríbelo con la misma sangría que «pasar»: 8 espacios.', comprobar: (ed) => /cuando\s+empieza\(\)\s*:[\s\S]*imprimir\(/.test(ed.scriptDe('Jugador') || '') },
       { texto: 'Pulsa «Guardar y probar» y mira la Salida del editor', foco: '[data-accion="guardar-probar"]', comprobar: (ed) => ed.ocurrio('juego:mostrar') },
     ],

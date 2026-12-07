@@ -14,11 +14,11 @@ Principiantes hispanohablantes que aprenden a crear videojuegos. Llegan sin sabe
 
 ## Product Purpose
 
-Falcon es un motor y editor de videojuegos 2D y 3D. Permite construir una escena, darle comportamiento con Blueprints visuales o scripts en Ara, y probarla en el mismo editor. El éxito es que un principiante termine y pruebe su propio juego, y que pueda exportarlo.
+Falcon es un motor y editor de videojuegos 2D y 3D. Permite construir una escena, darle comportamiento con Blueprints visuales o scripts en Rau, y probarla en el mismo editor. El éxito es que un principiante termine y pruebe su propio juego, y que pueda exportarlo.
 
 ## Positioning
 
-Todo en español como primera lengua: la interfaz, el lenguaje de scripts (Ara, con sintaxis en español), los mensajes de error, la Academia y las guías. No es una traducción de una herramienta pensada en inglés.
+Todo en español como primera lengua: la interfaz, el lenguaje de scripts (Rau, con sintaxis en español), los mensajes de error, la Academia y las guías. No es una traducción de una herramienta pensada en inglés.
 
 ## Operating Context
 
@@ -29,16 +29,16 @@ Todo en español como primera lengua: la interfaz, el lenguaje de scripts (Ara, 
 ## Capabilities and Constraints
 
 - Editor 2D (sprites, mosaicos, colisiones, cámaras) y 3D (mallas, materiales por grafo, luces, personajes).
-- Blueprints compilados a Ara; scripts Ara compilados a WebAssembly; el lenguaje anterior, Águila, sigue funcionando.
+- Blueprints compilados a Rau; scripts Rau compilados a WebAssembly; el lenguaje anterior, Águila, sigue funcionando.
 - Iluminación global Lumbre (sondas, sombras, reflejos, GTAO, bloom, exposición automática).
-- Runtime nativo 2D en desarrollo (Ara/OpenGL); el render 3D depende de three.js/WebGL2.
-- Terminología fija del producto: Ara (lenguaje independiente, no es Falcon), Blueprints, Lumbre, Academia, Gestor.
+- Runtime nativo 2D en desarrollo (Rau/OpenGL); el render 3D depende de three.js/WebGL2.
+- Terminología fija del producto: Rau (lenguaje independiente, no es Falcon), Blueprints, Lumbre, Academia, Gestor.
 - Licencia 2.0 (borrador): editor gratis; licencia de publicación de 20 € por juego; las exportaciones sin licencia son versiones de prueba con la marca de agua «Hecho con Falcon engine · versión de prueba». Pendiente: canal de pago y revisión legal.
 
 ## Brand Commitments
 
 - Se mantienen el logo actual (`recursos/logo.png`, `recursos/icono.png`) y los colores actuales de la marca.
-- Nombre visible: «Falcon engine» (antes «Falcon Engine — Powered by Ara»). Solo cambia el texto que ve el usuario. El `productName` de Electron, el `appId`, los nombres de los instaladores y la carpeta «Falcon Engine Proyectos» se mantienen para no perder datos ni actualizaciones.
+- Nombre visible: «Falcon engine» (antes «Falcon Engine — Powered by Rau»). Solo cambia el texto que ve el usuario. El `productName` de Electron, el `appId`, los nombres de los instaladores y la carpeta «Falcon Engine Proyectos» se mantienen para no perder datos ni actualizaciones.
 - Licencia: ver Capabilities and Constraints.
 
 ## Evidence on Hand

@@ -86,7 +86,7 @@ Fuera de un repositorio, el commit medido se lee de `COMMIT.txt`.
 | S04 | Lumbre Exterior | Hecha | Sol bajo con sombra, cielo, niebla, GI, casa y 18 «árboles» a entre 5 y 60 m. **Sin vegetación** (son conos: el motor no tiene vegetación) y **sin cascadas** (Lumbre usa un solo mapa de sombra del sol, que sigue a la cámara). |
 | S05 | Reflections | Hecha | Sonda de reflejo, espejo plano («agua»), espejo curvo y metal rugoso. Hay también un objeto metálico fuera de pantalla que **no aparece reflejado**: el espejo plano no lo alcanza y el curvo sale quemado (hallazgo 5). **Sin SSR** (no existe en el motor) y sin agua animada. |
 | S06 | Stress Scene | Hecha | 1.600 mallas sueltas (cubos, esferas y cilindros) con 3 colores, que dan 1.600 materiales porque el motor crea uno por malla, 16 bombillas (2 con sombra); 30 fotogramas medidos. **Sin instancing, partículas 3D ni streaming**: no existen en el motor. |
-| S07 | Native Runtime | Bloqueada aquí | No es una escena de navegador. Ya existe: `pruebas/nativo-2d.test.js` compara, bit a bit y en cada paso, el estado del `.exe` nativo 2D con el de Falcon. Necesita Windows x64 y el compilador de Ara (`ARA_DIR` / `ARA`). En este contenedor Linux se salta. Faltan la comparación de comandos de dibujo y de capturas, que piden un runtime nativo que dibuje lo mismo que el editor. |
+| S07 | Native Runtime | Bloqueada aquí | No es una escena de navegador. Ya existe: `pruebas/nativo-2d.test.js` compara, bit a bit y en cada paso, el estado del `.exe` nativo 2D con el de Falcon. Necesita Windows x64 y el compilador de Rau (`RAU_DIR` / `RAU`). En este contenedor Linux se salta. Faltan la comparación de comandos de dibujo y de capturas, que piden un runtime nativo que dibuje lo mismo que el editor. |
 
 ## Plantillas reales (P01–P04)
 
@@ -483,7 +483,7 @@ Hoy no puede, porque ese código no está en `main`.
 
 ## Qué falta para cerrar GFX-00
 
-- S07 con comparación de capturas o comandos de dibujo. Necesita Windows, el compilador de Ara y un runtime nativo que dibuje 3D.
+- S07 con comparación de capturas o comandos de dibujo. Necesita Windows, el compilador de Rau y un runtime nativo que dibuje 3D.
 - Tiempo de GPU medido en hardware real (bajo, medio y alto) con `LINEA_BASE_GPU=1`, y registro del driver.
 - Medir en GPU real la GPU por pase (F1-02), que hoy solo está probada con un contexto simulado.
 - Inventario detallado de materiales, shaders y recursos GPU. Hoy está en `GRAPHICS.md` (leyendo el código) y aquí solo como recuentos.

@@ -1215,7 +1215,7 @@
     "clase": "XBp",
     "errores": [
      {
-      "mensaje": "La variable «si» no puede llamarse así: es una palabra de Ara. Cámbiale el nombre.",
+      "mensaje": "La variable «si» no puede llamarse así: es una palabra de Rau. Cámbiale el nombre.",
       "nodo": null
      },
      {
@@ -2921,7 +2921,7 @@
   [
    "blueprints/ev_dejar.bp, ronda 4",
    2,
-   "704aa891c4025d8f"
+   "09acf98e4d78a318"
   ],
   [
    "blueprints/ev_pulsar.bp, ronda 4",
@@ -3071,7 +3071,7 @@
   [
    "blueprints/mt_sumar.bp, ronda 4",
    1,
-   "34c687192ebfa2d7"
+   "4603f0c988641ef0"
   ],
   [
    "blueprints/mt_restar.bp, ronda 4",
@@ -4126,7 +4126,7 @@
   [
    "blueprints/mv_saltar.bp, ronda 7",
    2,
-   "054b3521afeb260e"
+   "4c0403f62bb03ccf"
   ],
   [
    "blueprints/mv_suelo.bp, ronda 7",

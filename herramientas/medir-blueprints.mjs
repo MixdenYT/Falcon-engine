@@ -1,8 +1,8 @@
 // Mide compilar todos los Blueprints que existen (plantillas, Academia, CQB) con el compilador de Blueprints
-// (en Ara, src/motor/blueprints-ara.js, aplanado incluido). El de JS con el que se comparaba ya no existe: las
+// (en Rau, src/motor/blueprints-rau.js, aplanado incluido). El de JS con el que se comparaba ya no existe: las
 // cifras de entonces están en docs/BENCHMARKS.md.
 // Uso: node herramientas/medir-blueprints.mjs [vueltas]   (por defecto 200, tras 20 de calentamiento)
-import { cargarCompiladorBlueprints, compilarBlueprint } from '../src/motor/blueprints-ara.js';
+import { cargarCompiladorBlueprints, compilarBlueprint } from '../src/motor/blueprints-rau.js';
 import { corpusBlueprints } from '../pruebas/corpus-blueprints.js';
 
 const VUELTAS = Number(process.argv[2]) || 200;

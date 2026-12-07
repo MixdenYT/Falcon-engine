@@ -4,15 +4,15 @@ Este documento recoge la forma de trabajar de [`REWRITE_ROADMAP.md`](REWRITE_ROA
 
 ## Ramas y repositorios
 
-- **Falcon:** `falcon-engine`, rama `motor-ara`. **Ara:** `ara-etapa5/ara`, rama `motor-ara`. `main` (Falcon) y `master` (Ara) no se tocan.
-- Los cambios de Ara se hacen en Ara y llegan a Falcon con `copiar-a-falcon.sh` ([`ARA_INTEGRATION.md`](ARA_INTEGRATION.md) §4). Nunca se edita a mano `src/ara/ara_web.wasm`, `ara_runtime.wasm` ni `src/motor/ara/nucleo.wasm`.
-- Las worktrees de otros agentes (por ejemplo `ara-a5`) no se tocan. Su trabajo llega a `motor-ara` con una fusión (Ara `7e4e99b`).
+- **Falcon:** `falcon-engine`, rama `motor-ara`. **Rau:** `ara-etapa5/ara`, rama `motor-ara`. `main` (Falcon) y `master` (Rau) no se tocan.
+- Los cambios de Rau se hacen en Rau y llegan a Falcon con `copiar-a-falcon.sh` ([`RAU_INTEGRATION.md`](RAU_INTEGRATION.md) §4). Nunca se edita a mano `src/rau/rau_web.wasm`, `rau_runtime.wasm` ni `src/motor/rau/nucleo.wasm`.
+- Las worktrees de otros agentes (por ejemplo `ara-a5`) no se tocan. Su trabajo llega a `motor-ara` con una fusión (Rau `7e4e99b`).
 - No se hace push sin permiso del dueño. Hoy solo hay commits locales.
 
 ## Commits
 
 - Mensaje en español, en imperativo o descriptivo, que diga qué cambia y por qué. Si cierra un bloque o un hallazgo, se nombra: «(B3)», «(C1, A2)».
-- Un commit por cambio coherente. Un `.ara` del núcleo va siempre en el mismo commit que su `nucleo.wasm`.
+- Un commit por cambio coherente. Un `.rau` del núcleo va siempre en el mismo commit que su `nucleo.wasm`.
 - Solo se añaden los ficheros propios (`git add <rutas>`), nunca `git add -A`: hay varios agentes trabajando en el mismo árbol.
 - Si un agente hizo el trabajo, el mensaje acaba con `Co-Authored-By:`.
 
@@ -24,12 +24,12 @@ Antes de cada commit que toque código:
 |---|---|
 | `npm test` | Siempre. Incluye «nucleo.wasm está al día» y «api-motor.js está al día» |
 | `npm run test:actualizaciones` | Si se toca `src/principal/actualizaciones.js` o `notas-release.js` |
-| `node herramientas/compilar-nucleo-ara.mjs` | Si se cambia `src/motor/ara/*.ara` o se actualiza Ara |
-| `node herramientas/api-ara.mjs` | Si se cambia `src/ara/motor.ara` |
-| `cargo test --release --target x86_64-pc-windows-msvc` (en Ara) | Si se toca Ara. En Windows ARM64 corre emulado (ver [`TESTING.md`](TESTING.md)) |
-| `herramientas/medir-ara.mjs`, `medir-fisica2d.mjs` | Si el cambio pretende ser más rápido. Las cifras van a [`BENCHMARKS.md`](BENCHMARKS.md) |
+| `node herramientas/compilar-nucleo-rau.mjs` | Si se cambia `src/motor/rau/*.rau` o se actualiza Rau |
+| `node herramientas/api-rau.mjs` | Si se cambia `src/rau/motor.rau` |
+| `cargo test --release --target x86_64-pc-windows-msvc` (en Rau) | Si se toca Rau. En Windows ARM64 corre emulado (ver [`TESTING.md`](TESTING.md)) |
+| `herramientas/medir-rau.mjs`, `medir-fisica2d.mjs` | Si el cambio pretende ser más rápido. Las cifras van a [`BENCHMARKS.md`](BENCHMARKS.md) |
 
-- Una ruta nueva de Ara necesita una prueba que la compare con JS paso a paso.
+- Una ruta nueva de Rau necesita una prueba que la compare con JS paso a paso.
 - Lo que no se pueda probar headless (render, audio, Electron) se comprueba a mano y se apunta con la fecha y la plataforma en [`PLATFORM_MATRIX.md`](PLATFORM_MATRIX.md).
 - Último resultado (21-11-2026, `6117105` más cambios de otros agentes sin confirmar en `lumbre.js` y `visor3d.js`): `node pruebas/ejecutar.js`, código de salida 0.
   - `node:test`: 79 de 79.
@@ -39,8 +39,8 @@ Antes de cada commit que toque código:
 
 Antes de integrar un bloque, lo revisa otro rol, distinto del que lo escribió. Busca:
 1. **Simplificación:** ¿sobra código, una abstracción o una dependencia? ¿Algo existente ya lo resuelve?
-2. **Optimización:** ¿hay un coste medible (CPU, memoria, cruces Ara↔JS) que se pueda quitar?
-3. **Arquitectura:** ¿respeta las reglas de frontera de [`ARCHITECTURE.md`](ARCHITECTURE.md)? ¿Obliga a Ara a algo que solo necesita Falcon?
+2. **Optimización:** ¿hay un coste medible (CPU, memoria, cruces Rau↔JS) que se pueda quitar?
+3. **Arquitectura:** ¿respeta las reglas de frontera de [`ARCHITECTURE.md`](ARCHITECTURE.md)? ¿Obliga a Rau a algo que solo necesita Falcon?
 
 Lo encontrado se aplica, o se anota en el bloque con su justificación (ejemplo: `2e4289b`, revisión de B2).
 

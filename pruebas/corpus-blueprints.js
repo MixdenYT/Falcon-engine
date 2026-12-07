@@ -1,12 +1,12 @@
 // Todos los Blueprints que existen: los `.bp` que escribe cada plantilla (con crearProyecto, como
-// pruebas/ejemplos.test.js), los 67 de la Academia y los del CQB. Lo usan pruebas/blueprints-ara.test.js y
+// pruebas/ejemplos.test.js), los 67 de la Academia y los del CQB. Lo usan pruebas/blueprints-rau.test.js y
 // herramientas/medir-blueprints.mjs. Devuelve [[ruta, bp]], sin repetir ruta y contenido.
 import { readFile } from 'node:fs/promises';
 import './dom.js';
 import { crearProyecto, PLANTILLAS } from '../src/motor/plantillas.js';
 import { plantillaAcademia } from '../src/motor/academia.js';
 import { blueprintsCQB } from '../src/motor/cqb-blueprints.js';
-import { cargarCompiladorBlueprints } from '../src/motor/blueprints-ara.js';
+import { cargarCompiladorBlueprints } from '../src/motor/blueprints-rau.js';
 
 export async function corpusBlueprints() {
   await cargarCompiladorBlueprints(); // la Academia y el CQB escriben su generado/ al construirse

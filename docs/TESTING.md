@@ -1,4 +1,4 @@
-# Pruebas de Falcon engine y de Ara
+# Pruebas de Falcon engine y de Rau
 
 Estado comprobado el 21-11-2026 en la rama `motor-ara` (`db8923f`), con Windows 11 ARM64 y Node v26.13.1 arm64.
 
@@ -39,15 +39,15 @@ Estado comprobado el 21-11-2026 en la rama `motor-ara` (`db8923f`), con Windows 
 |---|---|---|
 | `aguila.test.js` | 31 (caseras) | Intérprete de Águila: aritmética, control, funciones, listas, diccionarios, clases, mensajes de error (sugerencias, palabra inglesa, bucle infinito), scripts de nodo con eventos y `esperar`, analizador del editor, formateador. |
 | `animacion3d.test.js` | 6 | `animacion3d.js`, `agarre3d.js`, `armas3d.js`, `tactico3d.js`: rigs clonados independientes, rig real de Meshy (escala, agarre de las dos palmas durante la recarga), IK sin estirar huesos, quitar desplazamiento de cadera, reinicio del clip de disparo. Lee GLB reales. |
-| `ara.test.js` | 12 | `src/ara/puente.js` con `mundo.js`: scripts de Ara que mueven nodos, eventos con filtro, campos exportados, errores con archivo y línea, `esperar` con JSPI, `nodo.llamar` y señales entre Ara y Águila, ayudas del editor (`comprobarAra`, `formatearAra`, símbolos), `motor.ara` y `api-motor.js` al día, exportación con Ara y Blueprints precompilados (`compilarAra` de `exportar.js`), CSP que permite wasm. |
-| `blueprints.test.js` | 7 | Compilador Blueprint→Ara: tipos, eventos, funciones, otros nodos, errores por bloque, nombres, todo el catálogo de bloques. |
-| `convertir.test.js` | 6 | Conversor Águila→Ara: los scripts de `pruebas/aguila/` compilan, reglas, avisos de lo que no se puede convertir, el shooter convertido juega igual, `convertirProyecto`. |
+| `rau.test.js` | 12 | `src/rau/puente.js` con `mundo.js`: scripts de Rau que mueven nodos, eventos con filtro, campos exportados, errores con archivo y línea, `esperar` con JSPI, `nodo.llamar` y señales entre Rau y Águila, ayudas del editor (`comprobarRau`, `formatearRau`, símbolos), `motor.rau` y `api-motor.js` al día, exportación con Rau y Blueprints precompilados (`compilarRau` de `exportar.js`), CSP que permite wasm. |
+| `blueprints.test.js` | 7 | Compilador Blueprint→Rau: tipos, eventos, funciones, otros nodos, errores por bloque, nombres, todo el catálogo de bloques. |
+| `convertir.test.js` | 6 | Conversor Águila→Rau: los scripts de `pruebas/aguila/` compilan, reglas, avisos de lo que no se puede convertir, el shooter convertido juega igual, `convertirProyecto`. |
 | `cqb-recursos.test.js` | 2 | Hash de cada recurso de `recursos/cqb` y reconstrucción exacta de los GLB. |
 | `cqb.test.js` | 8 | CQB en `Mundo3D`: grafos que compilan, munición, rayos, recarga, IA y cobertura, puertas, A* con radio, muros entre cámara y boca, a quemarropa. |
-| `ejemplos.test.js` | 8 | Plantillas y Academia: cada bloque real en un grafo ejecutable, todas las plantillas compilan su Ara, puzle de cajas en Ara que se gana, combate e IA con scripts, rayos y cobertura, crear proyectos (WAV y metadatos). |
+| `ejemplos.test.js` | 8 | Plantillas y Academia: cada bloque real en un grafo ejecutable, todas las plantillas compilan su Rau, puzle de cajas en Rau que se gana, combate e IA con scripts, rayos y cobertura, crear proyectos (WAV y metadatos). |
 | `huecos.test.js` | 3 (caseras) | `huecos.js` y `escena3d.js`: CSG del muro con puerta, colisión partida en cajas. |
-| `fisica2d-ara.test.js` | 10 | Núcleo de física 2D en Ara (`src/motor/ara/fisica2d.ara`) frente a la ruta JS, paso a paso; `cargarEscena` conserva el núcleo; `nucleo.wasm` al día. |
-| `nativo-2d.test.js` | 1 | El `.exe` de `examples/native-2d` frente a la ruta wasm de Falcon, bit a bit en 900 pasos. Se salta, con aviso, sin Windows o sin el compilador de Ara (`ARA_DIR` / `ARA`). |
+| `fisica2d-rau.test.js` | 10 | Núcleo de física 2D en Rau (`src/motor/rau/fisica2d.rau`) frente a la ruta JS, paso a paso; `cargarEscena` conserva el núcleo; `nucleo.wasm` al día. |
+| `nativo-2d.test.js` | 1 | El `.exe` de `examples/native-2d` frente a la ruta wasm de Falcon, bit a bit en 900 pasos. Se salta, con aviso, sin Windows o sin el compilador de Rau (`RAU_DIR` / `RAU`). |
 | `seguridad.test.js` | — | `normalizarNodo`/`normalizarEscena` con valores maliciosos, contención de rutas de `falcon://`, CSP sin `unsafe-inline`, autorización del IPC (`src/principal/rutas.js`) y preload reducido del juego. |
 | `carpetas-omitidas.test.js` | — | `Mundo.iniciar` no recoge scripts de `exportado/` y demás carpetas ajenas; la lista coincide con la de `exportar.js`. |
 | `release.test.js` | 2 | `verificar-release.cjs`: tres plataformas completas, `SHA256SUMS.txt`, rechazo de binarios alterados, de plataformas incompletas y de versiones distintas. |
@@ -65,20 +65,20 @@ Archivos de `src/` que ninguna prueba importa, directa o indirectamente:
 | Render 3D y Lumbre | `lumbre.js` (1.632), `lumbre-proxy.js`, `materiales.js`, `graficos.js` | Solo el cálculo del sesgo de las sombras (`lumbre-parche.js`) y las UV y CSG de `escena3d.js`. Ni WebGL2, ni sondas, GTAO o bloom, ni comparación de imágenes. |
 | Audio | `audio.js`, `sonidos-cqb.js` | **Ninguna.** Las pruebas lo sustituyen por un objeto vacío. |
 | Entrada | `entrada.js` | **Ninguna.** Las pruebas emiten los eventos directamente (`emitirNodo(j, 'se_pulsa', …)`). |
-| Física 2D | `mundo.js` (`fisica2d`, `contactos2d`) | `pruebas/fisica2d-ara.test.js` (10): estado JS y Ara idéntico paso a paso en escenas 2D variadas, pares de `contactos2d`, y `nucleo.wasm` al día. Más el puzle de cajas. |
+| Física 2D | `mundo.js` (`fisica2d`, `contactos2d`) | `pruebas/fisica2d-rau.test.js` (10): estado JS y Rau idéntico paso a paso en escenas 2D variadas, pares de `contactos2d`, y `nucleo.wasm` al día. Más el puzle de cajas. |
 | Controles 3D | `control3d.js` | Indirecta, vía CQB y `Mundo3D`. |
-| Editor, UI y gestor | `src/editor/`, `src/ui/`, `src/gestor/` (unas 8.500 líneas) | Solo las ayudas de Ara para el editor. No se prueba nada del DOM: paneles, visores, grafo, gestor, comunidad. |
-| Exportación | `exportar.js` (363) | Solo `compilarAra`. No se prueba la exportación de un juego: descarga de Electron, copia, icono con `resedit`, `.tar.gz` con permisos, `LÉEME.txt`. |
+| Editor, UI y gestor | `src/editor/`, `src/ui/`, `src/gestor/` (unas 8.500 líneas) | Solo las ayudas de Rau para el editor. No se prueba nada del DOM: paneles, visores, grafo, gestor, comunidad. |
+| Exportación | `exportar.js` (363) | Solo `compilarRau`. No se prueba la exportación de un juego: descarga de Electron, copia, icono con `resedit`, `.tar.gz` con permisos, `LÉEME.txt`. |
 | Empaquetado | `herramientas/construir.js`, `electron-builder.config.cjs`, `verificar-paquete.cjs` | Solo en CI de release (`probar-instalado.cjs`). En CI de PR se valida el esquema de la configuración. |
 | Proceso principal | `main.js`, `preload.js`, `jugador.js` | Solo el IPC del actualizador. Ni protocolo `falcon://`, ni ventanas, ni el resto del IPC, salvo en `probar-instalado.cjs` de CI. |
 | Generadores | `generadores.js` | **Ninguna.** |
 | Red | — | No existe. |
-| Seguridad | Parser de Ara y Águila, importadores GLB y `.fscn` | Sin fuzzing (fase 7). |
-| Rendimiento | — | Sin umbrales en las pruebas. `herramientas/medir-ara.mjs` se ejecuta a mano (ver `BENCHMARKS.md`). |
+| Seguridad | Parser de Rau y Águila, importadores GLB y `.fscn` | Sin fuzzing (fase 7). |
+| Rendimiento | — | Sin umbrales en las pruebas. `herramientas/medir-rau.mjs` se ejecuta a mano (ver `BENCHMARKS.md`). |
 
-## Ara (`ara-etapa5/ara`)
+## Rau (`ara-etapa5/ara`)
 
-Solo se describe. Este documento no ejecuta la batería de Ara.
+Solo se describe. Este documento no ejecuta la batería de Rau.
 
 ### Cómo se ejecuta en este equipo
 
@@ -88,36 +88,36 @@ cargo test --release --target x86_64-pc-windows-msvc
 ```
 
 - Se compila para x64 y corre emulado (Prism). El host de Rust es `aarch64-pc-windows-msvc`, pero `ring` necesita clang para ARM64 y aquí no está.
-- `ARA_SIN_WASM=1` desactiva las comparaciones con WebAssembly (necesitan Node). `ARA_NODE` elige el ejecutable de Node.
+- `RAU_SIN_WASM=1` desactiva las comparaciones con WebAssembly (necesitan Node). `RAU_NODE` elige el ejecutable de Node.
 
 ### Qué hay
 
 | Batería | Dónde | `#[test]` | Qué compara |
 |---|---|---|---|
-| Programas de extremo a extremo | `crates/ara_interprete/tests/programas.rs` | 122 | **Diferencial:** cada programa con el JIT (Cranelift) y compilado a wasm en Node debe dar la misma salida, el mismo error en la misma posición y ninguna fuga. |
-| Optimizador | `crates/ara_interprete/tests/optimizador.rs` | 13 | **Diferencial:** el programa con y sin optimizar la HIR hace lo mismo. |
-| Autoalojado | `crates/ara_interprete/tests/autoalojado.rs` | 11 | **Diferencial:** el compilador escrito en Ara (`compilador/*.ara`) da los mismos tokens, AST y HIR que el de Rust y llega a punto fijo. Además, `el_codigo_maquina_propio_hace_lo_mismo_que_webassembly` (x86-64: Linux o Windows) y `el_codigo_arm64_hace_lo_mismo_que_webassembly` (solo Windows, y solo si el ejecutable ARM64 puede correr) comparan cada ejecutable nativo con su wasm en Node. |
-| Red | `crates/ara_interprete/tests/red.rs` | 15 | Servidor escrito en Ara contra un cliente de Rust. |
-| Juegos | `crates/ara_wasm/tests/juegos.rs` | 8 | Clases de script, `externa` y `esperar` (JSPI, Node 25 o posterior) con `motor_pruebas.mjs`. |
-| Runtime wasm | `crates/ara_wasm/tests/runtime.rs` | 2 | El `ara_runtime.wasm` de referencia no está desfasado (FNV-1a de las fuentes). |
-| CLI | `crates/ara_cli/tests/{paquetes,sitio,tiempo}.rs` | 8 | Paquetes, sitio, tiempo. |
-| LSP | `crates/ara_lsp/tests/protocolo.rs` | 1 | Protocolo LSP. |
-| Documentación | `crates/ara_semantica/tests/documentacion.rs` | 2 | Los ejemplos de la documentación compilan. |
+| Programas de extremo a extremo | `crates/rau_interprete/tests/programas.rs` | 122 | **Diferencial:** cada programa con el JIT (Cranelift) y compilado a wasm en Node debe dar la misma salida, el mismo error en la misma posición y ninguna fuga. |
+| Optimizador | `crates/rau_interprete/tests/optimizador.rs` | 13 | **Diferencial:** el programa con y sin optimizar la HIR hace lo mismo. |
+| Autoalojado | `crates/rau_interprete/tests/autoalojado.rs` | 11 | **Diferencial:** el compilador escrito en Rau (`compilador/*.rau`) da los mismos tokens, AST y HIR que el de Rust y llega a punto fijo. Además, `el_codigo_maquina_propio_hace_lo_mismo_que_webassembly` (x86-64: Linux o Windows) y `el_codigo_arm64_hace_lo_mismo_que_webassembly` (solo Windows, y solo si el ejecutable ARM64 puede correr) comparan cada ejecutable nativo con su wasm en Node. |
+| Red | `crates/rau_interprete/tests/red.rs` | 15 | Servidor escrito en Rau contra un cliente de Rust. |
+| Juegos | `crates/rau_wasm/tests/juegos.rs` | 8 | Clases de script, `externa` y `esperar` (JSPI, Node 25 o posterior) con `motor_pruebas.mjs`. |
+| Runtime wasm | `crates/rau_wasm/tests/runtime.rs` | 2 | El `rau_runtime.wasm` de referencia no está desfasado (FNV-1a de las fuentes). |
+| CLI | `crates/rau_cli/tests/{paquetes,sitio,tiempo}.rs` | 8 | Paquetes, sitio, tiempo. |
+| LSP | `crates/rau_lsp/tests/protocolo.rs` | 1 | Protocolo LSP. |
+| Documentación | `crates/rau_semantica/tests/documentacion.rs` | 2 | Los ejemplos de la documentación compilan. |
 | Unitarias | `#[test]` dentro de `crates/*/src` | 45 | Lexer, formato, LSP, paquetes, reserva de memoria, web. |
 
 En total hay unas 227 funciones `#[test]`. Sin Node, las pruebas diferenciales con wasm y las nativas avisan y no comprueban nada.
 
 ### Rendimiento
 
-- `bench/contra-rust.sh` traduce `bench/*.ara` a código máquina con `compilador/nativo.ara`, o con `arm64.ara` si se pone `ORDEN=arm64`.
+- `bench/contra-rust.sh` traduce `bench/*.rau` a código máquina con `compilador/nativo.rau`, o con `arm64.rau` si se pone `ORDEN=arm64`.
 - Los compara con sus gemelos de `bench/rust/` (`rustc -C opt-level=3`, con y sin `overflow-checks`) y comprueba que las tres salidas coinciden.
 - Da el mejor de N tiempos; con `--instrucciones` cuenta instrucciones con callgrind, solo en Linux.
 
 En Windows (Git Bash):
 
 ```sh
-ARA=target/x86_64-pc-windows-msvc/release/ara.exe RUST_TARGET=x86_64-pc-windows-msvc sh bench/contra-rust.sh
-ARA=target/x86_64-pc-windows-msvc/release/ara.exe ORDEN=arm64 sh bench/contra-rust.sh
+RAU=target/x86_64-pc-windows-msvc/release/rau.exe RUST_TARGET=x86_64-pc-windows-msvc sh bench/contra-rust.sh
+RAU=target/x86_64-pc-windows-msvc/release/rau.exe ORDEN=arm64 sh bench/contra-rust.sh
 ```
 
 Las cifras publicadas están en `ara-etapa5/ara/bench/README.md` (ver `BENCHMARKS.md`).

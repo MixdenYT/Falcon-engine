@@ -2,17 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { blueprintsCQB } from '../src/motor/cqb-blueprints.js';
-import { cargarCompiladorBlueprints, compilarBlueprint } from '../src/motor/blueprints-ara.js';
-import { comprobarAra } from '../src/ara/puente.js';
+import { cargarCompiladorBlueprints, compilarBlueprint } from '../src/motor/blueprints-rau.js';
+import { comprobarRau } from '../src/rau/puente.js';
 import { Mundo, NodoVivo } from '../src/motor/mundo.js';
 import { Mundo3D } from '../src/motor/mundo3d.js';
 import { crearNodo } from '../src/motor/tipos.js';
 import { datosProyecto } from '../src/motor/proyecto.js';
-import { nucleoAra } from '../src/motor/nucleo-ara.js';
+import { nucleoRau } from '../src/motor/nucleo-rau.js';
 
 await cargarCompiladorBlueprints();
 const archivos = blueprintsCQB();
-const nucleo = await nucleoAra(); // rayos y A* por el núcleo de Ara, como en el juego
+const nucleo = await nucleoRau(); // rayos y A* por el núcleo de Rau, como en el juego
 const N = (tipo, nombre, props = {}, hijos = [], extra = {}) => Object.assign(crearNodo(tipo, nombre, props, hijos), extra);
 async function mundo() {
   const m = new Mundo({ proyecto: { datos: { ...datosProyecto('CQB', '3D'), gravedad: 18 } }, lienzo: {} });
@@ -34,18 +34,18 @@ async function mundo() {
   }
   d.controles.jugador = j; d.controles.activo = true;
   d.camaraUsada = d.controles.camara; d.camaraUsada.position.set(0, 1.44, 5); d.camaraUsada.lookAt(0, 1.44, -5); d.camaraUsada.updateMatrixWorld();
-  await m.compilarAra(); m.iniciarScripts(m.raiz); return m;
+  await m.compilarRau(); m.iniciarScripts(m.raiz); return m;
 }
 const actualizar = (m, n, delta) => { m.tiempo += delta; m.emitirNodo(n, 'se_actualiza', [delta]); };
 
-test('CQB: todos los grafos compilan sin avisos y el Ara generado compila de verdad', async () => {
-  const aras = {};
+test('CQB: todos los grafos compilan sin avisos y el Rau generado compila de verdad', async () => {
+  const raus = {};
   for (const [p, a] of Object.entries(archivos)) {
     if (p.endsWith('.bp')) { const r = compilarBlueprint(a, p); assert.deepEqual(r.errores, []); assert.deepEqual(r.avisos, []); }
-    if (p.endsWith('.ara')) aras[p] = a;
+    if (p.endsWith('.rau')) raus[p] = a;
   }
-  assert.equal(Object.keys(aras).length, 5);
-  assert.deepEqual(await comprobarAra(aras), []);
+  assert.equal(Object.keys(raus).length, 5);
+  assert.deepEqual(await comprobarRau(raus), []);
 });
 test('CQB: munición, daño por rayo real, disparo manual, recarga cancelada y dos inventarios', async () => {
   const m = await mundo(), j = m.buscarPorNombre('Jugador'), e = m.buscarPorNombre('Enemigo0');
@@ -92,7 +92,7 @@ test('CQB: A* rodea obstáculos respetando el radio de colisión', async () => {
   const b = new THREE.Box3(new THREE.Vector3(-0.5, 0, -2), new THREE.Vector3(0.5, 3, 2)); m.d3.solidos = [{ n: {}, b }];
   const ruta = m.d3.tactico.calcularRuta(e, [3, 0, 0]); assert.ok(ruta.length > 12); assert.ok(ruta.some(p => Math.abs(p[2]) >= 2.5));
   assert.ok(ruta.every(p => !b.clone().expandByScalar(0.39).containsPoint(new THREE.Vector3(p[0], 1, p[2]))));
-  assert.equal(m.nucleo.espacio3d.dueno, m.d3, 'la ruta la calculó Ara');
+  assert.equal(m.nucleo.espacio3d.dueno, m.d3, 'la ruta la calculó Rau');
 });
 test('CQB: un muro entre cámara y boca impide que el arma alcance un enemigo por el lateral', async () => {
   const m = await mundo(), e = m.buscarPorNombre('Enemigo0');
@@ -123,8 +123,8 @@ test('CQB: a quemarropa los personajes reciben el rayo aunque la boca entre en s
   assert.deepEqual(m.errores, []);
 });
 
-test('CQB: un paso de física con el núcleo de Ara no rompe al girar el cuerpo de los personajes con modelo', async () => {
-  // Regresión 1.5.0: con la física de personajes en Ara, vx/vz solo existían en la rama JS y el giro del modelo
+test('CQB: un paso de física con el núcleo de Rau no rompe al girar el cuerpo de los personajes con modelo', async () => {
+  // Regresión 1.5.0: con la física de personajes en Rau, vx/vz solo existían en la rama JS y el giro del modelo
   // lanzaba ReferenceError en el primer fotograma (el juego CQB se quedaba parado).
   const m = await mundo();
   // Un personaje sin orientación fija (_mirarYaw) que anda hacia +X: su cuerpo debe girar hacia -π/2.
@@ -133,6 +133,6 @@ test('CQB: un paso de física con el núcleo de Ara no rompe al girar el cuerpo 
   const objetivo = Math.atan2(-2, -0);
   vis.rotation.y = 0;
   for (let i = 0; i < 20; i++) { e._mirarYaw = undefined; e.mueveX = 2; e.mueveZ = 0; m.d3.fisica(1 / 60); }
-  assert.ok(m.nucleo, 'se siguió usando el núcleo de Ara');
+  assert.ok(m.nucleo, 'se siguió usando el núcleo de Rau');
   assert.ok(Math.abs(vis.rotation.y - objetivo) < Math.abs(0 - objetivo) - 0.5, 'el cuerpo gira hacia donde anda: ' + vis.rotation.y);
 });

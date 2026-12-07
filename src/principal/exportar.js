@@ -19,8 +19,8 @@ const PLATAFORMAS = {
 // Archivos de la aplicación que necesita el reproductor.
 const ARCHIVOS_APP = [
   'src/package.json', 'src/aguila', 'src/motor', 'src/juego',
-  // Ara: los scripts van ya compilados (.falcon/ara.wasm), así que el juego no lleva el compilador (ara_web.wasm).
-  'src/ara/puente.js', 'src/ara/api.js', 'src/ara/api-motor.js', 'src/ara/ara.mjs', 'src/ara/compilador.mjs', 'src/ara/motor.ara', 'src/ara/ara_runtime.wasm', 'src/ui/base.css', 'src/ui/iconos.js', 'src/ui/componentes.js',
+  // Rau: los scripts van ya compilados (.falcon/rau.wasm), así que el juego no lleva el compilador (rau_web.wasm).
+  'src/rau/puente.js', 'src/rau/api.js', 'src/rau/api-motor.js', 'src/rau/rau.mjs', 'src/rau/compilador.mjs', 'src/rau/motor.rau', 'src/rau/rau_runtime.wasm', 'src/ui/base.css', 'src/ui/iconos.js', 'src/ui/componentes.js',
   'src/principal/package.json', 'src/principal/jugador.js', 'src/principal/preload-juego.js', 'src/principal/rutas.js',
   'recursos/icono.png',
   'node_modules/three/build/three.module.js', 'node_modules/three/build/three.core.js', 'node_modules/three/examples/jsm',
@@ -35,11 +35,11 @@ const FUENTES = ['manrope', 'jetbrains-mono'];
 const OMITIR_PROYECTO = new Set(['capturas', 'exportado', 'exportaciones', '.git']);
 
 /**
- * Compila juntos los scripts .ara y los Blueprints del proyecto (una vez para todas las plataformas). Devuelve
- * `{ modulo, descripcion }` (ver `compilarParaExportar` en src/ara/puente.js) o null si no hay ninguno.
+ * Compila juntos los scripts .rau y los Blueprints del proyecto (una vez para todas las plataformas). Devuelve
+ * `{ modulo, descripcion }` (ver `compilarParaExportar` en src/rau/puente.js) o null si no hay ninguno.
  * Si alguno tiene errores, la exportación se para: el juego no podría ejecutarse.
  */
-async function compilarAra(proyectoDir, raizApp, destino = null) {
+async function compilarRau(proyectoDir, raizApp, destino = null) {
   const textos = new Map(), blueprints = new Map();
   async function rec(dir, rel) {
     for (const d of await fsp.readdir(dir, { withFileTypes: true })) {
@@ -48,16 +48,17 @@ async function compilarAra(proyectoDir, raizApp, destino = null) {
       if (!rel && (OMITIR_PROYECTO.has(d.name) || d.name === 'generado')) continue;
       if (destino && path.resolve(dir, d.name) === path.resolve(destino)) continue; // juegos ya exportados dentro
       if (d.isDirectory()) await rec(path.join(dir, d.name), r);
-      else if (/\.ara$/i.test(d.name)) textos.set(r, await fsp.readFile(path.join(dir, d.name), 'utf8'));
+      // `.ara`: la extensión de cuando Rau se llamaba Ara.
+      else if (/\.(rau|ara)$/i.test(d.name)) textos.set(r, await fsp.readFile(path.join(dir, d.name), 'utf8'));
       else if (/\.bp$/i.test(d.name)) blueprints.set(r, await fsp.readFile(path.join(dir, d.name), 'utf8'));
     }
   }
   await rec(proyectoDir, '');
   if (!textos.size && !blueprints.size) return null;
-  const { compilarParaExportar } = await import(pathToFileURL(path.join(raizApp, 'src', 'ara', 'puente.js')).href);
-  // Cada Blueprint es una clase de Ara (como en el juego, ver compilarAra en src/motor/mundo.js).
+  const { compilarParaExportar } = await import(pathToFileURL(path.join(raizApp, 'src', 'rau', 'puente.js')).href);
+  // Cada Blueprint es una clase de Rau (como en el juego, ver compilarRau en src/motor/mundo.js).
   const { generadoDe } = await import(pathToFileURL(path.join(raizApp, 'src', 'motor', 'blueprints.js')).href);
-  const { cargarCompiladorBlueprints, compilarBlueprint } = await import(pathToFileURL(path.join(raizApp, 'src', 'motor', 'blueprints-ara.js')).href);
+  const { cargarCompiladorBlueprints, compilarBlueprint } = await import(pathToFileURL(path.join(raizApp, 'src', 'motor', 'blueprints-rau.js')).href);
   if (blueprints.size) await cargarCompiladorBlueprints();
   for (const [rel, texto] of blueprints) {
     let r;
@@ -69,7 +70,7 @@ async function compilarAra(proyectoDir, raizApp, destino = null) {
     return await compilarParaExportar(textos);
   } catch (e) {
     const x = e.errores && e.errores[0];
-    throw new Error(x ? `El script ${x.archivo} tiene un error en la línea ${x.linea}: ${x.mensaje}. Corrígelo antes de exportar.` : `No se pudieron compilar los scripts de Ara: ${e.message}`);
+    throw new Error(x ? `El script ${x.archivo} tiene un error en la línea ${x.linea}: ${x.mensaje}. Corrígelo antes de exportar.` : `No se pudieron compilar los scripts de Rau: ${e.message}`);
   }
 }
 
@@ -181,8 +182,8 @@ async function exportarSinAsar(op) {
   const version = op.version || datos.exportacion?.version || '1.0.0';
   const salidas = [];
   await fsp.mkdir(op.destino, { recursive: true });
-  op.progreso({ plataforma: op.plataformas[0], fase: 'ara', texto: 'Compilando los scripts de Ara…', porcentaje: 1 });
-  const ara = await compilarAra(proyectoDir, op.raizApp, op.destino);
+  op.progreso({ plataforma: op.plataformas[0], fase: 'rau', texto: 'Compilando los scripts de Rau…', porcentaje: 1 });
+  const rau = await compilarRau(proyectoDir, op.raizApp, op.destino);
 
   for (const clave of op.plataformas) {
     const plat = PLATAFORMAS[clave];
@@ -238,10 +239,10 @@ async function exportarSinAsar(op) {
     });
     const pj = path.join(app, 'juego', 'proyecto.falcon');
     if (!fs.existsSync(pj) && fs.existsSync(path.join(app, 'juego', 'proyecto.talon'))) await fsp.copyFile(path.join(app, 'juego', 'proyecto.talon'), pj);
-    if (ara) {
+    if (rau) {
       await fsp.mkdir(path.join(app, 'juego', '.falcon'), { recursive: true });
-      await fsp.writeFile(path.join(app, 'juego', '.falcon', 'ara.wasm'), ara.modulo);
-      await fsp.writeFile(path.join(app, 'juego', '.falcon', 'ara.json'), JSON.stringify(ara.descripcion));
+      await fsp.writeFile(path.join(app, 'juego', '.falcon', 'rau.wasm'), rau.modulo);
+      await fsp.writeFile(path.join(app, 'juego', '.falcon', 'rau.json'), JSON.stringify(rau.descripcion));
     }
     await fsp.writeFile(path.join(app, 'juego', '.exportado.json'), JSON.stringify({
       pantalla_completa: !!op.pantallaCompleta, fecha: Date.now(),
@@ -367,4 +368,4 @@ async function crearTarGz(dir, salida, raizEnTar, modoDe, alProgreso, enlaces = 
   await new Promise((ok) => { out.on('finish', ok); gz.end(); });
 }
 
-module.exports = { exportarJuego, PLATAFORMAS, crearTarGz, compilarAra };
+module.exports = { exportarJuego, PLATAFORMAS, crearTarGz, compilarRau };

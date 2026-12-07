@@ -2,7 +2,7 @@
 import { crearNodo } from './tipos.js';
 import { datosProyecto, escenaVacia } from './proyecto.js';
 import { blueprintVacio, generadoDe, idNodoBp } from './blueprints.js';
-import { compilarBlueprint, cargarCompiladorBlueprints } from './blueprints-ara.js';
+import { compilarBlueprint, cargarCompiladorBlueprints } from './blueprints-rau.js';
 import * as gen from './generadores.js';
 import { plantillaAcademia } from './academia.js';
 import { plantillaShooter } from './shooters.js';
@@ -13,10 +13,10 @@ export const PLANTILLAS = [
   { id: 'vacio3d', nombre: 'Juego 3D', tipo: '3D', descripcion: 'Mallas, luces y cámara en primera o tercera persona', icono: 'cubo', basica: true },
   { id: 'academia_blueprints', nombre: 'Academia de Blueprints', tipo: '2D', descripcion: '67 laboratorios: todos los bloques, funciones, señales y ejercicios con guía completa.', icono: 'libro', etiqueta: 'Curso completo' },
   { id: 'shooter_tercera', nombre: 'Shooter · Base abierta', tipo: '3D', descripcion: 'Tercera persona, flancos, cobertura y seis enemigos. Incluye también el mapa CQB.', icono: 'cubo', etiqueta: 'Combate 3D' },
-  { id: 'shooter_primera', nombre: 'Shooter · CQB', tipo: '3D', descripcion: 'Operación Umbral: puertas, miras, inclinación, dos armas y tres contactos. Blueprints + Ara.', icono: 'cubo', etiqueta: 'Táctico' },
-  { id: 'plataformas', nombre: 'Plataformas', tipo: '2D', descripcion: 'Salta, recoge monedas, esquiva enemigos y llega a la bandera.', icono: 'persona', etiqueta: 'Blueprints + Ara' },
-  { id: 'topdown', nombre: 'Aventura top-down', tipo: '2D', descripcion: 'Vista desde arriba: recoge gemas y huye de las babosas.', icono: 'estrella', etiqueta: 'Ara' },
-  { id: 'puzzle', nombre: 'Puzle de cajas', tipo: '2D', descripcion: 'Empuja las cajas hasta las marcas, casilla a casilla.', icono: 'plantillas', etiqueta: 'Ara' },
+  { id: 'shooter_primera', nombre: 'Shooter · CQB', tipo: '3D', descripcion: 'Operación Umbral: puertas, miras, inclinación, dos armas y tres contactos. Blueprints + Rau.', icono: 'cubo', etiqueta: 'Táctico' },
+  { id: 'plataformas', nombre: 'Plataformas', tipo: '2D', descripcion: 'Salta, recoge monedas, esquiva enemigos y llega a la bandera.', icono: 'persona', etiqueta: 'Blueprints + Rau' },
+  { id: 'topdown', nombre: 'Aventura top-down', tipo: '2D', descripcion: 'Vista desde arriba: recoge gemas y huye de las babosas.', icono: 'estrella', etiqueta: 'Rau' },
+  { id: 'puzzle', nombre: 'Puzle de cajas', tipo: '2D', descripcion: 'Empuja las cajas hasta las marcas, casilla a casilla.', icono: 'plantillas', etiqueta: 'Rau' },
   { id: 'mazmorra', nombre: 'Mazmorra 3D', tipo: '3D', descripcion: 'Explora en tercera persona con antorchas y un cofre.', icono: 'cubo', etiqueta: 'Blueprints' },
   { id: 'pruebas_luz', nombre: 'Pruebas de iluminación', tipo: '3D', descripcion: 'Mapa para probar Lumbre: rebotes de color, ventana, espejos, neón, sombras y día/noche.', icono: 'sol', etiqueta: 'Lumbre' },
   { id: 'curso', nombre: 'Mi primer juego', tipo: '2D', descripcion: 'El proyecto del curso guiado, en modo Sencillo.', icono: 'libro', etiqueta: 'Curso' },
@@ -27,10 +27,10 @@ const N = (tipo, nombre, props = {}, hijos = [], extra = {}) => Object.assign(cr
 const CARPETAS_2D = ['escenas', 'sprites/personajes', 'sprites/mosaicos', 'blueprints', 'scripts', 'generado', 'sonidos', 'música', 'fuentes'];
 const CARPETAS_3D = ['escenas', 'modelos', 'materiales', 'texturas', 'blueprints', 'scripts', 'generado', 'sonidos', 'música'];
 
-// ---------- Scripts de ejemplo (Ara) ----------
-// Cada script es una clase con el nombre del archivo: todos los .ara de un proyecto se compilan juntos.
+// ---------- Scripts de ejemplo (Rau) ----------
+// Cada script es una clase con el nombre del archivo: todos los .rau de un proyecto se compilan juntos.
 const S = {
-  moneda: `# moneda.ara · se recoge al tocarla
+  moneda: `# moneda.rau · se recoge al tocarla
 clase Moneda extiende Area2D:
     cuando toca(otro):
         si otro.es("Jugador"):
@@ -38,7 +38,7 @@ clase Moneda extiende Area2D:
             sonar("moneda.wav", 0.7)
             eliminar()
 `,
-  peligro: `# peligro.ara · los pinchos hacen volver a empezar
+  peligro: `# peligro.rau · los pinchos hacen volver a empezar
 clase Peligro extiende Area2D:
     cuando toca(otro):
         si otro.es("Jugador"):
@@ -48,7 +48,7 @@ clase Peligro extiende Area2D:
             esperar(0.4)
             reiniciar_nivel()
 `,
-  enemigo: `# enemigo.ara · patrulla de un lado a otro
+  enemigo: `# enemigo.rau · patrulla de un lado a otro
 clase Enemigo extiende Personaje2D:
     exportar velocidad = 90.0
     direccion = -1.0
@@ -72,19 +72,19 @@ clase Enemigo extiende Personaje2D:
                 temblar_camara(8.0, 0.25)
                 reiniciar_nivel()
 `,
-  meta: `# meta.ara · llegar a la bandera gana el nivel
+  meta: `# meta.rau · llegar a la bandera gana el nivel
 clase Meta extiende Area2D:
     cuando toca(otro):
         si otro.es("Jugador"):
             sonar("ganar.wav")
             ganar_partida()
 `,
-  contador: `# contador.ara · muestra los puntos
+  contador: `# contador.rau · muestra los puntos
 clase Contador extiende Etiqueta:
     cuando se_actualiza(delta):
         yo.texto = texto(puntos())
 `,
-  nivel: `# nivel.ara · reglas generales del nivel
+  nivel: `# nivel.rau · reglas generales del nivel
 clase Nivel extiende Nodo2D:
     cuando empieza():
         musica("tema.wav")
@@ -95,7 +95,7 @@ clase Nivel extiende Nodo2D:
         si nodo("Jugador").y > 900.0:
             reiniciar_nivel()
 `,
-  jugadorEscrito: `# jugador.ara · lógica del jugador escrita en Ara
+  jugadorEscrito: `# jugador.rau · lógica del jugador escrita en Rau
 # (el Jugador usa ahora jugador.bp; puedes cambiarlo en el Inspector)
 clase Jugador extiende Personaje2D:
     exportar velocidad = 220.0
@@ -117,7 +117,7 @@ clase Jugador extiende Personaje2D:
             si monedas >= 10:
                 ganar_partida()
 `,
-  gema: `# gema.ara · cuando no quedan gemas, se gana
+  gema: `# gema.rau · cuando no quedan gemas, se gana
 clase Gema extiende Area2D:
     cuando toca(otro):
         si otro.es("Jugador"):
@@ -128,7 +128,7 @@ clase Gema extiende Area2D:
                 sonar("ganar.wav")
                 ganar_partida()
 `,
-  babosa: `# babosa.ara · persigue al jugador si está cerca
+  babosa: `# babosa.rau · persigue al jugador si está cerca
 clase Babosa extiende Personaje2D:
     exportar velocidad = 70.0
     exportar vista = 280.0
@@ -145,7 +145,7 @@ clase Babosa extiende Personaje2D:
             temblar_camara(8.0, 0.3)
             reiniciar_nivel()
 `,
-  cajas: `# jugador.ara · se mueve de casilla en casilla y empuja cajas
+  cajas: `# jugador.rau · se mueve de casilla en casilla y empuja cajas
 clase Jugador extiende Personaje2D:
     exportar casilla = 64.0
 
@@ -217,14 +217,14 @@ clase Jugador extiende Personaje2D:
         sonar("ganar.wav")
         ganar_partida()
 `,
-  antorcha: `# antorcha.ara · la llama parpadea
+  antorcha: `# antorcha.rau · la llama parpadea
 clase Antorcha extiende Luz3D:
     base = 6.0
 
     cuando se_actualiza(delta):
         yo.intensidad = base + seno(tiempo() * 900.0) * 0.6 + aleatorio() * 0.8 - 0.4
 `,
-  menu: `# menu.ara · pantalla de inicio
+  menu: `# menu.rau · pantalla de inicio
 clase Menu extiende Nodo2D:
     cuando empieza():
         musica("tema.wav")
@@ -343,7 +343,7 @@ function jugador2D(x, y, opciones = {}) {
   ], opciones.extra || {});
 }
 
-function moneda(x, y, logica = { script: 'scripts/moneda.ara' }) {
+function moneda(x, y, logica = { script: 'scripts/moneda.rau' }) {
   return N('Area2D', 'Moneda', { posicion: [x, y] }, [
     N('Sprite', 'Sprite', { imagen: 'sprites/personajes/moneda.png', ancho: 30, alto: 30, forma: 'circulo', color: '#F2C46D', animando: true, fps: 12 }),
     N('Colision', 'Colisión', { ancho: 26, alto: 26 }),
@@ -365,7 +365,7 @@ function suelo(columnas, filaSuperior = 15, filas = 3, tam = 40, huecos = []) {
 
 function interfazContador() {
   return N('Interfaz', 'Interfaz', {}, [
-    N('Etiqueta', 'Contador', { posicion: [24, 22], texto: '0', tam: 26, icono: 'moneda', fondo: true }, [], { script: 'scripts/contador.ara' }),
+    N('Etiqueta', 'Contador', { posicion: [24, 22], texto: '0', tam: 26, icono: 'moneda', fondo: true }, [], { script: 'scripts/contador.rau' }),
     N('Etiqueta', 'Ayuda', { posicion: [640, 684], texto: '← → para moverte · Espacio para saltar', tam: 15, color: '#A9B5AE', alineacion: 'centro' }),
   ]);
 }
@@ -413,17 +413,17 @@ export function nivelPlataformas() {
     N('Area2D', 'Pinchos', { posicion: [1150, 586] }, [
       N('Sprite', 'Sprite', { forma: 'triangulo', color: '#C2414F', ancho: 52, alto: 28 }),
       N('Colision', 'Colisión', { ancho: 40, alto: 20, posicion: [0, 4] }),
-    ], { script: 'scripts/peligro.ara', grupos: ['peligros'] }),
+    ], { script: 'scripts/peligro.rau', grupos: ['peligros'] }),
     N('Personaje2D', 'Enemigo', { posicion: [1700, 572], velocidad: 90 }, [
       N('Sprite', 'Sprite', { imagen: 'sprites/personajes/enemigo.png', ancho: 54, alto: 54, forma: 'enemigo', color: '#B04A6A', animando: true, fps: 8 }),
       N('Colision', 'Colisión', { ancho: 44, alto: 40, posicion: [0, 6] }),
-    ], { script: 'scripts/enemigo.ara', grupos: ['enemigos'] }),
+    ], { script: 'scripts/enemigo.rau', grupos: ['enemigos'] }),
     N('Area2D', 'Meta', { posicion: [2680, 560] }, [
       N('Sprite', 'Sprite', { forma: 'bandera', color: '#3DDC84', ancho: 52, alto: 80 }),
       N('Colision', 'Colisión', { ancho: 36, alto: 80 }),
-    ], { script: 'scripts/meta.ara' }),
+    ], { script: 'scripts/meta.rau' }),
     interfazContador(),
-  ], { script: 'scripts/nivel.ara' });
+  ], { script: 'scripts/nivel.rau' });
 }
 
 async function plantillaPlataformas(nombre) {
@@ -439,7 +439,7 @@ async function plantillaPlataformas(nombre) {
       N('Boton', 'Jugar', { posicion: [540, 360], texto: 'Jugar', ancho: 200, alto: 56, escena: 'escenas/nivel1.fscn' }),
       N('Etiqueta', 'Pista', { posicion: [640, 460], texto: 'o pulsa Espacio', tam: 15, color: '#6E7A73', alineacion: 'centro' }),
     ]),
-  ], { script: 'scripts/menu.ara' });
+  ], { script: 'scripts/menu.rau' });
 
   const bp = bpJugador();
   const bpm = bpMonedas();
@@ -450,9 +450,9 @@ async function plantillaPlataformas(nombre) {
     'blueprints/monedas.bp': bpm,
     [generadoDe('blueprints/jugador.bp')]: compilarBlueprint(bp, 'blueprints/jugador.bp').codigo,
     [generadoDe('blueprints/monedas.bp')]: compilarBlueprint(bpm, 'blueprints/monedas.bp').codigo,
-    'scripts/moneda.ara': S.moneda, 'scripts/peligro.ara': S.peligro, 'scripts/enemigo.ara': S.enemigo,
-    'scripts/meta.ara': S.meta, 'scripts/contador.ara': S.contador, 'scripts/nivel.ara': S.nivel,
-    'scripts/jugador.ara': S.jugadorEscrito, 'scripts/menu.ara': S.menu,
+    'scripts/moneda.rau': S.moneda, 'scripts/peligro.rau': S.peligro, 'scripts/enemigo.rau': S.enemigo,
+    'scripts/meta.rau': S.meta, 'scripts/contador.rau': S.contador, 'scripts/nivel.rau': S.nivel,
+    'scripts/jugador.rau': S.jugadorEscrito, 'scripts/menu.rau': S.menu,
   });
   const datos = datosProyecto(nombre, '2D');
   datos.escena_principal = 'escenas/nivel1.fscn';
@@ -475,11 +475,11 @@ async function plantillaTopdown(nombre) {
   const gema = (x, y) => N('Area2D', 'Gema', { posicion: [x, y] }, [
     N('Sprite', 'Sprite', { forma: 'estrella', color: '#4FD1C5', ancho: 34, alto: 34 }),
     N('Colision', 'Colisión', { ancho: 30, alto: 30 }),
-  ], { script: 'scripts/gema.ara', grupos: ['gemas'] });
+  ], { script: 'scripts/gema.rau', grupos: ['gemas'] });
   const babosa = (x, y) => N('Personaje2D', 'Babosa', { posicion: [x, y], usa_gravedad: false }, [
     N('Sprite', 'Sprite', { imagen: 'sprites/personajes/enemigo.png', ancho: 54, alto: 54, animando: true, fps: 8 }),
     N('Colision', 'Colisión', { ancho: 40, alto: 34, posicion: [0, 8] }),
-  ], { script: 'scripts/babosa.ara', grupos: ['enemigos'] });
+  ], { script: 'scripts/babosa.rau', grupos: ['enemigos'] });
   const raiz = N('Nodo2D', 'Mundo', {}, [
     N('Fondo', 'Fondo', { color: '#1E3A27', color2: '#183020', montanas: false, paralaje: 1 }),
     N('Nodo2D', 'Muros', {}, muros),
@@ -487,13 +487,13 @@ async function plantillaTopdown(nombre) {
     N('Nodo2D', 'Gemas', {}, [gema(400, 160), gema(820, 260), gema(1400, 180), gema(300, 820), gema(900, 860), gema(1420, 800), gema(1200, 460)]),
     N('Nodo2D', 'Enemigos', {}, [babosa(1100, 300), babosa(700, 800)]),
     N('Interfaz', 'Interfaz', {}, [
-      N('Etiqueta', 'Contador', { posicion: [24, 22], texto: '0', tam: 26, icono: 'estrella', fondo: true }, [], { script: 'scripts/contador.ara' }),
+      N('Etiqueta', 'Contador', { posicion: [24, 22], texto: '0', tam: 26, icono: 'estrella', fondo: true }, [], { script: 'scripts/contador.rau' }),
       N('Etiqueta', 'Ayuda', { posicion: [640, 684], texto: 'Flechas o WASD para moverte · recoge todas las gemas', tam: 15, color: '#A9B5AE', alineacion: 'centro' }),
     ]),
   ]);
   Object.assign(archivos, {
     'escenas/mundo.fscn': escenaVacia('2D', raiz),
-    'scripts/gema.ara': S.gema, 'scripts/babosa.ara': S.babosa, 'scripts/contador.ara': S.contador,
+    'scripts/gema.rau': S.gema, 'scripts/babosa.rau': S.babosa, 'scripts/contador.rau': S.contador,
   });
   const datos = datosProyecto(nombre, '2D');
   datos.escena_principal = 'escenas/mundo.fscn';
@@ -532,14 +532,14 @@ async function plantillaPuzzle(nombre) {
     N('Nodo2D', 'Cajas', {}, cajas),
     N('Personaje2D', 'Jugador', { posicion: jugador, usa_gravedad: false, z: 3 }, [
       N('Sprite', 'Sprite', { imagen: 'sprites/personajes/jugador.png', ancho: 46, alto: 58 }),
-    ], { script: 'scripts/jugador.ara' }),
+    ], { script: 'scripts/jugador.rau' }),
     N('Camara2D', 'Cámara2D', { posicion: [320, 224], suavizado: 0 }),
     N('Interfaz', 'Interfaz', {}, [
       N('Etiqueta', 'Titulo', { posicion: [640, 40], texto: 'Lleva las cajas a las marcas verdes', tam: 22, alineacion: 'centro' }),
       N('Etiqueta', 'Ayuda', { posicion: [640, 684], texto: 'Flechas para moverte · E para reiniciar', tam: 15, color: '#A9B5AE', alineacion: 'centro' }),
     ]),
   ]);
-  Object.assign(archivos, { 'escenas/puzle.fscn': escenaVacia('2D', raiz), 'scripts/jugador.ara': S.cajas });
+  Object.assign(archivos, { 'escenas/puzle.fscn': escenaVacia('2D', raiz), 'scripts/jugador.rau': S.cajas });
   const datos = datosProyecto(nombre, '2D');
   datos.escena_principal = 'escenas/puzle.fscn';
   datos.gravedad = 0;
@@ -624,7 +624,7 @@ function antorcha(nombre, x, z) {
   return N('Luz3D', nombre, { posicion: [x, 1.8, z], tipo_luz: 'puntual', color: '#FFB060', intensidad: 6, alcance: 9, sombras: true }, [
     N('Malla3D', 'Llama', { posicion: [0, 0, 0], escala: [0.18, 0.28, 0.18], malla: 'esfera', material: 'materiales/llama.mat', color: '#FFB25C', colision: 'ninguna', sombras: false }),
     N('Malla3D', 'Soporte', { posicion: [0, -0.35, 0], escala: [0.1, 0.5, 0.1], malla: 'cilindro', color: '#3A2E22', colision: 'ninguna' }),
-  ], { script: 'scripts/antorcha.ara' });
+  ], { script: 'scripts/antorcha.rau' });
 }
 
 async function plantillaMazmorra(nombre) {
@@ -652,7 +652,7 @@ async function plantillaMazmorra(nombre) {
     'escenas/jugador.fscn': escenaVacia('3D', jugadorEsc),
     'blueprints/cofre.bp': bp,
     [generadoDe('blueprints/cofre.bp')]: compilarBlueprint(bp, 'blueprints/cofre.bp').codigo,
-    'scripts/antorcha.ara': S.antorcha,
+    'scripts/antorcha.rau': S.antorcha,
   });
   const datos = datosProyecto(nombre, '3D');
   datos.escena_principal = 'escenas/mazmorra.fscn';
@@ -662,7 +662,7 @@ async function plantillaMazmorra(nombre) {
 
 // ---------- Pruebas de iluminación ----------
 const S_LUZ = {
-  ciclo: `# ciclo_dia.ara · pulsa E para pasar del día a la noche (y al revés)
+  ciclo: `# ciclo_dia.rau · pulsa E para pasar del día a la noche (y al revés)
 clase CicloDia extiende Luz3D:
     dia = 1.0
     objetivo = 1.0
@@ -677,7 +677,7 @@ clase CicloDia extiende Luz3D:
         yo.rotacion_x = interpolar(-7.0, -42.0, dia)
         yo.intensidad = interpolar(0.3, 3.2, dia)
         yo.color = mezclar_color("#7F9CFF", "#FFF1DC", dia)
-        # El cielo del Entorno no está en motor.ara: se cambia por su nombre.
+        # El cielo del Entorno no está en motor.rau: se cambia por su nombre.
         entorno = nodo("Entorno")
         entorno.cambiar_texto("cielo", mezclar_color("#02040A", "#3F74C2", dia))
         entorno.cambiar_texto("horizonte", mezclar_color("#0A1222", "#C9DAEA", dia))
@@ -687,7 +687,7 @@ clase CicloDia extiende Luz3D:
         sino:
             nodo("Estado").texto = "Noche · pulsa E para el día"
 `,
-  orbita: `# orbita.ara · la luz da vueltas para ver sombras y rebotes en movimiento
+  orbita: `# orbita.rau · la luz da vueltas para ver sombras y rebotes en movimiento
 clase Orbita extiende Luz3D:
     exportar radio = 2.4
     exportar velocidad = 40.0
@@ -703,7 +703,7 @@ clase Orbita extiende Luz3D:
         yo.x = centro_x + coseno(a) * radio
         yo.z = centro_z + seno(a) * radio
 `,
-  zona: `# zona.ara · dice en qué zona de pruebas está el jugador
+  zona: `# zona.rau · dice en qué zona de pruebas está el jugador
 clase Zona extiende Etiqueta:
     cuando se_actualiza(delta):
         j = nodo("Jugador")
@@ -823,14 +823,14 @@ async function plantillaPruebasLuz(nombre) {
     N('Malla3D', 'Cono', { posicion: [0, 0.6, -4], escala: [1, 1.2, 1], malla: 'cono', color: '#E6E2DA', rugosidad: 0.6 }),
     N('Luz3D', 'Luz que gira', { posicion: [0, 1.6, -4], tipo_luz: 'puntual', color: '#9BC8FF', intensidad: 4, alcance: 10, sombras: true }, [
       N('Malla3D', 'Bombilla', { escala: [0.18, 0.18, 0.18], malla: 'esfera', material: M.bombilla, sombras: false, colision: 'ninguna' }),
-    ], { script: 'scripts/orbita.ara' }),
+    ], { script: 'scripts/orbita.rau' }),
     N('Personaje3D', 'Maniquí', { posicion: [1.3, 0, -5.2], color: '#E7EDE9' }),
     antorchaLuz('Antorcha', -3, -0.45), antorchaLuz('Antorcha 2', 3, -0.45),
   ]);
 
   const raiz = N('Nodo3D', 'Pruebas de iluminación', {}, [
     N('Entorno', 'Entorno', { cielo: '#3F74C2', horizonte: '#C9DAEA', ambiente: 0.45, niebla: false, iluminacion_global: true, intensidad_gi: 1.1, luz_cielo: 1, intensidad_resplandor: 0.55 }),
-    N('Luz3D', 'Sol', { posicion: [20, 14, -6], rotacion: [-42, 90, 0], tipo_luz: 'sol', intensidad: 3.2, color: '#FFF1DC', sombras: true }, [], { script: 'scripts/ciclo_dia.ara' }),
+    N('Luz3D', 'Sol', { posicion: [20, 14, -6], rotacion: [-42, 90, 0], tipo_luz: 'sol', intensidad: 3.2, color: '#FFF1DC', sombras: true }, [], { script: 'scripts/ciclo_dia.rau' }),
     N('Malla3D', 'Suelo', { posicion: [0, 0, -5], escala: [48, 1, 38], malla: 'plano', material: 'materiales/piedra.mat', color: '#8F887A', colision: 'caja' }),
     cornell, sala, espejos, neon, rejilla, plaza,
     N('Personaje3D', 'Jugador', { posicion: [0, 0, 6], controles: 'tercera_persona' }, [
@@ -838,17 +838,17 @@ async function plantillaPruebasLuz(nombre) {
     ]),
     N('Interfaz', 'Interfaz', {}, [
       N('Etiqueta', 'Título', { posicion: [24, 22], texto: 'Pruebas de iluminación · Lumbre', tam: 20, color: '#E7EDE9', fondo: true }),
-      N('Etiqueta', 'Zona', { posicion: [24, 62], texto: '', tam: 15, color: '#F2C46D', fondo: true }, [], { script: 'scripts/zona.ara' }),
+      N('Etiqueta', 'Zona', { posicion: [24, 62], texto: '', tam: 15, color: '#F2C46D', fondo: true }, [], { script: 'scripts/zona.rau' }),
       N('Etiqueta', 'Estado', { posicion: [24, 90], texto: 'Día · pulsa E para la noche', tam: 14, color: '#E7EDE9', fondo: true }),
       N('Etiqueta', 'Ayuda', { posicion: [640, 684], texto: 'WASD moverte · clic y ratón para mirar · rueda acercar · Espacio saltar · Mayús correr · V vista · E día/noche · F10 calidad', tam: 14, color: '#E7EDE9', alineacion: 'centro', fondo: true }),
     ]),
   ]);
   Object.assign(archivos, {
     'escenas/pruebas_luz.fscn': escenaVacia('3D', raiz),
-    'scripts/ciclo_dia.ara': S_LUZ.ciclo,
-    'scripts/orbita.ara': S_LUZ.orbita,
-    'scripts/zona.ara': S_LUZ.zona,
-    'scripts/antorcha.ara': S.antorcha,
+    'scripts/ciclo_dia.rau': S_LUZ.ciclo,
+    'scripts/orbita.rau': S_LUZ.orbita,
+    'scripts/zona.rau': S_LUZ.zona,
+    'scripts/antorcha.rau': S.antorcha,
   });
   const datos = datosProyecto(nombre, '3D');
   datos.escena_principal = 'escenas/pruebas_luz.fscn';
@@ -896,7 +896,7 @@ async function plantillaCurso(nombre) {
     N('Camara2D', 'Cámara', { posicion: [640, 360], suavizado: 0.1, seguir: '' }),
   ]);
   archivos['escenas/nivel.fscn'] = escenaVacia('2D', raiz);
-  archivos['scripts/moneda.ara'] = S.moneda;
+  archivos['scripts/moneda.rau'] = S.moneda;
   const datos = datosProyecto(nombre, '2D');
   datos.escena_principal = 'escenas/nivel.fscn';
   datos.modo_editor = 'sencillo';
@@ -921,7 +921,7 @@ export async function crearProyecto(rutaCarpeta, nombre, idPlantilla, alProgreso
   const raiz = rutaCarpeta.replace(/\\/g, '/').replace(/\/$/, '');
   if (await fs.existe(raiz + '/proyecto.falcon')) throw new Error('Ya hay un proyecto en esa carpeta.');
   alProgreso('Preparando la plantilla…');
-  await cargarCompiladorBlueprints(); // las plantillas escriben el Ara de sus Blueprints en generado/
+  await cargarCompiladorBlueprints(); // las plantillas escriben el Rau de sus Blueprints en generado/
   const p = await CONSTRUCTORES[idPlantilla](nombre);
   await fs.crearCarpeta(raiz);
   for (const c of p.carpetas) await fs.crearCarpeta(raiz + '/' + c);

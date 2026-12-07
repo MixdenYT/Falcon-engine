@@ -7,6 +7,10 @@ Aquí van los cambios de la rama `motor-ara` respecto a `main` (`66fea90`, Falco
 
 ## [Sin publicar]
 
+### Cambiado
+- El lenguaje Ara pasa a llamarse **Rau**: los scripts son `.rau`, el compilador va en `src/rau/` (`rau_web.wasm`, `rau_runtime.wasm`) y el núcleo del motor en `src/motor/rau/`. El repositorio del lenguaje sigue en `github.com/MixdenYT/ara`.
+- Los proyectos con scripts `.ara` se siguen abriendo: el juego los ejecuta igual (con un aviso en la consola) y el editor los renombra a `.rau` al abrir el proyecto y actualiza las escenas que los usan.
+
 ## [1.5.0] — 2026-11-28
 
 Sale en el canal Estable. Notas para usuarios: `notas/v1.5.0.md`.

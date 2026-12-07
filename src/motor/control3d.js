@@ -110,7 +110,7 @@ export class Controles3D {
     const mantieneSaltar = e.mantiene('saltar');
     const alturaActual = n._alturaColision ?? altura;
     const A = this.d3.m.nucleo?.movimiento3d;
-    let usoAra = false;
+    let usoRau = false;
 
     if (A) {
       A.actualizar(
@@ -121,7 +121,7 @@ export class Controles3D {
         !!n._saltando, pulsaSaltar, mantieneSaltar, n.props.salto ?? 6,
         alturaActual, objetivoAltura
       );
-      if (!this.d3.errorAra()) {
+      if (!this.d3.errorRau()) {
         n._vx = A.vx(); n._vz = A.vz();
         n.vy = A.vy();
         n.mueveX = A.mueveX(); n.mueveZ = A.mueveZ();
@@ -133,12 +133,12 @@ export class Controles3D {
         const banderas = A.banderas();
         if (banderas & 8) m.telemetria('andar');
         if (banderas & 16) m.telemetria('salto');
-        usoAra = true;
+        usoRau = true;
       }
     }
 
-    // Respaldo para versiones antiguas del núcleo o si Ara comunica un error.
-    if (!usoAra) {
+    // Respaldo para versiones antiguas del núcleo o si Rau comunica un error.
+    if (!usoRau) {
       let xNorm = x, zNorm = z;
       const l = Math.hypot(xNorm, zNorm);
       if (l > 1) { xNorm /= l; zNorm /= l; }
@@ -187,8 +187,8 @@ export class Controles3D {
     else delete n._mirarYaw;
   }
 
-  // Adaptador de cámara: Ara actualiza el estado y la matemática; Three.js solo resuelve oclusión.
-  actualizarCamaraAra(n, nodoCam, dt, A) {
+  // Adaptador de cámara: Rau actualiza el estado y la matemática; Three.js solo resuelve oclusión.
+  actualizarCamaraRau(n, nodoCam, dt, A) {
     if (!A?.iniciar || !A?.preparar || !A?.finalizar) return false;
     const fp = n.props.controles === 'primera_persona';
     const alt = n._alturaColision || n.props.altura || 1.8;
@@ -202,11 +202,11 @@ export class Controles3D {
         vis ? vis.rotation.y : 0, !!vis, pos[0], pos[1], pos[2], alt, fp,
         nodoCam?.props.fov || 65
       );
-      if (this.d3.errorAra()) return false;
+      if (this.d3.errorRau()) return false;
       this.mostrarCuerpo();
     } else if (this._modo !== n.props.controles) {
       A.cambiarModo(pos[0], pos[1], pos[2], alt, fp);
-      if (this.d3.errorAra()) return false;
+      if (this.d3.errorRau()) return false;
       if (!fp) this.mostrarCuerpo();
     }
 
@@ -220,7 +220,7 @@ export class Controles3D {
       n.props.velocidad || 5, !!n._correr, !!n.enSuelo, n.vy || 0, dt,
       entrada.mantiene('inclinar_derecha'), entrada.mantiene('inclinar_izquierda')
     );
-    if (this.d3.errorAra()) return false;
+    if (this.d3.errorRau()) return false;
 
     let distanciaLibre = 0.3;
     let distanciaInclinacionLibre = 0.28;
@@ -256,7 +256,7 @@ export class Controles3D {
     }
 
     A.finalizar(distanciaLibre, distanciaInclinacionLibre, dt, fp, !!n.props.tactico, !!n._apuntando, !!n._correr);
-    if (this.d3.errorAra()) return false;
+    if (this.d3.errorRau()) return false;
 
     this.jugador = n;
     this._modo = n.props.controles;   // primeraPersona es un getter que ya se deriva de this.jugador
@@ -284,7 +284,7 @@ export class Controles3D {
   /** Coloca la cámara de los controles. nodoCam: la Cámara3D hija del jugador (o null). */
   actualizarCamara(n, nodoCam, dt) {
     const A = this.d3.m.nucleo?.camara3d;
-    if (A && this.actualizarCamaraAra(n, nodoCam, dt, A)) return this.camara;
+    if (A && this.actualizarCamaraRau(n, nodoCam, dt, A)) return this.camara;
     const fp = n.props.controles === 'primera_persona';
     const alt = n._alturaColision || n.props.altura || 1.8;
     const pos = this.d3.posicionGlobal(n);

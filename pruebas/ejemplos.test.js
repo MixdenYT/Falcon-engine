@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { NODOS, pinesDe, compatibles, generadoDe } from '../src/motor/blueprints.js';
-import { cargarCompiladorBlueprints, compilarBlueprint } from '../src/motor/blueprints-ara.js';
+import { cargarCompiladorBlueprints, compilarBlueprint } from '../src/motor/blueprints-rau.js';
 import { plantillaAcademia } from '../src/motor/academia.js';
 import { plantillaShooter } from '../src/motor/shooters.js';
-import { comprobarAra, HAY_JSPI } from '../src/ara/puente.js';
+import { comprobarRau, HAY_JSPI } from '../src/rau/puente.js';
 import { Mundo, NodoVivo } from '../src/motor/mundo.js';
 import { Mundo3D } from '../src/motor/mundo3d.js';
-import { nucleoAra } from '../src/motor/nucleo-ara.js';
+import { nucleoRau } from '../src/motor/nucleo-rau.js';
 import { crearProyecto, PLANTILLAS } from '../src/motor/plantillas.js';
 import { normalizarEscena } from '../src/motor/proyecto.js';
 import { readFile } from 'node:fs/promises';
@@ -17,7 +17,7 @@ import './dom.js';
 await cargarCompiladorBlueprints();
 const academia = plantillaAcademia('Academia'), shooter = plantillaShooter('Shooter');
 const recorrer = n => [n, ...(n.hijos || []).flatMap(recorrer)];
-const nucleo = await nucleoAra(); // los rayos de `rayos()` van por el núcleo de Ara, como en el juego
+const nucleo = await nucleoRau(); // los rayos de `rayos()` van por el núcleo de Rau, como en el juego
 
 test('academia cubre cada bloque real, también funciones ocultas, con grafos ejecutables y conexiones válidas', () => {
   assert.deepEqual(academia.archivos['cobertura-blueprints.json'].bloques.map(b => b.id).sort(), Object.keys(NODOS).sort());
@@ -66,12 +66,12 @@ async function crearPlantillas() {
   return proyectos;
 }
 
-test('todas las plantillas: escenas con archivos existentes, sin Águila y con todo su Ara (scripts y Blueprints) compilando', async () => {
+test('todas las plantillas: escenas con archivos existentes, sin Águila y con todo su Rau (scripts y Blueprints) compilando', async () => {
   for (const [id, archivos] of Object.entries(await proyectosDePlantillas())) {
     const textos = {};
     for (const [ruta, datos] of archivos) {
       assert.ok(!ruta.endsWith('.agl'), `${id}: ${ruta} todavía es de Águila`);
-      if (ruta.endsWith('.ara') && !ruta.startsWith('generado/')) textos[ruta] = datos;
+      if (ruta.endsWith('.rau') && !ruta.startsWith('generado/')) textos[ruta] = datos;
       if (ruta.endsWith('.bp')) {
         const r = compilarBlueprint(JSON.parse(datos), ruta);
         assert.deepEqual(r.errores, [], `${id}: ${ruta}`);
@@ -83,7 +83,7 @@ test('todas las plantillas: escenas con archivos existentes, sin Águila y con t
         for (const ref of [n.script, n.blueprint, n.props.escena].filter(Boolean)) assert.ok(archivos.has(ref), `${id} · ${ruta}: ${ref}`);
       }
     }
-    assert.deepEqual(await comprobarAra(textos), [], id);
+    assert.deepEqual(await comprobarRau(textos), [], id);
   }
 });
 
@@ -101,13 +101,13 @@ test('la validación de tipos al cargar no cambia nada de las escenas de las pla
   }
 });
 
-test('el puzle de cajas escrito en Ara: empuja las dos cajas a sus marcas y gana', async () => {
+test('el puzle de cajas escrito en Rau: empuja las dos cajas a sus marcas y gana', async () => {
   const archivos = (await proyectosDePlantillas()).puzzle;
   const m = new Mundo({ proyecto: { datos: JSON.parse(archivos.get('proyecto.falcon')) }, lienzo: {} });
   m.raiz = new NodoVivo(m, JSON.parse(archivos.get('escenas/puzle.fscn')).raiz, null); m.indiceSucio = true;
-  m.textos = new Map([...archivos].filter(([p]) => /\.(ara|bp)$/.test(p) && !p.startsWith('generado/')));
+  m.textos = new Map([...archivos].filter(([p]) => /\.(rau|bp)$/.test(p) && !p.startsWith('generado/')));
   m.audio = { sonar() {}, pararNodo() {}, reproducirNodo() {} };
-  await m.compilarAra(); m.iniciarScripts(m.raiz);
+  await m.compilarRau(); m.iniciarScripts(m.raiz);
   const j = m.buscarPorNombre('Jugador'), cajas = m.grupo('cajas');
   assert.deepEqual(cajas.map(c => c.props.color), ['#B07A43', '#B07A43'], 'pintar_cajas al empezar');
   const casilla = n => m.posicion(n).map(v => Math.floor(v / 64));
@@ -127,10 +127,10 @@ test('el puzle de cajas escrito en Ara: empuja las dos cajas a sus marcas y gana
 async function mundoShooter() {
   const m = new Mundo({ proyecto: { datos: shooter.datos }, lienzo: {} });
   m.raiz = new NodoVivo(m, shooter.archivos['escenas/base_abierta.fscn'].raiz, null); m.indiceSucio = true;
-  m.textos = new Map(Object.entries(shooter.archivos).filter(([p]) => p.endsWith('.ara')));
+  m.textos = new Map(Object.entries(shooter.archivos).filter(([p]) => p.endsWith('.rau')));
   m.audio = { sonar() {}, pararNodo() {} };
   m.d3 = { posicionGlobal: n => n.props.posicion, lineaVision: () => true, quitar() {}, fijarPosicionGlobal(n, ...p) { n.props.posicion = p; } };
-  await m.compilarAra();
+  await m.compilarRau();
   m.iniciarScripts(m.raiz);
   return m;
 }
@@ -150,7 +150,7 @@ test('combate real de scripts: inicio, tres impactos, cadencia, recarga, victori
   if (HAY_JSPI) {
     // La recarga usa esperar(1.4): sigue cuando pasa ese tiempo de juego.
     assert.equal(j.aguilaObtener('recargando'), true);
-    m.programaAra.actualizar(1.5); await new Promise((r) => setImmediate(r));
+    m.programaRau.actualizar(1.5); await new Promise((r) => setImmediate(r));
     assert.equal(j.aguilaObtener('municion'), 12); assert.equal(j.aguilaObtener('reserva'), 69); assert.equal(j.aguilaObtener('recargando'), false);
   } else {
     assert.match(m.errores.pop().mensaje, /esperar.*JSPI/);
@@ -192,7 +192,7 @@ test('rayos de combate y visión se detienen en paredes y respetan alcance', () 
   assert.equal(d.dispararRayo(5), null); assert.equal(d.lineaVision(jugador, enemigo, 5), false);
   d.solidos = [{ n: muro, b: new THREE.Box3(new THREE.Vector3(-4, 0, -5), new THREE.Vector3(4, 3, -4)) }];
   assert.equal(d.dispararRayo(100), muro); assert.equal(d.lineaVision(jugador, enemigo, 20), false);
-  assert.equal(nucleo.espacio3d.dueno, d, 'los sólidos los probó Ara');
+  assert.equal(nucleo.espacio3d.dueno, d, 'los sólidos los probó Rau');
   d.limpiarTrazas(true); assert.equal(d.escena.scene.children.length, 0);
 });
 

@@ -1,4 +1,4 @@
-// Blueprints: catálogo de bloques (NODOS), pines y tipos. Se compilan a Ara con src/motor/blueprints-ara.js.
+// Blueprints: catálogo de bloques (NODOS), pines y tipos. Se compilan a Rau con src/motor/blueprints-rau.js.
 
 export const TIPOS_DATO = {
   exec: { nombre: 'Ejecución', color: '#E7EDE9' },
@@ -92,7 +92,7 @@ export const NODOS = {
   ob_leer: { titulo: 'Leer propiedad', cat: 'Variables', entradas: [OBJETO, ent('miembro', 'texto', 'vida', 'propiedad')], salidas: [sal('valor', 'cualquiera', 'valor')], ayuda: 'Lee una propiedad del objeto o una variable de su Blueprint o script. Sirve también para Z, munición y estados 3D. El nombre de propiedad es constante.' },
   ob_fijar: { titulo: 'Cambiar propiedad', cat: 'Variables', exec: true, entradas: [EXEC_IN, OBJETO, ent('miembro', 'texto', 'visible', 'propiedad'), ent('valor', 'cualquiera', true, 'valor')], salidas: [EXEC_OUT], ayuda: 'Asigna una propiedad real del objeto, o una variable de su Blueprint. Sin objeto usa yo. No crea propiedades inexistentes.' },
   ob_consultar: { titulo: 'Consultar método', cat: 'Variables', entradas: [OBJETO, ent('miembro', 'texto', 'en_el_suelo', 'método'), ent('cantidad', 'opcion', '0', 'argumentos'), ...ARGUMENTOS], opciones: { cantidad: ['0', '1', '2', '3'] }, salidas: [sal('valor', 'cualquiera', 'resultado')], ayuda: 'Consulta un método del motor, por ejemplo ve_a(objetivo, alcance), o una función del script del objeto (devuelve un número). Elige cuántos argumentos necesita. Se evalúa al utilizar el dato; para acciones usa Ejecutar método.' },
-  ob_llamar: { titulo: 'Ejecutar método', cat: 'Variables', exec: true, entradas: [EXEC_IN, OBJETO, ent('miembro', 'texto', 'saltar', 'método'), ent('cantidad', 'opcion', '1', 'argumentos'), ...ARGUMENTOS], opciones: { cantidad: ['0', '1', '2', '3'] }, salidas: [EXEC_OUT], ayuda: 'Ejecuta un método real del objeto o una función de su Blueprint, con hasta tres argumentos. Elige su cantidad exacta. Se compila a una llamada de Ara, sin código JavaScript embebido. En otro objeto, los argumentos de sus funciones tienen que ser números.' },
+  ob_llamar: { titulo: 'Ejecutar método', cat: 'Variables', exec: true, entradas: [EXEC_IN, OBJETO, ent('miembro', 'texto', 'saltar', 'método'), ent('cantidad', 'opcion', '1', 'argumentos'), ...ARGUMENTOS], opciones: { cantidad: ['0', '1', '2', '3'] }, salidas: [EXEC_OUT], ayuda: 'Ejecuta un método real del objeto o una función de su Blueprint, con hasta tres argumentos. Elige su cantidad exacta. Se compila a una llamada de Rau, sin código JavaScript embebido. En otro objeto, los argumentos de sus funciones tienen que ser números.' },
 
   // ---------- Escena ----------
   es_yo: { titulo: 'Yo', cat: 'Escena', compacto: true, salidas: [sal('yo', 'objeto', 'este nodo')], ayuda: 'El propio nodo que tiene este Blueprint.' },
@@ -189,18 +189,18 @@ let sec = 0;
 export function idNodoBp() { sec = (sec + 1) % 1e6; return 'b' + Date.now().toString(36) + sec.toString(36); }
 
 // ---------- Nombres del código generado ----------
-// El compilador Blueprint → Ara está escrito en Ara: src/motor/blueprints-ara.js (`compilarBlueprint`).
+// El compilador Blueprint → Rau está escrito en Rau: src/motor/blueprints-rau.js (`compilarBlueprint`).
 
-/** La clase de Ara de un Blueprint: «blueprints/jugador.bp» → «JugadorBp». */
+/** La clase de Rau de un Blueprint: «blueprints/jugador.bp» → «JugadorBp». */
 export function claseBlueprint(rel) {
   const base = String(rel || 'blueprint').replace(/\\/g, '/').replace(/^blueprints\//, '').replace(/\.bp$/i, '');
   const c = base.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join('');
   return (/^\p{L}/u.test(c) ? c : 'B' + c) + 'Bp';
 }
 
-/** Dónde se guarda el Ara de un Blueprint: «blueprints/jugador.bp» → «generado/blueprints/jugador.ara». */
+/** Dónde se guarda el Rau de un Blueprint: «blueprints/jugador.bp» → «generado/blueprints/jugador.rau». */
 export function generadoDe(rel) {
-  return 'generado/' + String(rel).replace(/\\/g, '/').replace(/\.bp$/i, '') + '.ara';
+  return 'generado/' + String(rel).replace(/\\/g, '/').replace(/\.bp$/i, '') + '.rau';
 }
 
 // Cuenta los nodos de todos los grafos (para «6 nodos»).

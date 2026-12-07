@@ -4,7 +4,7 @@ export const GUIAS = [
     id: 'primeros-pasos', icono: 'libro', titulo: 'Primeros pasos',
     resumen: 'Crea un proyecto, coloca a tu personaje y pruébalo en segundos.',
     html: `
-<p>Falcon engine se organiza en cinco modos que tienes siempre arriba: <b>2D</b>, <b>3D</b>, <b>Blueprints</b>, <b>Ara</b> y <b>Recursos</b>.</p>
+<p>Falcon engine se organiza en cinco modos que tienes siempre arriba: <b>2D</b>, <b>3D</b>, <b>Blueprints</b>, <b>Rau</b> y <b>Recursos</b>.</p>
 <h3>1. Crea una escena y añade tu primer personaje</h3>
 <p>En el panel <b>Escena</b> pulsa <b>+</b> y elige <i>Personaje2D</i>. Dentro de él añade un <i>Sprite</i> (su dibujo) y una <i>Colisión</i> (la forma con la que choca).</p>
 <h3>2. Dale movimiento con un Blueprint, sin escribir código</h3>
@@ -20,10 +20,10 @@ export const GUIAS = [
 </table>`,
   },
   {
-    id: 'ara', icono: 'codigo', titulo: 'El lenguaje Ara',
+    id: 'rau', icono: 'codigo', titulo: 'El lenguaje Rau',
     resumen: 'Programación en español, con bloques por sangría como Python, tipos y compilado a WebAssembly.',
     html: `
-<p>Ara es un lenguaje en español parecido a Python. Las órdenes que dependen de otra van debajo, con 4 espacios de sangría, y las líneas que abren un bloque terminan en <code>:</code>. Cada script es una <b>clase</b> que da comportamiento a un nodo.</p>
+<p>Rau es un lenguaje en español parecido a Python. Las órdenes que dependen de otra van debajo, con 4 espacios de sangría, y las líneas que abren un bloque terminan en <code>:</code>. Cada script es una <b>clase</b> que da comportamiento a un nodo.</p>
 <pre>clase Jugador extiende Personaje2D:
     exportar velocidad = 220.0
     monedas = 0
@@ -38,7 +38,7 @@ export const GUIAS = [
             monedas += 1
             otro.eliminar()</pre>
 <h3>Tipos</h3>
-<p>Ara comprueba los tipos antes de jugar, así muchos fallos salen en el editor y no a mitad de partida. <code>3</code> es un entero, <code>3.0</code> un decimal, <code>"hola"</code> un texto y <code>verdadero</code> un booleano. Se convierten con <code>entero(x)</code>, <code>decimal(x)</code> y <code>texto(x)</code>, y los textos pueden llevar valores dentro: <code>"Monedas: {monedas}"</code>.</p>
+<p>Rau comprueba los tipos antes de jugar, así muchos fallos salen en el editor y no a mitad de partida. <code>3</code> es un entero, <code>3.0</code> un decimal, <code>"hola"</code> un texto y <code>verdadero</code> un booleano. Se convierten con <code>entero(x)</code>, <code>decimal(x)</code> y <code>texto(x)</code>, y los textos pueden llevar valores dentro: <code>"Monedas: {monedas}"</code>.</p>
 <h3>Eventos</h3>
 <p><code>cuando empieza()</code>, <code>cuando se_actualiza(delta)</code>, <code>cuando toca(otro)</code>, <code>cuando se_pulsa("saltar")</code>, <code>cuando recibe("señal", datos)</code>, <code>cuando hace_clic()</code>, <code>cuando termina()</code>.</p>
 <h3>Esperar sin parar el juego</h3>
@@ -59,7 +59,7 @@ cuando toca(otro):
   },
   {
     id: 'blueprints', icono: 'blueprint', titulo: 'Blueprints paso a paso',
-    resumen: 'Bloques que se unen con cables y se convierten en Ara.',
+    resumen: 'Bloques que se unen con cables y se convierten en Rau.',
     html: `
 <p>Un Blueprint es un grafo de bloques. Los cables blancos (<b>ejecución</b>) marcan el orden; los de color llevan <b>datos</b>:</p>
 <table>
@@ -76,7 +76,7 @@ cuando toca(otro):
 <tr><td>Duplicar</td><td>Ctrl + D</td></tr>
 <tr><td>Comentario</td><td>C</td></tr>
 </table>
-<p>Pulsa <b>Ver código</b> para ver el Ara que genera. Es de solo lectura: si quieres retocarlo, copia el código a un script <code>.ara</code> (y cambia el nombre de la clase).</p>`,
+<p>Pulsa <b>Ver código</b> para ver el Rau que genera. Es de solo lectura: si quieres retocarlo, copia el código a un script <code>.rau</code> (y cambia el nombre de la clase).</p>`,
   },
   {
     id: 'atajos', icono: 'boton', titulo: 'Atajos de teclado',

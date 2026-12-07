@@ -1,12 +1,12 @@
 // El ejemplo nativo 2D (examples/native-2d): genera su escena desde la plantilla «plataformas» y lo compila a un .exe
-// de Windows x64 con el compilador de Ara. También da a pruebas/nativo-2d.test.js el mismo nivel, con sus scripts y
+// de Windows x64 con el compilador de Rau. También da a pruebas/nativo-2d.test.js el mismo nivel, con sus scripts y
 // Blueprints de verdad, en un `Mundo` de Falcon (ruta wasm), y el mismo guion, para comparar paso a paso.
 //
 // Uso: node herramientas/escena-nativa-2d.mjs [salida.exe]   (por defecto examples/native-2d/build/falcon-2d.exe)
-// Variables: ARA_DIR (el repositorio de Ara; por defecto ../ara-etapa5/ara junto a este) y ARA (su ara.exe).
+// Variables: RAU_DIR (el repositorio de Rau; por defecto ../ara-etapa5/ara junto a este) y RAU (su rau.exe).
 //
-// shortcut: la escena llega al .exe como un módulo de Ara generado (escena.ara), no como el .fscn: Ara no tiene JSON
-// en su biblioteca y un lector propio no compensa para una escena. Leer el .fscn cuando Ara tenga JSON o haga falta
+// shortcut: la escena llega al .exe como un módulo de Rau generado (escena.rau), no como el .fscn: Rau no tiene JSON
+// en su biblioteca y un lector propio no compensa para una escena. Leer el .fscn cuando Rau tenga JSON o haga falta
 // cargar escenas sin recompilar.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -16,19 +16,19 @@ import '../pruebas/dom.js';
 import { Mundo, NodoVivo } from '../src/motor/mundo.js';
 import { nivelPlataformas, bpJugador, SCRIPTS } from '../src/motor/plantillas.js';
 import { claseBlueprint, generadoDe } from '../src/motor/blueprints.js';
-import { cargarCompiladorBlueprints, compilarBlueprint } from '../src/motor/blueprints-ara.js';
-import { claseDe } from '../src/ara/puente.js';
+import { cargarCompiladorBlueprints, compilarBlueprint } from '../src/motor/blueprints-rau.js';
+import { claseDe } from '../src/rau/puente.js';
 import { tipo as tipoNodo } from '../src/motor/tipos.js';
 
 const falcon = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const DT = 1 / 60;
 
-/** El repositorio de Ara y su ara.exe, o null si no están (CI sin Windows, o sin Ara al lado). */
-export function rutasAra() {
-  const dir = process.env.ARA_DIR || resolve(falcon, '../ara-etapa5/ara');
-  const exe = process.env.ARA || join(dir, 'target/x86_64-pc-windows-msvc/release/ara.exe');
+/** El repositorio de Rau y su rau.exe, o null si no están (CI sin Windows, o sin Rau al lado). */
+export function rutasRau() {
+  const dir = process.env.RAU_DIR || resolve(falcon, '../ara-etapa5/ara');
+  const exe = process.env.RAU || join(dir, 'target/x86_64-pc-windows-msvc/release/rau.exe');
   // Windows x64, o Windows ARM64, que corre el x64 emulado.
-  return process.platform === 'win32' && existsSync(exe) && existsSync(join(dir, 'compilador/ara.ara')) ? { dir, exe } : null;
+  return process.platform === 'win32' && existsSync(exe) && existsSync(join(dir, 'compilador/rau.rau')) ? { dir, exe } : null;
 }
 
 // ---------- El guion ----------
@@ -80,7 +80,7 @@ async function textosDelNivel(nivel) {
   await cargarCompiladorBlueprints();
   const textos = new Map();
   const visitar = (n) => {
-    if (n.script) textos.set(n.script, SCRIPTS[n.script.replace(/^scripts\/|\.ara$/g, '')]);
+    if (n.script) textos.set(n.script, SCRIPTS[n.script.replace(/^scripts\/|\.rau$/g, '')]);
     if (n.blueprint) textos.set(n.blueprint, JSON.stringify(bpJugador()));
     (n.hijos || []).forEach(visitar);
   };
@@ -89,8 +89,8 @@ async function textosDelNivel(nivel) {
 }
 
 /**
- * El nivel de la plantilla «plataformas» en un `Mundo` de Falcon con sus scripts y Blueprints compilados (Ara a
- * WebAssembly) y el núcleo de Ara para la física, movido por `guion`. `paso(i)` da un paso y espera a que termine
+ * El nivel de la plantilla «plataformas» en un `Mundo` de Falcon con sus scripts y Blueprints compilados (Rau a
+ * WebAssembly) y el núcleo de Rau para la física, movido por `guion`. `paso(i)` da un paso y espera a que termine
  * todo lo que deja pendiente (las esperas que acaban y la recarga del nivel).
  */
 export async function mundoFalcon(nucleo, guion, nivel = nivelPlataformas) {
@@ -104,7 +104,7 @@ export async function mundoFalcon(nucleo, guion, nivel = nivelPlataformas) {
   m.actualizarCamara = () => {};
   m.avanzarAnimacion = () => {}; // sin imágenes en Node; solo avisa `termina` tras `animar()`, que el nivel no usa
   m.escenaRel = 'escenas/nivel1.fscn';
-  await m.compilarAra();
+  await m.compilarRau();
   if (m.errores.length) throw new Error(m.errores.map((e) => e.mensaje).join('\n'));
   m.raiz = new NodoVivo(m, nivel(), null);
   m.indiceSucio = true;
@@ -157,7 +157,7 @@ export function leerEstadoNativo(texto) {
 // ---------- La escena para el .exe ----------
 
 const rgb = (hex) => (typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? parseInt(hex.slice(1), 16) : -1);
-const ara = (x) => { const t = String(x); return /^-?\d+$/.test(t) ? t + '.0' : t; }; // decimal de Ara: un double, con su texto más corto
+const rau = (x) => { const t = String(x); return /^-?\d+$/.test(t) ? t + '.0' : t; }; // decimal de Rau: un double, con su texto más corto
 const txt = (s) => JSON.stringify(String(s)).replace(/\{/g, '{{').replace(/\}/g, '}}');
 const bool = (b) => (b ? 'verdadero' : 'falso');
 
@@ -174,8 +174,8 @@ function colorDe(n) {
 }
 
 /**
- * Los módulos de Ara del juego: la escena (`escena.ara`, los nodos del nivel y lo que une sus scripts con el
- * anfitrión) y un módulo por cada clase de script o Blueprint que usa (`clase_<nombre>.ara`). Devuelve `nombre → texto`.
+ * Los módulos de Rau del juego: la escena (`escena.rau`, los nodos del nivel y lo que une sus scripts con el
+ * anfitrión) y un módulo por cada clase de script o Blueprint que usa (`clase_<nombre>.rau`). Devuelve `nombre → texto`.
  */
 export async function modulosDelJuego(nivel = nivelPlataformas) {
   const textos = await textosDelNivel(nivel);
@@ -205,9 +205,9 @@ export async function modulosDelJuego(nivel = nivelPlataformas) {
       n.scripts.push({}); // para `papel`: un Sprite o una Plataforma con script participa en los contactos
     }
   }
-  // Lo que Falcon manda al núcleo de cada nodo (`sincronizarAra`), grabado: así el .exe parte del mismo estado.
+  // Lo que Falcon manda al núcleo de cada nodo (`sincronizarRau`), grabado: así el .exe parte del mismo estado.
   const fisica = [], celdas = nodos.map(() => []);
-  m.sincronizarAra({
+  m.sincronizarRau({
     empezar() {},
     nodo: (i, ...a) => { fisica[i] = a; },
     vaciarCeldas() {},
@@ -219,8 +219,8 @@ export async function modulosDelJuego(nivel = nivelPlataformas) {
   nodos.forEach((n, i) => {
     const [p, sinMatriz, x, y, grados, esc, sx, sy, ctipo, ox, oy, w, h, solido, papel] = fisica[i];
     lineas.push(`    h = m.nuevo(${txt(n.nombre)}, ${txt(n.tipo)}, ${txt(tipoNodo(n.tipo).nombreVisible)}, ${p < 0 ? 0 : `b + ${p + 1}`})`);
-    lineas.push(`    m.fisica(h, ${bool(sinMatriz)}, ${ara(x)}, ${ara(y)}, ${ara(grados)}, ${bool(esc)}, ${ara(sx)}, ${ara(sy)}, ${ctipo}, ${ara(ox)}, ${ara(oy)}, ${ara(w)}, ${ara(h)}, ${solido}, ${papel})`);
-    if (n.tipo === 'Personaje2D') lineas.push(`    m.personaje(h, ${bool(n.props.usa_gravedad)}, ${ara((n.props.gravedad ?? 1200) * escalaG)}, ${ara(n.props.salto ?? 0)})`);
+    lineas.push(`    m.fisica(h, ${bool(sinMatriz)}, ${rau(x)}, ${rau(y)}, ${rau(grados)}, ${bool(esc)}, ${rau(sx)}, ${rau(sy)}, ${ctipo}, ${rau(ox)}, ${rau(oy)}, ${rau(w)}, ${rau(h)}, ${solido}, ${papel})`);
+    if (n.tipo === 'Personaje2D') lineas.push(`    m.personaje(h, ${bool(n.props.usa_gravedad)}, ${rau((n.props.gravedad ?? 1200) * escalaG)}, ${rau(n.props.salto ?? 0)})`);
     for (const grupo of n.grupos) lineas.push(`    agregar(m.grupos[h], ${txt(grupo)})`);
     for (const [c, f] of celdas[i]) lineas.push(`    agregar(m.celdas_c[h], ${c})`, `    agregar(m.celdas_f[h], ${f})`);
     for (const c of n._clases || []) lineas.push(`    agregar(m.script_clase[h], ${c})`);
@@ -233,16 +233,16 @@ export async function modulosDelJuego(nivel = nivelPlataformas) {
 ${lista.map(([c, k], i) => `    ${i ? 'sino si' : 'si'} cl == ${k.indice}:\n        avisar(objetos_${k.indice}[objeto], ${txt(evento)}${datos})`).join('\n')}
 `;
   const escena = `# Generado por herramientas/escena-nativa-2d.mjs desde el nivel de la plantilla «plataformas»: no editar.
-# Los nodos del nivel (lo que \`Mundo.sincronizarAra\` manda al núcleo, grabado tal cual, más lo que usan los scripts y
-# el dibujo) y lo que une sus scripts y Blueprints con el anfitrión (src/motor/nativo/anfitrion2d.ara): crearlos con
+# Los nodos del nivel (lo que \`Mundo.sincronizarRau\` manda al núcleo, grabado tal cual, más lo que usan los scripts y
+# el dibujo) y lo que une sus scripts y Blueprints con el anfitrión (src/motor/nativo/anfitrion2d.rau): crearlos con
 # \`Clase(yo)\` y avisarlos con \`avisar\`.
 importar motor
 importar anfitrion2d
 ${lista.map(([, k]) => `importar ${k.modulo}`).join('\n')}
 
-const DT = ${ara(DT)}  # el paso fijo de la física
-const AMORT = ${ara(Math.pow(0.02, DT))}  # 0.02^dt, como \`Mundo.fisica2dAra\`
-const ANCHO_NIVEL = ${ara(m.raiz.hijos.find((n) => n.nombre === 'Jugador').hijos.find((h) => h.tipo === 'Camara2D').props.limites[2])}
+const DT = ${rau(DT)}  # el paso fijo de la física
+const AMORT = ${rau(Math.pow(0.02, DT))}  # 0.02^dt, como \`Mundo.fisica2dRau\`
+const ANCHO_NIVEL = ${rau(m.raiz.hijos.find((n) => n.nombre === 'Jugador').hijos.find((h) => h.tipo === 'Camara2D').props.limites[2])}
 const FONDO = ${rgb('#10293A')}
 const BORDE_MOSAICO = ${rgb(nodos.find((n) => n.tipo === 'Mosaicos').props.color_borde)}
 
@@ -271,33 +271,33 @@ ${despacho('deja_de_tocar', ', otro: entero', 'deja_de_tocar', ', Nodo(otro)')}
 ${despacho('se_pulsa', ', accion: texto', 'se_pulsa', ', accion')}
 ${despacho('se_suelta', ', accion: texto', 'se_suelta', ', accion')}
 ${despacho('se_elimina', '', 'se_elimina', '')}`;
-  return new Map([['escena.ara', escena], ...lista.map(([, k]) => [`${k.modulo}.ara`, k.codigo])]);
+  return new Map([['escena.rau', escena], ...lista.map(([, k]) => [`${k.modulo}.rau`, k.codigo])]);
 }
 
 /** Genera la escena, junta los fuentes en la carpeta de `salida` y compila el .exe. Devuelve su ruta. */
 export async function compilarNativo2d({ dir, exe }, salida = join(falcon, 'examples/native-2d/build/falcon-2d.exe'), nivel = nivelPlataformas) {
   const carpeta = dirname(salida);
   mkdirSync(join(carpeta, 'nativo'), { recursive: true });
-  // Los módulos que importa juego.ara, junto a él: la física, el anfitrión y la API son los del motor, copiados.
-  copyFileSync(join(falcon, 'examples/native-2d/juego.ara'), join(carpeta, 'juego.ara'));
-  copyFileSync(join(falcon, 'src/motor/ara/fisica2d.ara'), join(carpeta, 'fisica2d.ara'));
-  copyFileSync(join(falcon, 'src/motor/nativo/anfitrion2d.ara'), join(carpeta, 'anfitrion2d.ara'));
-  copyFileSync(join(falcon, 'src/ara/motor.ara'), join(carpeta, 'motor.ara'));
-  copyFileSync(join(dir, 'ejemplos/nativo/bufer.ara'), join(carpeta, 'nativo/bufer.ara'));
+  // Los módulos que importa juego.rau, junto a él: la física, el anfitrión y la API son los del motor, copiados.
+  copyFileSync(join(falcon, 'examples/native-2d/juego.rau'), join(carpeta, 'juego.rau'));
+  copyFileSync(join(falcon, 'src/motor/rau/fisica2d.rau'), join(carpeta, 'fisica2d.rau'));
+  copyFileSync(join(falcon, 'src/motor/nativo/anfitrion2d.rau'), join(carpeta, 'anfitrion2d.rau'));
+  copyFileSync(join(falcon, 'src/rau/motor.rau'), join(carpeta, 'motor.rau'));
+  copyFileSync(join(dir, 'ejemplos/nativo/bufer.rau'), join(carpeta, 'nativo/bufer.rau'));
   for (const [nombre, texto] of await modulosDelJuego(nivel)) writeFileSync(join(carpeta, nombre), texto);
-  const R = join(dir, 'crates/ara_wasm/runtime/ara_runtime.wasm'), wasm = join(carpeta, 'juego.wasm');
-  const r = spawnSync(exe, ['compilador/ara.ara'], { cwd: dir, input: `runtime ${R}\nwasm ${join(carpeta, 'juego.ara')} ${wasm}\nnativo ${wasm} ${R} ${salida}\n`, encoding: 'utf8' });
+  const R = join(dir, 'crates/rau_wasm/runtime/rau_runtime.wasm'), wasm = join(carpeta, 'juego.wasm');
+  const r = spawnSync(exe, ['compilador/rau.rau'], { cwd: dir, input: `runtime ${R}\nwasm ${join(carpeta, 'juego.rau')} ${wasm}\nnativo ${wasm} ${R} ${salida}\n`, encoding: 'utf8' });
   if (r.status !== 0 || !existsSync(salida) || /error/i.test(r.stdout + r.stderr)) {
     // Los mensajes de error de `wasm` salen como listas de bytes UTF-8: se pasan a texto.
     const legible = (r.stdout + r.stderr).replace(/\[(\d+(?:, \d+)*)\]/g, (_, b) => '«' + Buffer.from(b.split(', ').map(Number)).toString('utf8') + '»');
-    throw new Error(`el compilador de Ara falló (${r.status}):\n${legible}`);
+    throw new Error(`el compilador de Rau falló (${r.status}):\n${legible}`);
   }
   return salida;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  const rutas = rutasAra();
-  if (!rutas) { console.error('Falta el compilador de Ara para Windows x64 (ARA_DIR / ARA).'); process.exit(1); }
+  const rutas = rutasRau();
+  if (!rutas) { console.error('Falta el compilador de Rau para Windows x64 (RAU_DIR / RAU).'); process.exit(1); }
   const salida = await compilarNativo2d(rutas, process.argv[2] ? resolve(process.argv[2]) : undefined);
   console.log(`${salida}: ${readFileSync(salida).length} bytes`);
 }

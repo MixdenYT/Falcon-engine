@@ -1,5 +1,5 @@
 // Un juego exportado dentro del proyecto (<proyecto>/exportado, el destino por defecto) no se mezcla con el juego:
-// Mundo.iniciar no recoge sus .ara (si no, «el tipo `Nodo` ya está definido» por su src/ara/motor.ara).
+// Mundo.iniciar no recoge sus .rau (si no, «el tipo `Nodo` ya está definido» por su src/rau/motor.rau).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -8,8 +8,8 @@ import { Mundo, OMITIR_PROYECTO } from '../src/motor/mundo.js';
 
 test('iniciar omite exportado/, capturas/... y compila solo los scripts del juego', async () => {
   const textos = {
-    'scripts/jugador.ara': 'func empieza():\n    imprimir("hola")\n',
-    'exportado/Juego-win32-x64/resources/app/src/ara/motor.ara': 'externa tipo Nodo\n',
+    'scripts/jugador.rau': 'func empieza():\n    imprimir("hola")\n',
+    'exportado/Juego-win32-x64/resources/app/src/rau/motor.rau': 'externa tipo Nodo\n',
     'exportado/Juego-win32-x64/resources/app/juego/escenas/nivel.fscn': '{}',
     'capturas/c.agl': 'x',
   };
@@ -23,9 +23,9 @@ test('iniciar omite exportado/, capturas/... y compila solo los scripts del jueg
   try {
     const m = new Mundo({ proyecto, lienzo: { addEventListener() {}, removeEventListener() {} } });
     await m.iniciar();
-    assert.deepEqual(m.archivos, ['scripts/jugador.ara']);
-    assert.deepEqual([...m.textos.keys()], ['scripts/jugador.ara']);
-    assert.ok(m.programaAra, 'los scripts del juego compilan');
+    assert.deepEqual(m.archivos, ['scripts/jugador.rau']);
+    assert.deepEqual([...m.textos.keys()], ['scripts/jugador.rau']);
+    assert.ok(m.programaRau, 'los scripts del juego compilan');
   } finally { globalThis.window = anterior; }
 });
 

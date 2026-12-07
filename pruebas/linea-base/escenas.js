@@ -140,7 +140,7 @@ export const ESCENAS = {
       })),
     ]),
   },
-  // S07 Native Runtime no es una escena de navegador: es pruebas/nativo-2d.test.js (Windows + compilador de Ara).
+  // S07 Native Runtime no es una escena de navegador: es pruebas/nativo-2d.test.js (Windows + compilador de Rau).
 
   // Plantillas reales: el proyecto se crea en memoria como en el gestor y se mide su escena principal con su
   // propia cámara, sin ejecutar scripts (solo el coste de dibujar lo que el usuario ve al abrirla).

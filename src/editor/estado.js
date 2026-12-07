@@ -1,7 +1,7 @@
 // Estado compartido del editor: proyecto, documentos abiertos, selección y eventos.
 import { normalizarEscena, extension, nombreBase, sinExtension, tipoRecurso } from '../motor/proyecto.js';
 import { generadoDe } from '../motor/blueprints.js';
-import { compilarBlueprint } from '../motor/blueprints-ara.js';
+import { compilarBlueprint } from '../motor/blueprints-rau.js';
 import { buscarNodo, recorrer } from '../motor/tipos.js';
 
 // ---------- Bus de eventos ----------
@@ -39,7 +39,7 @@ export const est = {
 
 export function tipoDocumento(rel) {
   const e = extension(rel);
-  return { fscn: 'escena', bp: 'blueprint', agl: 'script', ara: 'script', mat: 'material', malla: 'malla' }[e] || null;
+  return { fscn: 'escena', bp: 'blueprint', agl: 'script', rau: 'script', ara: 'script', mat: 'material', malla: 'malla' }[e] || null;
 }
 
 // ---------- Documentos ----------

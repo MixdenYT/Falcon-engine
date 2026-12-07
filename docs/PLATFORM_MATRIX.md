@@ -38,29 +38,29 @@ Release 1.4.0 (canal Pruebas). Cada archivo lleva la arquitectura:
 
 | Plataforma | Estado | Pruebas |
 |---|---|---|
-| Windows x64 | **Juego exportado verificado aquí (x64 emulado).** NSIS 1.4.0 compilado aquí (`release:win`): nombre, `latest.yml`, tamaño y SHA-512 comprobados. Instalación y editor: pendiente de verificación en x64. | `ee249af`: el editor (Electron arm64, ver Windows ARM64) exportó «Plataformas» a `win32-x64` descargando con `@electron/get` el runtime x64 44.11.5. El `Plat.exe` es PE x86-64, corre bajo Prism con `sandbox: true` y el preload reducido, carga la escena con el núcleo de Ara y sin errores, y niega cámara, micrófono, ubicación y avisos. NSIS: hay un job de CI configurado, pero aquí no se ha visto ninguna ejecución. |
+| Windows x64 | **Juego exportado verificado aquí (x64 emulado).** NSIS 1.4.0 compilado aquí (`release:win`): nombre, `latest.yml`, tamaño y SHA-512 comprobados. Instalación y editor: pendiente de verificación en x64. | `ee249af`: el editor (Electron arm64, ver Windows ARM64) exportó «Plataformas» a `win32-x64` descargando con `@electron/get` el runtime x64 44.11.5. El `Plat.exe` es PE x86-64, corre bajo Prism con `sandbox: true` y el preload reducido, carga la escena con el núcleo de Rau y sin errores, y niega cámara, micrófono, ubicación y avisos. NSIS: hay un job de CI configurado, pero aquí no se ha visto ninguna ejecución. |
 | Linux x64 | Pendiente de verificación | Solo configurado (AppImage, `.tar.gz`, exportación `linux-x64`, CI `ubuntu-24.04`). |
 | Windows ARM64 | **Instalador NSIS arm64 1.4.0 verificado aquí** (`release:win-arm`): `Falcon Engine.exe` es PE ARM64 (`0xAA64`); `probar-instalado.cjs` lo instala con `/S` y crea, abre en el editor y juega las 11 plantillas, y la CQB hasta la victoria con reapertura. Juego exportado `win32-arm64` («Plataformas», PE ARM64) arranca y se juega. | `npm install` en este equipo (Node arm64) instala Electron 44.11.5 **arm64**, y con él se verificó (modo `--captura` con guiones, `sandbox: true`): el gestor crea las plantillas «Plataformas», «Shooter · CQB» y «Pruebas de iluminación»; el editor edita, guarda y exporta; «Probar» juega la 2D a 60 fps y la CQB a 60 fps (WebGL 2); «Pruebas de iluminación» en calidad alta usa Lumbre (3376 sondas, 4 espejos) a unos 35 fps. Desde 1.4.0 hay objetivo ARM64 en electron-builder y en `exportar.js`. |
 | Linux ARM64 | Pendiente de verificación | Solo configurado (AppImage arm64, `.tar.gz`, exportación `linux-arm64`, CI `ubuntu-24.04-arm`). |
-| WebAssembly (scripts de Ara del juego) | **Verificado aquí en Node arm64**: las pruebas de `node:test` (`npm test`: 79/79 con salida 0 el 21-11-2026; 85/85 tras `ee249af` y el trabajo en curso de otros agentes) compilan y ejecutan Ara→wasm, también `esperar` con JSPI. | **Verificado en el renderer de Electron 44.11.5** (arm64, con sandbox y la CSP de `ara.test.js`): los scripts de Ara de «Plataformas» y «CQB» corren en la prueba del juego y en el `.exe` exportado (x64). |
+| WebAssembly (scripts de Rau del juego) | **Verificado aquí en Node arm64**: las pruebas de `node:test` (`npm test`: 79/79 con salida 0 el 21-11-2026; 85/85 tras `ee249af` y el trabajo en curso de otros agentes) compilan y ejecutan Rau→wasm, también `esperar` con JSPI. | **Verificado en el renderer de Electron 44.11.5** (arm64, con sandbox y la CSP de `rau.test.js`): los scripts de Rau de «Plataformas» y «CQB» corren en la prueba del juego y en el `.exe` exportado (x64). |
 | Motor headless (lógica, Blueprints, CQB) | **Verificado aquí en Node arm64 nativo** (`npm test`; ver `TESTING.md`) | No incluye render, audio, entrada ni DOM. |
 | macOS, navegador web, móvil | No soportado | No hay objetivos. |
 
-## Ara (`ara-etapa5/ara`, v0.3.0)
+## Rau (`ara-etapa5/ara`, v0.3.0)
 
 ### Backends
 
 | Backend | Windows x64 | Linux x64 | Windows ARM64 | Linux ARM64 | WebAssembly |
 |---|---|---|---|---|---|
-| JIT Cranelift (`ara` en Rust) | Se compila con `--target x86_64-pc-windows-msvc`. `target/x86_64-pc-windows-msvc/release/ara.exe` existe y corre emulado. | Pendiente de verificación aquí. La documentación lo mide en Linux x86-64 (17-11-2026, otra máquina). | **No compila de forma nativa en este equipo:** `ring` necesita clang para ARM64. Corre el binario x64 emulado. | Pendiente de verificación | — |
-| `compilador/nativo.ara` (x86-64 propio, sin enlazador) | Genera PE. `bench/README.md` lo mide en este equipo con Prism (19-11-2026). Prueba `el_codigo_maquina_propio_hace_lo_mismo_que_webassembly` (`cfg(windows)`). | Genera ELF con `herramientas/sistema_linux_x64.s`. La misma prueba existe con `cfg(linux, x86_64)`. Pendiente de verificación aquí. | Corre emulado (x64) | No soportado | — |
-| `compilador/arm64.ara` (ARM64 propio) | — | — | Genera PE ARM64 (`herramientas/sistema_windows_arm64.asm`). `bench/README.md` lo mide nativo en este equipo (19-11-2026). Prueba `el_codigo_arm64_hace_lo_mismo_que_webassembly` (`cfg(windows)`). | **No soportado:** no hay ELF ARM64 ni capa de sistema Linux ARM64. | — |
-| `ara wasm` y `compilador/wasm.ara` | — | — | — | — | Funciona y es lo que usa Falcon. **Verificado aquí** en Node arm64 a través de `npm test` (`src/ara/ara_web.wasm`, `ara_runtime.wasm`). |
-| FFI nativa (`externa` en ejecutables) | **Funciona** en el backend `nativo` (PE de Windows x64): `externa "x.dll" func` llama a funciones de DLL (Ara `b016792`), con los tipos de frontera `f32`, `i32` y `u32` (`0106860`), llamadas indirectas (`b8e8884`) y retrollamadas a funciones de Ara (`98634f6`). Ver `ara-etapa5/ara/docs/NATIVO.md`. No se ha repetido aquí | No soportado | Corre emulado (x64) con el mismo binario; no hay FFI en el backend ARM64 propio | No soportado | `externa` contra JS: funciona en Falcon |
+| JIT Cranelift (`rau` en Rust) | Se compila con `--target x86_64-pc-windows-msvc`. `target/x86_64-pc-windows-msvc/release/rau.exe` existe y corre emulado. | Pendiente de verificación aquí. La documentación lo mide en Linux x86-64 (17-11-2026, otra máquina). | **No compila de forma nativa en este equipo:** `ring` necesita clang para ARM64. Corre el binario x64 emulado. | Pendiente de verificación | — |
+| `compilador/nativo.rau` (x86-64 propio, sin enlazador) | Genera PE. `bench/README.md` lo mide en este equipo con Prism (19-11-2026). Prueba `el_codigo_maquina_propio_hace_lo_mismo_que_webassembly` (`cfg(windows)`). | Genera ELF con `herramientas/sistema_linux_x64.s`. La misma prueba existe con `cfg(linux, x86_64)`. Pendiente de verificación aquí. | Corre emulado (x64) | No soportado | — |
+| `compilador/arm64.rau` (ARM64 propio) | — | — | Genera PE ARM64 (`herramientas/sistema_windows_arm64.asm`). `bench/README.md` lo mide nativo en este equipo (19-11-2026). Prueba `el_codigo_arm64_hace_lo_mismo_que_webassembly` (`cfg(windows)`). | **No soportado:** no hay ELF ARM64 ni capa de sistema Linux ARM64. | — |
+| `rau wasm` y `compilador/wasm.rau` | — | — | — | — | Funciona y es lo que usa Falcon. **Verificado aquí** en Node arm64 a través de `npm test` (`src/rau/rau_web.wasm`, `rau_runtime.wasm`). |
+| FFI nativa (`externa` en ejecutables) | **Funciona** en el backend `nativo` (PE de Windows x64): `externa "x.dll" func` llama a funciones de DLL (Rau `b016792`), con los tipos de frontera `f32`, `i32` y `u32` (`0106860`), llamadas indirectas (`b8e8884`) y retrollamadas a funciones de Rau (`98634f6`). Ver `ara-etapa5/ara/docs/NATIVO.md`. No se ha repetido aquí | No soportado | Corre emulado (x64) con el mismo binario; no hay FFI en el backend ARM64 propio | No soportado | `externa` contra JS: funciona en Falcon |
 | Ventanas, GPU, audio | No soportado | No soportado | No soportado | No soportado | Mediante el motor JS de Falcon |
 
 **Notas:**
-- En esta sesión no se ha ejecutado `cargo test` ni `bench/contra-rust.sh`, porque otro agente estaba usando la batería de Ara.
+- En esta sesión no se ha ejecutado `cargo test` ni `bench/contra-rust.sh`, porque otro agente estaba usando la batería de Rau.
 - Lo marcado «mide» viene de `ara-etapa5/ara/bench/README.md`, con su fecha, y no se ha repetido aquí.
 - La reproducción está descrita en `TESTING.md`.
 
@@ -69,7 +69,7 @@ Release 1.4.0 (canal Pruebas). Cada archivo lleva la arquitectura:
 1. ~~Abrir el editor y un juego exportado en este equipo: plantillas 2D y 3D.~~ Hecho en `ee249af` (editor arm64, juego exportado x64). Quedan el audio y la entrada real (teclado, ratón y mando con una persona delante).
 2. Ejecutar `releases.yml` completo (`solo_windows: false`) y guardar las evidencias de `probar-instalado.cjs` para Windows x86_64, Linux x86_64 y Linux arm64 (Windows arm64 ya pasa aquí).
 3. ~~Objetivo Windows ARM64 nativo.~~ Hecho en 1.4.0 (`release:win-arm`, `latest-arm64.yml`, `PLATAFORMAS['win32-arm64']`). No hay `build:win-arm` (paquete portátil): no hace falta para la release. Falta ver el job `windows-11-arm` en CI.
-4. Ara:
-   - instalar clang para ARM64 y compilar `ara` de forma nativa;
+4. Rau:
+   - instalar clang para ARM64 y compilar `rau` de forma nativa;
    - pasar `cargo test` en Linux x64;
    - backend ELF para ARM64.

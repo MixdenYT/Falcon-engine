@@ -36,7 +36,7 @@ test('normalizarNodo descarta valores de tipo incorrecto y deja los válidos', (
 });
 
 test('normalizarNodo mantiene un nodo válido tal cual', () => {
-  const nodo = { id: 'n1', tipo: 'Etiqueta', nombre: 'Marcador', script: 'scripts/a.ara', blueprint: null, visible: false, grupos: ['ui'], senales: [], exportados: { vidas: 3 },
+  const nodo = { id: 'n1', tipo: 'Etiqueta', nombre: 'Marcador', script: 'scripts/a.rau', blueprint: null, visible: false, grupos: ['ui'], senales: [], exportados: { vidas: 3 },
     props: { texto: '<b>no es HTML</b>', posicion: [10, 20] }, hijos: [] };
   const n = normalizarNodo(structuredClone(nodo));
   for (const k of ['id', 'tipo', 'nombre', 'script', 'blueprint', 'visible', 'grupos', 'exportados']) assert.deepEqual(n[k], nodo[k], k);

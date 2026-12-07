@@ -1,16 +1,16 @@
-// El mundo del juego en ejecución: nodos vivos, scripts (Ara y Águila), física, eventos y la API que usan los dos.
+// El mundo del juego en ejecución: nodos vivos, scripts (Rau y Águila), física, eventos y la API que usan los dos.
 
 import { crearInterprete, InstanciaScript, aTexto, tipoDe, ErrorAguila, FuncionAguila, analizar } from '../aguila/index.js';
 import { claseBlueprint, generadoDe } from './blueprints.js';
 import { tipo as tipoNodo, nombresMiembros } from './tipos.js';
-import { normalizarEscena, tipoRecurso, sinExtension } from './proyecto.js';
+import { normalizarEscena, tipoRecurso, sinExtension, esScriptRau, esExtensionAntigua } from './proyecto.js';
 import { matrizLocal, tamanoNodo, Render2D, CacheImagenes, recorrerConMatriz } from './render2d.js';
 import { Entrada } from './entrada.js';
 import { Audio } from './audio.js';
 import { EQUIPO_CQB } from './tactico3d.js';
-import { ProgramaAra, InstanciaAra, claseDe, errorDeCompilacion } from '../ara/puente.js';
-import { nucleoAra } from './nucleo-ara.js';
-import { cargarCompiladorBlueprints, compilarBlueprint } from './blueprints-ara.js';
+import { ProgramaRau, InstanciaRau, claseDe, errorDeCompilacion } from '../rau/puente.js';
+import { nucleoRau } from './nucleo-rau.js';
+import { cargarCompiladorBlueprints, compilarBlueprint } from './blueprints-rau.js';
 
 // Los nombres se comparan sin tildes ni mayúsculas. Se normalizan muchas veces por fotograma (`nodo("Jugador")`,
 // `hijo("Destino")`) y casi siempre los mismos: se guardan (con un tope, por si un juego crea nombres sin fin).
@@ -164,7 +164,7 @@ export class NodoVivo {
       animar: (nombre) => { m.animar(yo, nombre); return null; },
       parar_animacion: () => { yo.props.animando = false; return null; },
       // Mosaicos
-      // `_versionCeldas`: el núcleo de Ara solo vuelve a leer las celdas cuando cambian.
+      // `_versionCeldas`: el núcleo de Rau solo vuelve a leer las celdas cuando cambian.
       poner: (c, f, t = 0) => { yo.props.celdas[`${Math.floor(c)},${Math.floor(f)}`] = t; yo._versionCeldas = (yo._versionCeldas || 0) + 1; return null; },
       quitar: (c, f) => { delete yo.props.celdas[`${Math.floor(c)},${Math.floor(f)}`]; yo._versionCeldas = (yo._versionCeldas || 0) + 1; return null; },
       hay_mosaico: (c, f) => `${Math.floor(c)},${Math.floor(f)}` in yo.props.celdas,
@@ -184,7 +184,7 @@ export class NodoVivo {
     return M;
   }
 
-  /** El método `nombre` si este nodo lo tiene (los de su tipo y los comunes a todos), o null. Lo usan Águila y Ara. */
+  /** El método `nombre` si este nodo lo tiene (los de su tipo y los comunes a todos), o null. Lo usan Águila y Rau. */
   metodo(nombre) {
     // Se consulta en cada llamada a un método (y al leer un campo por su nombre): la respuesta se guarda por nodo.
     // El tipo de un nodo no cambia, así que no hay que invalidarla.
@@ -303,14 +303,14 @@ export class Mundo {
     this.colaEliminar = [];
     this.temporizadores = [];
     this.pares = new Map();
-    this.nucleo = null; // núcleo de Ara (src/motor/nucleo-ara.js); sin él, la física va en JS
+    this.nucleo = null; // núcleo de Rau (src/motor/nucleo-rau.js); sin él, la física va en JS
     this.indice = new Map();
     this.indiceSucio = true;
     this.camara = { x: 0, y: 0, zoom: 1, temblor: 0, tiempoTemblor: 0, dx: 0, dy: 0 };
     this.camaraLibre = null;
     this.textos = new Map();      // rel → código fuente de scripts y blueprints
     this.programas = new Map();   // rel → programa compilado
-    this.programaAra = null;      // todos los scripts .ara del proyecto, compilados juntos (src/ara/puente.js)
+    this.programaRau = null;      // todos los scripts .rau del proyecto, compilados juntos (src/rau/puente.js)
     this.errores = [];
     this.puntosIniciales = 0;
     this.telemetriaEnviada = new Map();
@@ -418,13 +418,13 @@ export class Mundo {
     this.archivos = archivos.filter(a => !a.carpeta).map(a => a.rel.replace(/\\/g, '/')).filter(a => !OMITIR_PROYECTO.has(a.split('/')[0]));
     this.audio = new Audio(this.proyecto, this.archivos.filter(a => tipoRecurso(a) === 'sonido'));
     // Textos de scripts y blueprints.
-    await Promise.all(this.archivos.filter(a => /\.(agl|ara|bp|fscn)$/i.test(a)).map(async (a) => {
+    await Promise.all(this.archivos.filter(a => /\.(agl|rau|ara|bp|fscn)$/i.test(a)).map(async (a) => {
       try { this.textos.set(a, await this.proyecto.leer(a)); } catch {}
     }));
-    // El núcleo de Ara (física) se carga a la vez; si no se puede, el mundo usa la versión en JS.
+    // El núcleo de Rau (física) se carga a la vez; si no se puede, el mundo usa la versión en JS.
     [this.nucleo] = await Promise.all([
-      nucleoAra().catch((e) => { console.warn('Núcleo de Ara no disponible, se usa JS:', e); return null; }),
-      this.compilarAra(),
+      nucleoRau().catch((e) => { console.warn('Núcleo de Rau no disponible, se usa JS:', e); return null; }),
+      this.compilarRau(),
     ]);
     this.audio.precargar();
     const imgs = this.archivos.filter(a => tipoRecurso(a) === 'imagen');
@@ -433,14 +433,19 @@ export class Mundo {
   }
 
   /**
-   * Compila juntos todos los scripts .ara del proyecto y los Blueprints (cada uno es una clase de Ara, ver
-   * `compilarBlueprint` en src/motor/blueprints-ara.js), con la API de
-   * src/ara/motor.ara. Lo que haya en generado/ no cuenta: los Blueprints
+   * Compila juntos todos los scripts .rau del proyecto y los Blueprints (cada uno es una clase de Rau, ver
+   * `compilarBlueprint` en src/motor/blueprints-rau.js), con la API de
+   * src/rau/motor.rau. Lo que haya en generado/ no cuenta: los Blueprints
    * se compilan aquí desde su .bp, así nunca se ejecuta una versión vieja.
    */
-  async compilarAra() {
-    const aras = [...this.textos].filter(([a]) => /\.ara$/i.test(a) && !a.startsWith('generado/'));
-    this.programaAra = null;
+  async compilarRau() {
+    const raus = [...this.textos].filter(([a]) => esScriptRau(a) && !a.startsWith('generado/'));
+    const antiguos = raus.filter(([a]) => esExtensionAntigua(a)).map(([a]) => a);
+    if (antiguos.length && !this.avisoAntiguos) {
+      this.avisoAntiguos = true;
+      console.warn(`[Rau] ${antiguos.length} script(s) con la extensión antigua .ara (${antiguos.join(', ')}): se ejecutan como Rau. Abre el proyecto en el editor para renombrarlos a .rau.`);
+    }
+    this.programaRau = null;
     this.erroresBlueprint = new Map();
     const carga = await cargarCompiladorBlueprints().then(() => null, (e) => e); // si falla, cada .bp lo dice
     for (const [rel, texto] of this.textos) {
@@ -452,39 +457,39 @@ export class Mundo {
         const e = new ErrorAguila(r.errores[0].mensaje, { archivo: rel, explicacion: 'Revisa ese bloque en el editor de Blueprints.', fase: 'sintaxis' });
         this.erroresBlueprint.set(rel, e);
         this.reportarError(e, null);
-      } else aras.push([generadoDe(rel), r.codigo]);
+      } else raus.push([generadoDe(rel), r.codigo]);
     }
-    if (!aras.length) return;
+    if (!raus.length) return;
     try {
       // Un juego exportado trae los scripts ya compilados (src/principal/exportar.js) y no lleva el compilador.
-      const compilado = this.op.modo === 'exportado' && await this.araCompilado();
-      this.programaAra = compilado
-        ? await ProgramaAra.desdeCompilado(this, new Map(aras), compilado.modulo, compilado.descripcion)
-        : await ProgramaAra.crear(this, new Map(aras));
+      const compilado = this.op.modo === 'exportado' && await this.rauCompilado();
+      this.programaRau = compilado
+        ? await ProgramaRau.desdeCompilado(this, new Map(raus), compilado.modulo, compilado.descripcion)
+        : await ProgramaRau.crear(this, new Map(raus));
     }
     catch (e) {
       for (const x of e.errores ? e.errores.map(errorDeCompilacion) : [e]) this.reportarError(x, null);
     }
   }
 
-  /** Los scripts de Ara compilados al exportar (`.falcon/ara.wasm` y `.falcon/ara.json`), o null. */
-  async araCompilado() {
+  /** Los scripts de Rau compilados al exportar (`.falcon/rau.wasm` y `.falcon/rau.json`), o null. */
+  async rauCompilado() {
     try {
-      const [modulo, json] = await Promise.all([this.proyecto.leerBinario('.falcon/ara.wasm'), this.proyecto.leer('.falcon/ara.json')]);
+      const [modulo, json] = await Promise.all([this.proyecto.leerBinario('.falcon/rau.wasm'), this.proyecto.leer('.falcon/rau.json')]);
       return { modulo, descripcion: JSON.parse(json) };
     } catch { return null; }
   }
 
-  /** El script de un nodo: una `InstanciaAra` (.ara o Blueprint) o una `InstanciaScript` de Águila (.agl). */
+  /** El script de un nodo: una `InstanciaRau` (.rau o Blueprint) o una `InstanciaScript` de Águila (.agl). */
   instanciaDe(rel, n) {
     const bp = /\.bp$/i.test(rel);
-    if (bp || /\.ara$/i.test(rel)) {
+    if (bp || esScriptRau(rel)) {
       if (!this.textos.has(rel)) throw new ErrorAguila(`no se encuentra el archivo «${rel}».`, { archivo: rel, explicacion: 'Puede que se haya movido o borrado. Revisa la lógica del nodo en el Inspector.' });
       if (bp && this.erroresBlueprint?.has(rel)) throw this.erroresBlueprint.get(rel);
-      if (!this.programaAra) throw new ErrorAguila(`los scripts de Ara no se han podido compilar; corrige primero sus errores.`, { archivo: rel, fase: 'ejecucion' });
+      if (!this.programaRau) throw new ErrorAguila(`los scripts de Rau no se han podido compilar; corrige primero sus errores.`, { archivo: rel, fase: 'ejecucion' });
       const inst = bp
-        ? new InstanciaAra(this.programaAra, n, claseBlueprint(rel), generadoDe(rel))
-        : new InstanciaAra(this.programaAra, n, claseDe(this.textos.get(rel)), rel);
+        ? new InstanciaRau(this.programaRau, n, claseBlueprint(rel), generadoDe(rel))
+        : new InstanciaRau(this.programaRau, n, claseDe(this.textos.get(rel)), rel);
       inst.rel = rel;
       return inst;
     }
@@ -703,7 +708,7 @@ export class Mundo {
     // Lógica
     for (const n of nodos) this.emitirNodo(n, 'se_actualiza', [dt]);
     for (const n of nodos) for (const s of n.scripts) { const e = s.actualizarCorrutinas(dt); if (e) this.reportarError(e, n); }
-    if (this.programaAra) this.programaAra.actualizar(dt);
+    if (this.programaRau) this.programaRau.actualizar(dt);
     this.actualizarTemporizadores(dt, nodos);
 
     // Física y contactos
@@ -823,12 +828,12 @@ export class Mundo {
   fisica2d(dt, nodos) {
     const g = this.interp.globales.vars.get('gravedad');
     const escalaG = (this.proyecto.datos.gravedad || 1200) ? g / (this.proyecto.datos.gravedad || 1200) : 1;
-    // Mientras dure la migración, la versión en JS queda de respaldo (sin núcleo de Ara cargado).
+    // Mientras dure la migración, la versión en JS queda de respaldo (sin núcleo de Rau cargado).
     if (this.nucleo) {
-      this.fisica2dAra(this.nucleo.fisica2d, dt, nodos, escalaG);
+      this.fisica2dRau(this.nucleo.fisica2d, dt, nodos, escalaG);
       // No debería pasar: si el núcleo falla, se avisa y se sigue con JS.
       const e = this.nucleo.error();
-      if (e) { console.error('Núcleo de Ara (física 2D):', e.mensaje); this.nucleo = null; }
+      if (e) { console.error('Núcleo de Rau (física 2D):', e.mensaje); this.nucleo = null; }
       return;
     }
     const solidos = this.solidos2d(nodos);
@@ -906,11 +911,11 @@ export class Mundo {
   }
 
   /**
-   * `fisica2d` con el núcleo de Ara (src/motor/ara/fisica2d.ara): la misma cuenta, con el mismo resultado bit a bit.
-   * Ara calcula las matrices de mundo y las cajas; JS solo le pasa lo que cambió (`sincronizarAra`).
+   * `fisica2d` con el núcleo de Rau (src/motor/rau/fisica2d.rau): la misma cuenta, con el mismo resultado bit a bit.
+   * Rau calcula las matrices de mundo y las cajas; JS solo le pasa lo que cambió (`sincronizarRau`).
    */
-  fisica2dAra(F, dt, nodos, escalaG) {
-    const plataformas = this.sincronizarAra(F, nodos);
+  fisica2dRau(F, dt, nodos, escalaG) {
+    const plataformas = this.sincronizarRau(F, nodos);
     F.preparar();
     // Arrastre de las plataformas móviles: `_delta` y `_cajaPrev` siguen en el nodo, igual que en JS.
     for (let k = 0; k < plataformas.length; k++) {
@@ -924,7 +929,7 @@ export class Mundo {
       const delta = n.enSuelo && n._nodoSuelo && n._nodoSuelo._delta;
       const gravedad = !!n.props.usa_gravedad;
       F.mover(n._ranura, n.mueveX, n.mueveY, n.empX, n.empY, n.vy, gravedad, (n.props.gravedad ?? 1200) * escalaG, dt, amort, delta ? delta[0] : 0, delta ? delta[1] : 0);
-      // Ara solo cambia vy con gravedad y empY sin ella.
+      // Rau solo cambia vy con gravedad y empY sin ella.
       n.empX = F.empX();
       if (gravedad) n.vy = F.vy(); else n.empY = F.empY();
       const b = F.banderas();
@@ -937,21 +942,21 @@ export class Mundo {
       p[0] += F.ddx(); p[1] += F.ddy();
       n.mueveX = 0; n.mueveY = 0;
       n._contactosSolidos = contactos;
-      // Ara ya tiene la posición nueva: se anota para no volver a mandarla.
-      if (typeof p[0] === 'number' && typeof p[1] === 'number') { n._ara[2] = p[0]; n._ara[3] = p[1]; } else n._ara = null;
+      // Rau ya tiene la posición nueva: se anota para no volver a mandarla.
+      if (typeof p[0] === 'number' && typeof p[1] === 'number') { n._rau[2] = p[0]; n._rau[3] = p[1]; } else n._rau = null;
     }
-    this._nodosAra = nodos; // contactos2d puede usar las cajas de Ara en este fotograma
+    this._nodosRau = nodos; // contactos2d puede usar las cajas de Rau en este fotograma
   }
 
   /**
-   * Pasa al núcleo de Ara, por su índice en `nodos`, lo que `caja` y `matrizPadre` necesitan de cada nodo (padre,
+   * Pasa al núcleo de Rau, por su índice en `nodos`, lo que `caja` y `matrizPadre` necesitan de cada nodo (padre,
    * `matrizLocal`, caja local) y su papel en la física y en contactos2d; solo si cambió desde el fotograma anterior.
    * Devuelve las plataformas sólidas, en el orden de `solidos2d`.
    */
-  sincronizarAra(F, nodos) {
+  sincronizarRau(F, nodos) {
     // El núcleo es uno para todos los mundos: si otro lo usó, se manda todo de nuevo.
-    if (F.dueno !== this) { F.dueno = this; this._ranurasAra = []; }
-    const ranuras = this._ranurasAra, v = [];
+    if (F.dueno !== this) { F.dueno = this; this._ranurasRau = []; }
+    const ranuras = this._ranurasRau, v = [];
     const plataformas = [], mosaicos = [];
     let celdasCambian = false;
     F.empezar(nodos.length);
@@ -984,10 +989,10 @@ export class Mundo {
       v[5] = esc ? +(e[0] ?? 1) : 1; v[6] = esc ? +(e[1] ?? 1) : 1; v[7] = esc;
       v[8] = cajaTipo; v[9] = ox; v[10] = oy; v[11] = w; v[12] = h; v[13] = solido; v[14] = papel;
       v[15] = solido === 3 ? p.celdas : null; v[16] = solido === 3 ? n._versionCeldas : 0;
-      const c = n._ara;
+      const c = n._rau;
       if (ranuras[i] === n && mismos(v, c)) continue;
       ranuras[i] = n;
-      n._ara = v.slice();
+      n._rau = v.slice();
       if (solido === 3 || (c && c[13] === 3)) celdasCambian = true;
       F.nodo(i, v[0], v[1], v[2], v[3], v[4], esc, v[5], v[6], cajaTipo, ox, oy, w, h, solido, papel);
     }
@@ -995,7 +1000,7 @@ export class Mundo {
       F.vaciarCeldas();
       for (const n of mosaicos) for (const k in n.props.celdas) {
         // Solo las claves que `${c},${f}` puede formar con c y f enteros.
-        // shortcut: |c|, |f| < 2^21 (clave de fisica2d.ara); más lejos se ignoran.
+        // shortcut: |c|, |f| < 2^21 (clave de fisica2d.rau); más lejos se ignoran.
         const coma = k.indexOf(','), c = +k.slice(0, coma), f = +k.slice(coma + 1);
         if (`${c},${f}` === k && Number.isInteger(c) && Number.isInteger(f) && Math.abs(c) < 2097152 && Math.abs(f) < 2097152) F.celda(n._ranura, c, f);
       }
@@ -1006,8 +1011,8 @@ export class Mundo {
   contactos2d(nodos) {
     const actuales = new Map();
     const clave = (a, b) => a.id < b.id ? a.id + '|' + b.id : b.id + '|' + a.id;
-    if (this.nucleo && this._nodosAra === nodos) {
-      // Las cajas ya están en Ara: las dejó fisica2dAra en este fotograma.
+    if (this.nucleo && this._nodosRau === nodos) {
+      // Las cajas ya están en Rau: las dejó fisica2dRau en este fotograma.
       const F = this.nucleo.fisica2d;
       for (let k = 0, total = F.pares(); k < total; k++) {
         const a = nodos[F.parA(k)], b = nodos[F.parB(k)];
@@ -1183,7 +1188,7 @@ export class Mundo {
     for (const n of lista) {
       const avisar = (x) => { for (const s of x.scripts) if (s.tieneEvento('se_elimina')) { const e = s.emitir('se_elimina', []); if (e) this.reportarError(e, x); } this.audio.pararNodo(x); x.hijos.forEach(avisar); };
       avisar(n);
-      // Los objetos de los scripts de Ara viven en su módulo: se sueltan.
+      // Los objetos de los scripts de Rau viven en su módulo: se sueltan.
       const soltar = (x) => { for (const s of x.scripts) if (s.soltar) s.soltar(); x.hijos.forEach(soltar); };
       soltar(n);
       if (n.padre) n.padre.hijos = n.padre.hijos.filter(h => h !== n);
@@ -1371,9 +1376,9 @@ export class Mundo {
   }
 
   recargarScript(rel, texto) {
-    if (/\.(ara|bp)$/i.test(rel)) {
+    if (/\.(rau|ara|bp)$/i.test(rel)) {
       this.textos.set(rel, texto);
-      this.recargarAra();
+      this.recargarRau();
       return true;
     }
     this.textos.set(rel, texto);
@@ -1397,17 +1402,17 @@ export class Mundo {
     return true;
   }
 
-  /** Un .ara cambió con el juego en marcha: se recompila todo Ara y se vuelven a crear sus objetos (los valores
+  /** Un .rau cambió con el juego en marcha: se recompila todo Rau y se vuelven a crear sus objetos (los valores
    *  del Inspector se conservan; el resto de campos vuelven a su valor inicial). */
-  async recargarAra() {
-    const viejo = this.programaAra;
-    await this.compilarAra();
-    if (!this.programaAra) { this.programaAra = viejo; return; }
-    // Compila: los errores anteriores de Ara y de los Blueprints ya no valen (los nuevos se informan abajo).
-    this.errores = this.errores.filter(e => !/\.(ara|bp)$/i.test(e.archivo || '') || this.erroresBlueprint.has(e.archivo));
+  async recargarRau() {
+    const viejo = this.programaRau;
+    await this.compilarRau();
+    if (!this.programaRau) { this.programaRau = viejo; return; }
+    // Compila: los errores anteriores de Rau y de los Blueprints ya no valen (los nuevos se informan abajo).
+    this.errores = this.errores.filter(e => !/\.(rau|ara|bp)$/i.test(e.archivo || '') || this.erroresBlueprint.has(e.archivo));
     for (const n of this.todos()) {
       n.scripts = n.scripts.map((s) => {
-        if (!(s instanceof InstanciaAra)) return s;
+        if (!(s instanceof InstanciaRau)) return s;
         try {
           const nueva = this.instanciaDe(s.rel, n);
           nueva.iniciar(n.datos.exportados || {});

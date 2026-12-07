@@ -17,17 +17,17 @@ Auditoría del 21-11-2026 (agente 08, ciberseguridad), sobre Falcon Engine 1.3.0
 | Carga de proyectos | `src/motor/proyecto.js`, `normalizarNodo` en `src/motor/tipos.js`, `aguilaObtener`, `aguilaAsignar` y las globales de `src/motor/mundo.js` | Parcial: rutas y validación |
 | Renderizado de datos del proyecto en el editor | Todas las apariciones de `innerHTML` e `insertAdjacentHTML` en `src/` (grep), revisadas a mano | Parcial: se buscaron interpolaciones sin `esc()` |
 | Águila | `src/aguila/interprete.js` (acceso a miembros, índices, llamadas, límites), `biblioteca.js` (`miembrosNativos`) | Las rutas de escape |
-| Ara (wasm) | `src/ara/puente.js` (`anfitrion`, carga), `src/ara/ara.mjs:100-140` | Las importaciones del módulo |
+| Rau (wasm) | `src/rau/puente.js` (`anfitrion`, carga), `src/rau/rau.mjs:100-140` | Las importaciones del módulo |
 | CSP | `src/editor/editor.html`, `src/gestor/gestor.html`, `src/juego/juego.html` | Completa |
 | Dependencias | `npm audit --omit=dev` y `npm audit` (salida real en `docs/DEPENDENCIES.md`) | — |
 
-**Fuera de alcance:** el compilador de Ara en Rust (`ara-etapa5/ara`), el cargador GLTF de three.js por dentro, la seguridad de memoria de los `.wasm`, macOS (no hay build), y el resto de `src/editor` y `src/gestor` más allá de los sumideros HTML.
+**Fuera de alcance:** el compilador de Rau en Rust (`ara-etapa5/ara`), el cargador GLTF de three.js por dentro, la seguridad de memoria de los `.wasm`, macOS (no hay build), y el resto de `src/editor` y `src/gestor` más allá de los sumideros HTML.
 
 ## Modelo de amenazas
 
 - **Activos.** Los archivos del usuario y la ejecución de código en su equipo. También los proyectos de otros (las partidas guardadas) y la cadena de actualizaciones, que llega a todos los usuarios.
 - **Fronteras de confianza.**
-  1. Un proyecto abierto en el editor: `proyecto.falcon`, `.fscn`, `.bp`, `.mat`, `.malla`, `.falcon/importacion.json` y los scripts `.ara` y `.agl`. Se comparten como plantillas, zips o repositorios, así que son **datos no confiables**.
+  1. Un proyecto abierto en el editor: `proyecto.falcon`, `.fscn`, `.bp`, `.mat`, `.malla`, `.falcon/importacion.json` y los scripts `.rau` y `.agl`. Se comparten como plantillas, zips o repositorios, así que son **datos no confiables**.
   2. El renderer y el proceso principal. Hoy el renderer recibe, a través de `window.falcon`, acceso total al disco y a `shell`.
   3. Las releases de GitHub y el auto-actualizador.
   4. Los binarios de Electron descargados para exportar.
@@ -108,7 +108,7 @@ Resultado: ejecución de código como el usuario, solo con abrir el proyecto y s
 
 Comprobado en Electron (modo `--captura` con guiones):
 - Desde el gestor se crea la plantilla «plataformas» en la carpeta de proyectos y se abre en el editor.
-- En el editor se edita y se guarda (`gravedad` y un archivo nuevo), se exporta a `win32-x64` y se prueba el juego, que llega a 60 fps con los scripts de Ara.
+- En el editor se edita y se guarda (`gravedad` y un archivo nuevo), se exporta a `win32-x64` y se prueba el juego, que llega a 60 fps con los scripts de Rau.
 - El `.exe` exportado arranca con el preload reducido.
 - Desde el gestor, el editor y el juego, `fs.leer('C:/Windows/win.ini')` se rechaza, `fs.existe` da `false`, `fs.listar('C:/Windows')` da `[]` y `fetch('falcon://fs/C:/Windows/win.ini')` da 404 (en el juego exportado, 403).
 - Se rechazan: escribir fuera, también con `proyectos/../`; copiar un archivo de fuera al proyecto; renombrar hacia fuera; borrar la raíz del proyecto, la carpeta de proyectos y archivos de fuera; abrir `C:/Windows` como proyecto; inyectar recientes o la carpeta de proyectos en `falcon-datos.json`; y exportar a `C:/Users/Public`.
@@ -168,7 +168,7 @@ Comprobado en Electron 44.11.5 (modo `--captura` con guiones, y el `.exe` export
 
 **Escenario.** Es lo que convierte la inyección HTML de C1 en ejecución de script.
 
-**Corrección.** Quitar `'unsafe-inline'` de `script-src` (mover el import map a un archivo o usar un hash) y añadir `object-src 'none'; base-uri 'none'; frame-src 'none'`. `'wasm-unsafe-eval'` sí hace falta para Ara.
+**Corrección.** Quitar `'unsafe-inline'` de `script-src` (mover el import map a un archivo o usar un hash) y añadir `object-src 'none'; base-uri 'none'; frame-src 'none'`. `'wasm-unsafe-eval'` sí hace falta para Rau.
 
 **Estado: casi todo corregido en `5f79601`.** `script-src` ya no lleva `'unsafe-inline'`. El import map en línea se autoriza con su hash (`'sha256-…'`, el mismo en las tres páginas), y se añaden `object-src 'none'` y `base-uri 'none'`. Si alguien cambia el import map, `pruebas/seguridad.test.js` falla y dice qué hash poner. **Queda:** `frame-src` (lo cubre `default-src 'self' falcon:`, y no hay iframes), `style-src 'unsafe-inline'` (la interfaz usa `style=` en todas partes, y una inyección de CSS no ejecuta script) y la CSP en cabeceras de `protocol.handle`.
 
@@ -194,12 +194,12 @@ La integridad depende **solo** del `sha512` de `latest.yml`, que se sirve desde 
 **Corrección.** Actualizar a la versión de Electron 44 que corrige el aviso, revisando primero el changelog. Hacer que `npm audit` sin `--omit=dev` sea obligatorio en CI, porque aquí Electron es una dependencia de ejecución.
 
 **Estado: corregido en `ee249af`.** El aviso está corregido desde la 44.9.1 (rango afectado `>=44.0.0-alpha.1 <44.9.1`). Se sube a **44.11.5**, la última de la rama 44 (`npm view electron dist-tags`: `44-x-y` = 44.11.5; `latest` es 45.4.1). Son versiones de parche de la misma rama, así que no hace falta saltar de versión mayor. `package.json` pasa a `^44.11.5`. `npm audit` ya no muestra Electron (ver `docs/DEPENDENCIES.md`).
-- `exportar.js` usa `process.versions.electron`, así que el runtime que copia o descarga va siempre con la versión del editor. Comprobado: en este equipo `npm install` instaló Electron arm64, así que la exportación a `win32-x64` descargó con `@electron/get` (validado con `SHASUMS256.txt`) el runtime x64 44.11.5. El `Plat.exe` exportado es PE x86-64, su archivo `version` dice `44.11.5` y arranca (escena `nivel1`, núcleo de Ara cargado, 0 errores).
+- `exportar.js` usa `process.versions.electron`, así que el runtime que copia o descarga va siempre con la versión del editor. Comprobado: en este equipo `npm install` instaló Electron arm64, así que la exportación a `win32-x64` descargó con `@electron/get` (validado con `SHASUMS256.txt`) el runtime x64 44.11.5. El `Plat.exe` exportado es PE x86-64, su archivo `version` dice `44.11.5` y arranca (escena `nivel1`, núcleo de Rau cargado, 0 errores).
 - **Queda.** CI no ejecuta `npm audit` sin `--omit=dev`. Los juegos exportados antes de este commit llevan Electron 44.9.0: hay que volver a exportarlos.
 
 ### B1 · Baja: la exportación sigue enlaces simbólicos del proyecto
 
-**Dónde.** `src/principal/exportar.js:76-89`. `copiar` usa `fsp.stat`, que sigue los enlaces, y copia el contenido del destino. Pasa lo mismo con `compilarAra` (`exportar.js:44-51`).
+**Dónde.** `src/principal/exportar.js:76-89`. `copiar` usa `fsp.stat`, que sigue los enlaces, y copia el contenido del destino. Pasa lo mismo con `compilarRau` (`exportar.js:44-51`).
 
 **Escenario.** Un proyecto clonado de un repositorio (en Linux, git crea symlinks) contiene `recursos/x.png -> ~/.ssh/id_rsa`. El usuario exporta y publica el juego, y el archivo privado va dentro.
 
@@ -241,20 +241,20 @@ La integridad depende **solo** del `sha512` de `latest.yml`, que se sirve desde 
 
 **Nota (1.4.0).** `herramientas/probar-instalado.cjs` necesita este modo en la app empaquetada: es el paso de `releases.yml` que instala el NSIS o la AppImage y ejecuta las plantillas. Con el IPC por raíces (`be4429d`) el guion ya no podía guardar sus resultados. Ahora `modoCaptura` concede escritura solo a las carpetas de `--captura` y `--guion`, y la página de juego con `--guion` usa el preload completo y puede escribir ahí (`ventanaCaptura` en `paraEscribir`). El juego real con `preload-juego.js` se sigue probando con «Probar» desde el editor. No cambia el escenario: hace falta controlar la línea de comandos. Si se aplica la corrección, hay que dar a `probar-instalado.cjs` otra vía.
 
-### B6 · Baja: Ara no tiene límite de pasos
+### B6 · Baja: Rau no tiene límite de pasos
 
-**Dónde.** Águila corta los bucles infinitos (`src/aguila/interprete.js:120,137`, con 2.000.000 de pasos por evento). En `src/ara/puente.js` no se encontró nada equivalente para el wasm de Ara.
+**Dónde.** Águila corta los bucles infinitos (`src/aguila/interprete.js:120,137`, con 2.000.000 de pasos por evento). En `src/rau/puente.js` no se encontró nada equivalente para el wasm de Rau.
 
-**Escenario.** Un script `.ara` con un bucle infinito cuelga el renderer del editor o del juego. Es una denegación de servicio local y la pérdida se limita a lo que no se haya guardado.
+**Escenario.** Un script `.rau` con un bucle infinito cuelga el renderer del editor o del juego. Es una denegación de servicio local y la pérdida se limita a lo que no se haya guardado.
 
-**Corrección.** Ejecutar el juego en un Worker con un watchdog, o meter un contador de combustible en el código que genera el compilador de Ara.
+**Corrección.** Ejecutar el juego en un Worker con un watchdog, o meter un contador de combustible en el código que genera el compilador de Rau.
 
 ## Comprobado sin hallazgos
 
 - **`contextIsolation: true` y `nodeIntegration: false`** en todas las ventanas (`main.js:98`, `jugador.js:171`). El preload solo expone funciones, nunca `ipcRenderer` en crudo (`preload.js:10-76`).
 - **Navegación:** `will-navigate` bloquea todo lo que no sea `falcon://app/`, en `main.js` y, desde `ee249af`, también en el juego exportado (`jugador.js`). Además, los scripts no pueden navegar (ver Águila).
 - **Águila no puede salir del sandbox.** El acceso a miembros pasa por `miembro`, `indice` y `asignarMiembro` (`interprete.js:403-414` y `520-563`). Solo admite `ObjetoAguila`, `Map` y los objetos con `aguilaObtener` y `aguilaAsignar`, que usan listas blancas con `switch` y `hasOwnProperty` (`mundo.js:194-226`), además de los métodos fijos de listas y textos (`biblioteca.js:242-297`). No hay manera de llegar a `constructor`, `__proto__`, `window` ni `Function`. Hay límites de 2.000.000 de pasos y 250 niveles de recursión.
-- **Ara (wasm) solo ve las importaciones del anfitrión** (`puente.js:251-366`): propiedades y métodos de nodo con la misma lista blanca que Águila, y globales del intérprete de Águila. WebAssembly no tiene otra salida. En los juegos exportados, el `.falcon/ara.wasm` precompilado tiene la misma superficie.
+- **Rau (wasm) solo ve las importaciones del anfitrión** (`puente.js:251-366`): propiedades y métodos de nodo con la misma lista blanca que Águila, y globales del intérprete de Águila. WebAssembly no tiene otra salida. En los juegos exportados, el `.falcon/rau.wasm` precompilado tiene la misma superficie.
 - **Zip-slip al descomprimir Electron** (`exportar.js:120-164`). Se rechazan las entradas con `..` (línea 136), se usa `path.join` (las rutas absolutas no salen del destino) y yauzl 2.10 valida los nombres por defecto. Los symlinks no se crean en disco: se anotan y se reproducen dentro del `.tar.gz`. `@electron/get` 5.1.0 valida contra `SHASUMS256.txt` (`dist/index.js:20-31`) salvo que se pase `unsafelyDisableChecksums`, y aquí no se pasa.
 - **IPC de actualizaciones.** Solo responde al gestor (`actualizaciones.js:137-140`). El repositorio se valida con una expresión regular (línea 7). El token solo vive en el proceso principal y los errores no filtran cabeceras.
 - **Juego exportado.** `jugador.js` limita `fs:leer`, `fs:existe` y `fs:listar` a la carpeta del juego con `dentro()` (desde `be4429d`, con `dentroDe` de `rutas.js`, que en Windows no distingue mayúsculas). No expone escritura, borrado ni `shell`. Desde `be4429d` usa `preload-juego.js`, y `setWindowOpenHandler` solo abre `https:` y `http:`.

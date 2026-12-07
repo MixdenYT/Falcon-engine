@@ -155,7 +155,7 @@ export class Mundo3D {
 
   // Las AABB estáticas y móviles se cargan una vez por lista de sólidos y se reutilizan
   // para todos los personajes del paso. El núcleo compartido detecta cambios de mundo/propietario.
-  prepararFisicaAra(solidos) {
+  prepararFisicaRau(solidos) {
     const F = this.m.nucleo?.fisica3d;
     if (!F || !F.preparar || !F.empezarPersonaje) return null;
     if (F.dueno !== this || F.solidos !== solidos) {
@@ -171,18 +171,18 @@ export class Mundo3D {
         F.caja(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z, i, false, !!s.movil);
       }
       F.preparar();
-      this._duenosFisicaAra = duenos;
+      this._duenosFisicaRau = duenos;
     }
     return F;
   }
 
-  // La escena entrega las AABB; Ara resuelve el movimiento y el empuje. El adaptador
+  // La escena entrega las AABB; Rau resuelve el movimiento y el empuje. El adaptador
   // solo sincroniza en los nodos las transformaciones que devuelve el núcleo.
-  resolverFisicaPersonajeAra(n, pos, dt, escalaG, nodos, solidos) {
-    const F = this.prepararFisicaAra(solidos);
+  resolverFisicaPersonajeRau(n, pos, dt, escalaG, nodos, solidos) {
+    const F = this.prepararFisicaRau(solidos);
     if (!F) return false;
     F.empezarPersonaje();
-    const duenos = this._duenosFisicaAra.slice();
+    const duenos = this._duenosFisicaRau.slice();
     if (n.props.tactico || n.grupos.has('enemigos_cqb')) {
       for (const otro of nodos) {
         if (otro === n || otro.tipo !== 'Personaje3D' || otro._muerto) continue;
@@ -200,8 +200,8 @@ export class Mundo3D {
       n.mueveX, n.mueveZ, n.empX || 0, n.empZ || 0, Math.pow(0.05, dt),
       n.vy || 0, !!n.props.usa_gravedad, n.props.gravedad ?? 18, escalaG, dt
     );
-    if (this.errorAra()) return false;
-    // Ara ya ha movido las AABB internas. Reflejamos esos desplazamientos en los nodos
+    if (this.errorRau()) return false;
+    // Rau ya ha movido las AABB internas. Reflejamos esos desplazamientos en los nodos
     // y en las cajas del paso para que los siguientes personajes vean el mismo mundo.
     for (let i = 0, total = F.empujados(); i < total; i++) {
       const nodo = duenos[F.empujadoDueno(i)];
@@ -225,9 +225,9 @@ export class Mundo3D {
     return true;
   }
 
-  // Los cuerpos empujables comparten el mismo solucionador Ara que los personajes.
+  // Los cuerpos empujables comparten el mismo solucionador Rau que los personajes.
   // Three.js solo aporta las AABB y aplica después el desplazamiento corregido al nodo.
-  resolverCuerposMovilesAra(solidos, dt, escalaG) {
+  resolverCuerposMovilesRau(solidos, dt, escalaG) {
     const F = this.m.nucleo?.fisica3d;
     if (!F?.empezar || !F.resolverCuerpo || !F.cuerpoTieneApoyo || !F.desplazarCuerpo) return false;
     F.empezar();
@@ -249,7 +249,7 @@ export class Mundo3D {
         duenos.get(n), s.b.min.x, s.b.min.y, s.b.min.z,
         s.b.max.x, s.b.max.y, s.b.max.z, dy,
       );
-      if (this.errorAra()) return false;
+      if (this.errorRau()) return false;
       n.props.posicion[1] += desplazamiento;
       s.b.translate(new THREE.Vector3(0, desplazamiento, 0));
       F.desplazarCuerpo(duenos.get(n), desplazamiento);
@@ -285,10 +285,10 @@ export class Mundo3D {
     const gGlobal = this.m.interp.globales.vars.get('gravedad');
     const escalaG = (this.m.proyecto.datos.gravedad || 18) ? gGlobal / (this.m.proyecto.datos.gravedad || 18) : 1;
 
-    // Los cuerpos empujables caen y buscan apoyo en Ara. Si el núcleo falla, se conserva
+    // Los cuerpos empujables caen y buscan apoyo en Rau. Si el núcleo falla, se conserva
     // exactamente el camino JS anterior como recuperación segura.
-    const cuerposEnAra = this.resolverCuerposMovilesAra(solidos, dt, escalaG);
-    if (!cuerposEnAra) {
+    const cuerposEnRau = this.resolverCuerposMovilesRau(solidos, dt, escalaG);
+    if (!cuerposEnRau) {
       for (const s of solidos) {
         if (!s.movil) continue;
         const n = s.n;
@@ -312,11 +312,11 @@ export class Mundo3D {
       n.enPared = false;
       n.enTecho = false;
       n._contactosSolidos = new Set();
-      const usoAra = this.resolverFisicaPersonajeAra(n, pos, dt, escalaG, nodos, solidos);
-      // Velocidad pedida (andar + empuje): mueve en la rama JS y orienta el cuerpo en las dos. Con Ara, el empuje
+      const usoRau = this.resolverFisicaPersonajeRau(n, pos, dt, escalaG, nodos, solidos);
+      // Velocidad pedida (andar + empuje): mueve en la rama JS y orienta el cuerpo en las dos. Con Rau, el empuje
       // ya vuelve amortiguado del núcleo, así que da lo mismo que la rama JS.
       let vx = n.mueveX + (n.empX || 0), vz = n.mueveZ + (n.empZ || 0);
-      if (!usoAra) {
+      if (!usoRau) {
         n.empX *= Math.pow(0.05, dt); n.empZ *= Math.pow(0.05, dt);
         vx = n.mueveX + n.empX; vz = n.mueveZ + n.empZ;
         const moverEje = (i, d) => {
@@ -402,7 +402,7 @@ export class Mundo3D {
   primerImpacto(origen, direccion, alcance, ignorados = []) {
     const r = new THREE.Ray(origen, direccion.clone().normalize()), punto = new THREE.Vector3();
     let cerca = Math.max(0, Math.min(1000, Number(alcance) || 0)), impacto = null, cajas = [];
-    const solido = this.solidoAra(origen, direccion, cerca, ignorados);
+    const solido = this.solidoRau(origen, direccion, cerca, ignorados);
     if (solido === undefined) cajas = this.solidos.filter(s => !ignorados.includes(s.n));
     else if (solido) { impacto = solido; cerca = solido.distancia; }
     for (const n of this.m.todos()) {
@@ -416,16 +416,16 @@ export class Mundo3D {
     return impacto;
   }
 
-  // ---------- Núcleo de Ara (src/motor/ara/espacio3d.ara) ----------
+  // ---------- Núcleo de Rau (src/motor/rau/espacio3d.rau) ----------
   // Los sólidos de este paso en el núcleo, o null si no está cargado. La física rehace `solidos` en cada paso: basta
   // con mandarlos cuando la lista es otra o el núcleo viene de otro mundo.
   // shortcut: una caja cambiada dentro de la misma lista (sin pasar por `fisica`) no se reenvía; si algo lo hace, que asigne una lista nueva.
-  espacioAra() {
+  espacioRau() {
     const F = this.m.nucleo?.espacio3d;
     if (!F) return null;
-    if (F.dueno !== this || this._solidosAra !== this.solidos) {
-      F.dueno = this; this._solidosAra = this.solidos;
-      const duenos = this._duenosAra = new Map();
+    if (F.dueno !== this || this._solidosRau !== this.solidos) {
+      F.dueno = this; this._solidosRau = this.solidos;
+      const duenos = this._duenosRau = new Map();
       F.vaciar();
       for (const { n, b } of this.solidos) {
         if (!duenos.has(n)) duenos.set(n, duenos.size);
@@ -435,38 +435,38 @@ export class Mundo3D {
     return F;
   }
 
-  /** Si el núcleo de Ara falló, lo deja de usar (vuelve a JS) y devuelve true. */
-  errorAra() {
+  /** Si el núcleo de Rau falló, lo deja de usar (vuelve a JS) y devuelve true. */
+  errorRau() {
     const e = this.m.nucleo?.error();
-    if (e) { console.error('Núcleo de Ara (3D):', e.mensaje); this.m.nucleo = null; }
+    if (e) { console.error('Núcleo de Rau (3D):', e.mensaje); this.m.nucleo = null; }
     return !!e;
   }
 
   /**
-   * Distancia al primer obstáculo de cámara calculada en Ara. Las cajas se expanden 0,18 unidades y se ignoran
+   * Distancia al primer obstáculo de cámara calculada en Rau. Las cajas se expanden 0,18 unidades y se ignoran
    * las que contienen el pivote, igual que el antiguo recorrido THREE.Ray/Box3 de Controles3D.
    * null = sin obstáculo; undefined = núcleo no disponible/error (el llamador usa el respaldo JS).
    */
-  distanciaCamaraAra(origen, direccion, alcance) {
-    const F = this.espacioAra();
+  distanciaCamaraRau(origen, direccion, alcance) {
+    const F = this.espacioRau();
     if (!F) return undefined;
     const i = F.rayoCamara(origen.x, origen.y, origen.z, direccion.x, direccion.y, direccion.z, alcance);
-    if (this.errorAra()) return undefined;
+    if (this.errorRau()) return undefined;
     return i < 0 ? null : F.t();
   }
 
-  /** El sólido más cercano que corta el rayo, calculado en Ara: un impacto, null si no hay, o undefined si hay que hacerlo en JS. */
-  solidoAra(origen, d, alcance, ignorados) {
-    const F = this.espacioAra();
+  /** El sólido más cercano que corta el rayo, calculado en Rau: un impacto, null si no hay, o undefined si hay que hacerlo en JS. */
+  solidoRau(origen, d, alcance, ignorados) {
+    const F = this.espacioRau();
     if (!F) return undefined;
     let a = -1, b = -1;
     for (const n of ignorados) {
-      const k = this._duenosAra.get(n);
+      const k = this._duenosRau.get(n);
       if (k === undefined) continue;
       if (a < 0) a = k; else if (b < 0) b = k; else return undefined;
     }
     const i = F.rayo(origen.x, origen.y, origen.z, d.x, d.y, d.z, alcance, a, b);
-    if (this.errorAra()) return undefined;
+    if (this.errorRau()) return undefined;
     if (i < 0) return null;
     const n = this.solidos[i].n; // eliminado u oculto después de la física: JS lo salta y busca el siguiente
     return n.eliminado || n.visible === false ? undefined : { nodo: n, punto: new THREE.Vector3(F.x(), F.y(), F.z()), distancia: F.t() };

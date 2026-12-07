@@ -4,14 +4,14 @@
 
 <p align="center"><strong>Crea tu próximo juego, en tu idioma.</strong></p>
 
-Motor de videojuegos **2D y 3D para Windows y Linux**, con **Blueprints visuales**, scripts en español con **[Ara](https://github.com/MixdenYT/ara)** e iluminación global **Lumbre**. Construye una escena, dale comportamiento y prueba tu idea desde el mismo editor.
+Motor de videojuegos **2D y 3D para Windows y Linux**, con **Blueprints visuales**, scripts en español con **[Rau](https://github.com/MixdenYT/ara)** e iluminación global **Lumbre**. Construye una escena, dale comportamiento y prueba tu idea desde el mismo editor.
 
-Falcon no es un envoltorio de otro motor. Su núcleo se está escribiendo en Ara, el lenguaje propio del proyecto:
+Falcon no es un envoltorio de otro motor. Su núcleo se está escribiendo en Rau, el lenguaje propio del proyecto:
 - la física 2D, los rayos y la búsqueda de caminos 3D;
 - el compilador de Blueprints;
 - un primer runtime nativo que corre un nivel de Falcon en un `.exe` sin Electron.
 
-[Web oficial](https://mixden.net/falcon-engine/) · [Instalar y probar](#instalar-y-probar) · [Capturas](#el-editor-en-imágenes) · [Ara dentro de Falcon](#ara-dentro-de-falcon) · [Exportar](#exportar-y-empaquetar) · [Documentación](#documentación)
+[Web oficial](https://mixden.net/falcon-engine/) · [Instalar y probar](#instalar-y-probar) · [Capturas](#el-editor-en-imágenes) · [Rau dentro de Falcon](#rau-dentro-de-falcon) · [Exportar](#exportar-y-empaquetar) · [Documentación](#documentación)
 
 ![Editor 3D de Falcon engine con una mazmorra iluminada](docs/images/falcon-editor-3d.webp)
 
@@ -23,9 +23,9 @@ Falcon no es un envoltorio de otro motor. Su núcleo se está escribiendo en Ara
 | --- | --- |
 | Editor 2D | Niveles con sprites, mosaicos, colisiones y cámaras |
 | Editor 3D | Escenas con mallas, materiales, luces y personajes |
-| Blueprints | Lógica visual con eventos, condiciones y acciones; se compila a Ara con sus tipos |
-| Ara | Scripts en español con tipos, compilados a WebAssembly, con errores en vivo |
-| Águila | El lenguaje anterior: sus scripts siguen funcionando junto a los de Ara |
+| Blueprints | Lógica visual con eventos, condiciones y acciones; se compila a Rau con sus tipos |
+| Rau | Scripts en español con tipos, compilados a WebAssembly, con errores en vivo |
+| Águila | El lenguaje anterior: sus scripts siguen funcionando junto a los de Rau |
 | Lumbre | Iluminación global mediante sondas, sombras y reflejos |
 | Materiales | Grafos, vista previa, parámetros e instancias reutilizables |
 
@@ -40,7 +40,7 @@ En **Gestor → Plantillas** hay:
 
 Cada proyecto genera su guía: `GUIA_BLUEPRINTS.md`, `GUIA_SHOOTER.md`, `GUIA_CQB.md` o `GUIA_CQB_EN.md`.
 
-**Umbral CQB** incluye un recorrido de habitaciones y pasillos, cuatro puertas, tres enemigos, personajes originales con rig y animaciones, carabina y pistola. Su combate, inventario, puertas y victoria ejecutan Ara generado por Blueprints editables.
+**Umbral CQB** incluye un recorrido de habitaciones y pasillos, cuatro puertas, tres enemigos, personajes originales con rig y animaciones, carabina y pistola. Su combate, inventario, puertas y victoria ejecutan Rau generado por Blueprints editables.
 
 Para probarlo, crea un proyecto con **Shooter · CQB**, ábrelo y pulsa **F5** o **Probar**. Haz clic en la ventana para capturar el ratón.
 
@@ -97,7 +97,7 @@ Organiza sprites, mosaicos, colisiones y cámaras. Ajusta tu escena en la cuadr�
 
 ### Blueprints
 
-Une eventos, condiciones y acciones con cables tipados. Cada Blueprint se compila a una clase de Ara, con sus tipos: consulta el código generado y, si un dato no encaja, el bloque te lo dice. El compilador de Blueprints también está escrito en Ara.
+Une eventos, condiciones y acciones con cables tipados. Cada Blueprint se compila a una clase de Rau, con sus tipos: consulta el código generado y, si un dato no encaja, el bloque te lo dice. El compilador de Blueprints también está escrito en Rau.
 
 ![Blueprint del jugador con movimiento, salto y reproducción de sonido](docs/images/falcon-blueprints.webp)
 
@@ -115,7 +115,7 @@ Conecta color, metal y rugosidad en un grafo con vista previa. Crea parámetros 
 
 ### Águila
 
-El lenguaje anterior de Falcon. Las plantillas, la Academia y los Blueprints ya usan Ara; los scripts `.agl` siguen funcionando y pueden convivir con los de Ara en el mismo proyecto.
+El lenguaje anterior de Falcon. Las plantillas, la Academia y los Blueprints ya usan Rau; los scripts `.agl` siguen funcionando y pueden convivir con los de Rau en el mismo proyecto.
 
 ![Editor Águila con código del jugador en español y ayuda contextual](docs/images/falcon-aguila.webp)
 
@@ -138,8 +138,8 @@ El lenguaje anterior de Falcon. Las plantillas, la Academia y los Blueprints ya 
 4. **Blueprints:**
    - variables, eventos, funciones y catálogo de bloques;
    - cables tipados y comentarios;
-   - compilación a Ara en directo y ayuda de cada bloque.
-5. **Ara y Águila:**
+   - compilación a Rau en directo y ayuda de cada bloque.
+5. **Rau y Águila:**
    - resaltado, autocompletado y formato;
    - errores en vivo en español;
    - diccionario y ayuda contextual.
@@ -156,9 +156,9 @@ El lenguaje anterior de Falcon. Las plantillas, la Academia y los Blueprints ya 
 
    Los cambios hechos en el editor llegan al juego en marcha.
 
-## Ara dentro de Falcon
+## Rau dentro de Falcon
 
-Los scripts se escriben en [Ara](https://github.com/MixdenYT/ara), un lenguaje en español parecido a Python, con tipos. El editor comprueba todo el proyecto mientras escribes y señala cada error con su archivo y su línea. Los juegos exportados llevan los scripts ya compilados, sin el compilador.
+Los scripts se escriben en [Rau](https://github.com/MixdenYT/ara), un lenguaje en español parecido a Python, con tipos. El editor comprueba todo el proyecto mientras escribes y señala cada error con su archivo y su línea. Los juegos exportados llevan los scripts ya compilados, sin el compilador.
 
 ```
 clase Jugador extiende Personaje2D:
@@ -183,28 +183,28 @@ clase Jugador extiende Personaje2D:
         pausar_juego()
 ```
 
-Lo del nodo (`mover`, `x`, `saltar`…) se usa sin `yo.` delante, y `esperar` pausa solo ese evento. Los tipos se comprueban al compilar. Toda la API del motor está declarada en [`src/ara/motor.ara`](src/ara/motor.ara).
+Lo del nodo (`mover`, `x`, `saltar`…) se usa sin `yo.` delante, y `esperar` pausa solo ese evento. Los tipos se comprueban al compilar. Toda la API del motor está declarada en [`src/rau/motor.rau`](src/rau/motor.rau).
 
-Al abrir un proyecto con scripts de Águila, Falcon ofrece pasarlo a Ara:
+Al abrir un proyecto con scripts de Águila, Falcon ofrece pasarlo a Rau:
 - guarda una copia en `.falcon/copia-aguila-…`;
-- convierte cada `.agl` en un `.ara`;
-- deja en Águila, funcionando, lo que no sepa convertir, y lo explica en `CONVERSION_ARA.md`.
+- convierte cada `.agl` en un `.rau`;
+- deja en Águila, funcionando, lo que no sepa convertir, y lo explica en `CONVERSION_RAU.md`.
 
-También está en **Juego › Convertir los scripts de Águila a Ara…**.
+También está en **Juego › Convertir los scripts de Águila a Rau…**.
 
-### El núcleo del motor, en Ara
+### El núcleo del motor, en Rau
 
-Además de los scripts, partes del propio motor están escritas en Ara y compiladas a WebAssembly ([`src/motor/ara/`](src/motor/ara)):
+Además de los scripts, partes del propio motor están escritas en Rau y compiladas a WebAssembly ([`src/motor/rau/`](src/motor/rau)):
 - la física 2D, con transformaciones, cajas y contactos;
 - los rayos de combate, visión y cobertura;
 - la búsqueda de caminos A*;
-- el compilador de Blueprints ([`src/motor/ara-blueprints/`](src/motor/ara-blueprints)).
+- el compilador de Blueprints ([`src/motor/rau-blueprints/`](src/motor/rau-blueprints)).
 
-Las pruebas exigen que den exactamente el mismo resultado que el código de JavaScript al que sustituyen. Ara es además la referencia determinista: da lo mismo en todas las plataformas, cosa que `Math.sin` y `DOMMatrix` de los navegadores no garantizan.
+Las pruebas exigen que den exactamente el mismo resultado que el código de JavaScript al que sustituyen. Rau es además la referencia determinista: da lo mismo en todas las plataformas, cosa que `Math.sin` y `DOMMatrix` de los navegadores no garantizan.
 
 Medido en un Snapdragon X Plus con Node 26 ([`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), metodología y cifras completas):
 
-| Qué | JavaScript / Águila | Ara | Ara es… |
+| Qué | JavaScript / Águila | Rau | Rau es… |
 |---|---|---|---|
 | Bandada de 300 pájaros (lógica de script) | 59–69 ms/fotograma | 0,27–0,28 ms | 209–260× más rápido |
 | Shooter con 300 drones (sobre todo llamadas al motor) | 0,25–0,29 ms | 0,19–0,22 ms | 1,2–1,5× |
@@ -213,13 +213,13 @@ Medido en un Snapdragon X Plus con Node 26 ([`docs/BENCHMARKS.md`](docs/BENCHMAR
 
 ### Sin Electron: el runtime nativo
 
-[`examples/native-2d/`](examples/native-2d/README.md) es un `.exe` de Windows hecho con Ara: ventana Win32, OpenGL y teclado. Corre el nivel de la plantilla **Plataformas** con:
+[`examples/native-2d/`](examples/native-2d/README.md) es un `.exe` de Windows hecho con Rau: ventana Win32, OpenGL y teclado. Corre el nivel de la plantilla **Plataformas** con:
 - la misma física que el motor;
 - los mismos scripts y Blueprints: el jugador, el enemigo que patrulla, las monedas, los pinchos y la meta.
 
 Una prueba compara ese `.exe` con Falcon paso a paso y exige el mismo resultado bit a bit. Un paso del nivel tarda 0,017 ms en el `.exe` y 0,060 ms en Falcon.
 
-![El nivel de plataformas corriendo en un ejecutable nativo de Ara](docs/img/nativo-2d.png)
+![El nivel de plataformas corriendo en un ejecutable nativo de Rau](docs/img/nativo-2d.png)
 
 Todavía no tiene sprites, texto, audio ni el resto de la API del motor. Es el primer corte de la [fase 4 de la hoja de ruta](docs/REWRITE_ROADMAP.md).
 
@@ -282,19 +282,19 @@ El gestor de proyectos incluye **Apoyar** con los niveles de Patreon. El pago se
 ## Estructura
 
 ```
-src/ara              Ara en Falcon: compilador (WebAssembly), API del motor (motor.ara) y puente con el juego
+src/rau              Rau en Falcon: compilador (WebAssembly), API del motor (motor.rau) y puente con el juego
 src/motor            Tipos de nodo, proyecto, plantillas, mundo 2D/3D, render, audio, entrada
-src/motor/ara        Núcleo del motor en Ara: física 2D, rayos y A* (→ nucleo.wasm)
-src/motor/ara-blueprints  Compilador de Blueprints en Ara (→ blueprints.wasm)
-src/motor/nativo     API del motor escrita en Ara para el runtime nativo
+src/motor/rau        Núcleo del motor en Rau: física 2D, rayos y A* (→ nucleo.wasm)
+src/motor/rau-blueprints  Compilador de Blueprints en Rau (→ blueprints.wasm)
+src/motor/nativo     API del motor escrita en Rau para el runtime nativo
 src/aguila           Águila: léxico, sintaxis, intérprete, analizador y biblioteca
 src/editor           Editor: estado, acciones, paneles, visores y disposiciones de cada modo
 src/gestor           Gestor de proyectos
 src/juego            Ventana de prueba y reproductor de juegos exportados
 src/principal        Proceso principal de Electron, preloads, protocolo falcon:// y exportador
-examples/native-2d   El nivel de plataformas en un .exe nativo de Ara
+examples/native-2d   El nivel de plataformas en un .exe nativo de Rau
 pruebas              Pruebas del motor sin ventana (npm test)
-herramientas         Empaquetado, iconos y compilación y medida del núcleo en Ara
+herramientas         Empaquetado, iconos y compilación y medida del núcleo en Rau
 docs                 Documentación (abajo)
 ```
 
@@ -304,23 +304,23 @@ docs                 Documentación (abajo)
 | --- | --- |
 | `proyecto.falcon` | Ajustes del proyecto (JSON) |
 | `*.fscn` | Escena: árbol de nodos con sus propiedades |
-| `*.bp` | Blueprint; al guardar se compila a `generado/<ruta>.ara` (una clase de Ara) |
-| `*.ara` | Script de Ara |
+| `*.bp` | Blueprint; al guardar se compila a `generado/<ruta>.rau` (una clase de Rau) |
+| `*.rau` | Script de Rau |
 | `*.agl` | Script de Águila |
 | `*.mat` | Material (grafo) o instancia de material |
 | `*.malla` | Malla: modelo o forma básica, materiales, colisión y física |
-| `.falcon/` | Ajustes de importación, sesión del editor y miniatura; en un juego exportado, los scripts de Ara compilados (`ara.wasm`, `ara.json`) |
+| `.falcon/` | Ajustes de importación, sesión del editor y miniatura; en un juego exportado, los scripts de Rau compilados (`rau.wasm`, `rau.json`) |
 
 ## Documentación
 
 | Documento | De qué trata |
 | --- | --- |
 | [REWRITE_ROADMAP](docs/REWRITE_ROADMAP.md) | Hoja de ruta de Falcon engine, estado real e informe de continuidad |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Procesos, motor, núcleo en Ara y capa de plataforma |
-| [ARA_INTEGRATION](docs/ARA_INTEGRATION.md) | Cómo entra Ara: scripts, Blueprints, núcleo, actualización y runtime nativo |
-| [BLUEPRINTS](docs/BLUEPRINTS.md) | Del grafo al código Ara |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Procesos, motor, núcleo en Rau y capa de plataforma |
+| [RAU_INTEGRATION](docs/RAU_INTEGRATION.md) | Cómo entra Rau: scripts, Blueprints, núcleo, actualización y runtime nativo |
+| [BLUEPRINTS](docs/BLUEPRINTS.md) | Del grafo al código Rau |
 | [GRAPHICS](docs/GRAPHICS.md) | Render 2D/3D y Lumbre, con lo comprobado en cada plataforma |
-| [MIGRATION](docs/MIGRATION.md) | Qué ha pasado de JavaScript a Ara y qué queda |
+| [MIGRATION](docs/MIGRATION.md) | Qué ha pasado de JavaScript a Rau y qué queda |
 | [TESTING](docs/TESTING.md) · [BENCHMARKS](docs/BENCHMARKS.md) | Pruebas y medidas reproducibles |
 | [PLATFORM_MATRIX](docs/PLATFORM_MATRIX.md) · [COMPATIBILITY](docs/COMPATIBILITY.md) | Plataformas comprobadas y compatibilidad de proyectos |
 | [SECURITY](docs/SECURITY.md) · [DEPENDENCIES](docs/DEPENDENCIES.md) | Auditoría de seguridad y dependencias |

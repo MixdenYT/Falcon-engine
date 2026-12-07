@@ -1,0 +1,38 @@
+// Compila el núcleo del motor escrito en Rau (src/motor/rau/*.rau) a src/motor/rau/nucleo.wasm.
+// Ese .wasm va en el repositorio: el motor lo carga sin necesitar el compilador (los juegos exportados no lo llevan).
+// Uso: node herramientas/compilar-nucleo-rau.mjs [--comprobar]
+import { readFile, writeFile, readdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import '../pruebas/dom.js';
+import { compiladorRau } from '../src/rau/puente.js';
+
+const carpeta = fileURLToPath(new URL('../src/motor/rau/', import.meta.url));
+const destino = carpeta + 'nucleo.wasm';
+
+export async function compilarNucleo() {
+  const { compilador } = await compiladorRau();
+  const nombres = (await readdir(carpeta)).filter((n) => n.endsWith('.rau')).sort();
+  // Sin CR: el .wasm no depende de cómo saque git los finales de línea (CRLF en Windows).
+  const archivos = await Promise.all(nombres.map(async (n) => [n, (await readFile(carpeta + n, 'utf8')).replace(/\r\n/g, '\n')]));
+  const r = compilador.compilar(archivos);
+  if (!r.ok) {
+    const e = r.errores[0];
+    throw new Error(`${e.archivo}:${e.linea}:${e.columna}: ${e.mensaje}${e.nota ? ` (${e.nota})` : ''}`);
+  }
+  return r.modulo;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const modulo = await compilarNucleo();
+  if (process.argv.includes('--comprobar')) {
+    const guardado = new Uint8Array(await readFile(destino).catch(() => new Uint8Array()));
+    if (Buffer.compare(Buffer.from(guardado), Buffer.from(modulo)) !== 0) {
+      console.error('src/motor/rau/nucleo.wasm no corresponde a los .rau: ejecuta node herramientas/compilar-nucleo-rau.mjs');
+      process.exit(1);
+    }
+    console.log('nucleo.wasm al día');
+  } else {
+    await writeFile(destino, modulo);
+    console.log(`nucleo.wasm: ${modulo.length} bytes`);
+  }
+}

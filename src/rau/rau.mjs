@@ -21,7 +21,7 @@
 /** Disposición de memoria que da por supuesta el compilador (`rau_wasm::DISPOSICION`). */
 const DISPOSICION = 4 | 8 << 8 | 12 << 16 | 8 << 24;
 
-// Lo que acepta `str::parse::<f64>` de Rust (sin espacios: el runtime ya los quita).
+// Lo que se acepta como decimal (sin espacios: el runtime ya los quita).
 const DECIMAL = /^[+-]?(?:inf|infinity|nan|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)$/i;
 /** Un decimal como lo escribe Rau (como `repr` de Python): `2.0`, `0.1`, `1e+16`, `1.5e-05`, `nan`, `inf`. */
 function decimalATexto(x) {
@@ -112,8 +112,14 @@ const globalesDe = (exportaciones) => {
  *   - `esperar(segundos)`: promesa que se resuelve cuando hay que seguir. Por defecto, tiempo real.
  *   - `sistema`: archivos y entrada, para el runtime de consola (`rau_runtime_sistema.wasm`): `leerArchivo(ruta)`
  *     (sus bytes, o null si no existe), `escribirArchivo(ruta, bytes, alFinal)`, `existeArchivo(ruta)` y
- *     `leerLinea()` (una línea de la entrada con su salto, como texto o bytes, o null si se acabó) y `argumentos`
- *     (la lista de textos que recibe el programa con `argumentos_del_programa()`; si no está, ninguno).
+ *     `leerLinea()` (una línea de la entrada con su salto, como texto o bytes, o null si se acabó), `leerEntrada(n)`
+ *     (hasta `n` bytes de la entrada, o null si se acabó) y `argumentos`
+ *     (la lista de textos que recibe el programa con `argumentos_del_programa()`; si no está, ninguno). Y, si se
+ *     quiere, `entorno()` (un objeto con las variables de entorno), `esperar(segundos)` (para el programa ese
+ *     tiempo) y `estadoDeArchivo(ruta)` (`{ tamano, modificado, esArchivo }`, o null si no existe) y
+ *     `ejecutar(programa, argumentos)` (lo ejecuta, espera y devuelve su código de salida, o null si no puede),
+ *     `crearCarpeta(ruta)`, `borrarArchivo(ruta)` y `listarCarpeta(ruta)` (los nombres; lanzan un error si no pueden), y `escribirError(bytes)` (la
+ *     salida de errores, para `imprimir_error`; si no está, va a la salida normal).
  *   - `anfitrion`: las externas, por su nombre de importación (`f`, `Tipo.m`, `Tipo.p`, `Tipo.p=`, `f#2`...),
  *     u otra función que recibe el objeto devuelto y devuelve esas externas.
  *   - `foto`: `true` para poder hacer fotos de la memoria (`rau.foto()` y `rau.restaurar(foto)`), o una foto ya
@@ -137,7 +143,7 @@ export async function cargar(programa, opciones = {}) {
   const delRuntime = {
     escribir: (p, n) => escribir(decodificador.decode(new Uint8Array(memoria.buffer, p, n), { stream: true })),
     ahora,
-    // El runtime «ligero» (ver rau_runtime/src/wasm.rs) deja a JavaScript lo que en Rust lleva tablas grandes:
+    // El runtime «ligero» deja a JavaScript lo que llevaría tablas grandes:
     // mayúsculas y minúsculas de Unicode (op 0 y 1) y el decimal `x` como texto (op 2). Devuelve `puntero << 32 | largo`.
     __rau_convertir: (op, p, n, x) => {
       const s = op === 2 ? decimalATexto(x) : textoDeMemoria(p, n);
@@ -147,7 +153,7 @@ export async function cargar(programa, opciones = {}) {
       new Uint8Array(memoria.buffer, destino, datos.length).set(datos);
       return (BigInt(destino) << 32n) | BigInt(datos.length);
     },
-    // Un decimal como lo lee Rust (`str::parse::<f64>`): 1 y el valor en `salida`, o 0 si el texto no es un decimal.
+    // Un decimal: 1 y el valor en `salida`, o 0 si el texto no es un decimal.
     __rau_a_decimal: (p, n, salida) => {
       const s = textoDeMemoria(p, n);
       if (!DECIMAL.test(s)) return 0;
@@ -157,7 +163,7 @@ export async function cargar(programa, opciones = {}) {
       return 1;
     },
   };
-  // El runtime de consola (característica `sistema`, ver rau_runtime/src/wasm.rs) pide aquí los archivos y la entrada.
+  // El runtime de consola (`runtime/runtime_sistema.rau`) pide aquí los archivos y la entrada.
   // Devuelve `puntero << 32 | largo` con los bytes leídos, 0 o 1, o todo unos si no se puede.
   const NO_SE_PUEDE = 0xffffffffffffffffn;
   delRuntime.__rau_sistema = (op, pRuta, nRuta, pDatos, nDatos) => {
@@ -179,8 +185,46 @@ export async function cargar(programa, opciones = {}) {
       }
       if (op === 3) return sistema.existeArchivo?.(ruta) ? 1n : 0n;
       if (op === 4) return devolver(sistema.leerLinea?.());
+      if (op === 12) return devolver(sistema.leerEntrada?.(nDatos >>> 0));
+      if (op === 14) {
+        if (!sistema.escribirError) return NO_SE_PUEDE;
+        sistema.escribirError(new Uint8Array(memoria.buffer, pDatos, nDatos).slice());
+        return 0n;
+      }
       // Cada argumento terminado en un 0 y, delante, el programa (vacío), como `/proc/self/cmdline`.
       if (op === 5) return devolver(['', ...(sistema.argumentos ?? [])].map((a) => a + '\0').join(''));
+      if (op === 6) return sistema.entorno ? devolver(Object.entries(sistema.entorno()).map(([k, v]) => `${k}=${v}\0`).join('')) : NO_SE_PUEDE;
+      if (op === 7) {
+        if (!sistema.esperar) return NO_SE_PUEDE;
+        sistema.esperar((pDatos >>> 0) + (nDatos >>> 0) / 1e9);
+        return 0n;
+      }
+      if (op === 9) {
+        if (!sistema.ejecutar) return NO_SE_PUEDE;
+        const datos = new Uint8Array(memoria.buffer, pDatos, nDatos);
+        const cuantos = new DataView(memoria.buffer, pDatos, 4).getUint32(0, true);
+        const textos = decodificadorRuntime.decode(datos.subarray(8)).split('\0');
+        const codigo = sistema.ejecutar(ruta, textos.slice(1, cuantos));
+        return codigo == null ? NO_SE_PUEDE : BigInt(codigo);
+      }
+      if (op === 10) {
+        if (!sistema.crearCarpeta) return NO_SE_PUEDE;
+        sistema.crearCarpeta(ruta);
+        return 0n;
+      }
+      if (op === 11) {
+        if (!sistema.borrarArchivo) return NO_SE_PUEDE;
+        sistema.borrarArchivo(ruta);
+        return 0n;
+      }
+      if (op === 15) return sistema.listarCarpeta ? devolver(sistema.listarCarpeta(ruta).map((n) => n + '\0').join('')) : NO_SE_PUEDE;
+      if (op === 8) {
+        if (!sistema.estadoDeArchivo) return NO_SE_PUEDE;
+        const e = sistema.estadoDeArchivo(ruta);
+        if (!e) return -3n;
+        if (nDatos === 1) return BigInt(Math.floor(e.modificado));
+        return e.esArchivo ? BigInt(e.tamano) : -2n;
+      }
     } catch {
       // Un archivo que no se puede leer o escribir: el programa recibe el error de Rau.
     }
@@ -259,11 +303,14 @@ export async function cargar(programa, opciones = {}) {
   rau.error = () => {
     vistas();
     if (palabras[ctx >>> 2] === 0 && palabras[(ctx >>> 2) + 1] === 0) return null; // lo normal: sin error
+    // `salir(código)` deja 256 + código: el programa pidió terminar.
+    const codigo = palabras[ctx >>> 2] >>> 0;
+    const salir = palabras[(ctx >>> 2) + 1] === 0 && codigo >= 256 ? codigo - 256 : null;
     const largo = E.rau_wasm_mensaje(ctx);
     const mensaje = decodificar(E.rau_wasm_mensaje_puntero(), largo);
     vistas();
     const pos = new DataView(memoria.buffer).getBigUint64(ctx + 16, true);
-    return { mensaje, inicio: pos ? Number(pos >> 32n) : null, fin: pos ? Number(pos & 0xffffffffn) : null };
+    return { mensaje, salir, inicio: pos ? Number(pos >> 32n) : null, fin: pos ? Number(pos & 0xffffffffn) : null };
   };
   rau.limpiarError = () => E.rau_wasm_limpiar_error(ctx);
   rau.vivos = () => Number(E.rau_wasm_vivos());
@@ -433,7 +480,21 @@ export async function cargar(programa, opciones = {}) {
     else throw e;
     return undefined;
   };
-  rau.principal = async () => { await rau.llamar('principal', ctx); };
+  // El código suelto del programa, que empieza por dar su valor inicial a las `global`. Solo se ejecuta una vez.
+  let principalHecho = Boolean(foto && foto !== true);
+  rau.principal = async () => {
+    if (principalHecho) return;
+    principalHecho = true;
+    await rau.llamar('principal', ctx);
+  };
+  // Los scripts de un juego no tienen código suelto que el anfitrión vaya a ejecutar, pero sí pueden tener `global`:
+  // se inician ya, antes de que el anfitrión cree ningún objeto. Si alguna falla, queda en `rau.error()`.
+  if (rau.juego.clases.length > 0) await rau.principal();
+  /**
+   * Ejecuta el código del programa en el acto, sin promesa: para un programa que no usa `esperar` y que se ejecuta
+   * varias veces sobre la misma memoria (cada vez atiende un pedido), como el compilador de `compilador.mjs`.
+   */
+  rau.principalYa = () => { principalHecho = true; rau.llamar('principal', ctx); };
   return rau;
 }
 
@@ -453,6 +514,8 @@ const esNode = typeof process !== 'undefined' && process.versions?.node;
 if (esNode && import.meta.url === (await import('node:url')).pathToFileURL(process.argv[1] ?? '').href) {
   const { readFile } = await import('node:fs/promises');
   const fs = await import('node:fs');
+  const childProcess = await import('node:child_process');
+  const os = await import('node:os');
   const { dirname, join } = await import('node:path');
   const separador = process.argv.indexOf('--', 2);
   const [archivo, rutaRuntime] = process.argv.slice(2, separador < 0 ? undefined : separador);
@@ -474,31 +537,79 @@ if (esNode && import.meta.url === (await import('node:url')).pathToFileURL(proce
         entrada = entrada.subarray(linea.length);
         return linea;
       }
-      const trozo = Buffer.alloc(65536);
-      let n = 0;
-      try {
-        n = fs.readSync(0, trozo, 0, trozo.length, null);
-      } catch (e) {
-        if (e.code === 'EAGAIN') continue;
-        if (e.code !== 'EOF') throw e;
-      }
-      if (n === 0) acabada = true;
-      else entrada = Buffer.concat([entrada, trozo.subarray(0, n)]);
+      llenar();
     }
+  };
+  // Pide más entrada al sistema (lo que haya, esperando si aún no hay nada).
+  const llenar = () => {
+    const trozo = Buffer.alloc(65536);
+    let n = 0;
+    try {
+      n = fs.readSync(0, trozo, 0, trozo.length, null);
+    } catch (e) {
+      if (e.code === 'EAGAIN') return;
+      if (e.code !== 'EOF') throw e;
+    }
+    if (n === 0) acabada = true;
+    else entrada = Buffer.concat([entrada, trozo.subarray(0, n)]);
+  };
+  // Hasta `n` bytes de la entrada: los que haya ya, o los primeros que lleguen; null si se acabó.
+  const leerEntrada = (n) => {
+    while (entrada.length === 0 && !acabada) llenar();
+    if (entrada.length === 0) return null;
+    const trozo = entrada.subarray(0, Math.min(n, entrada.length));
+    entrada = entrada.subarray(trozo.length);
+    return trozo;
   };
   const sistema = {
     leerArchivo: (ruta) => fs.readFileSync(ruta),
     escribirArchivo: (ruta, bytes, alFinal) => (alFinal ? fs.appendFileSync : fs.writeFileSync)(ruta, bytes),
     existeArchivo: (ruta) => fs.statSync(ruta, { throwIfNoEntry: false })?.isFile() ?? false,
     leerLinea,
+    leerEntrada,
+    escribirError: (bytes) => fs.writeSync(2, bytes),
     argumentos,
+    entorno: () => process.env,
+    crearCarpeta: (ruta) => fs.mkdirSync(ruta, { recursive: true }),
+    borrarArchivo: (ruta) => fs.unlinkSync(ruta),
+    listarCarpeta: (ruta) => fs.readdirSync(ruta),
+    ejecutar: (programa, args) => {
+      const r = childProcess.spawnSync(programa, args, { stdio: 'inherit' });
+      if (r.error) return null;
+      return r.status ?? 128 + (os.constants.signals[r.signal] ?? 0);
+    },
+    esperar: (segundos) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, segundos * 1000),
+    estadoDeArchivo: (ruta) => {
+      const e = fs.statSync(ruta, { throwIfNoEntry: false });
+      return e ? { tamano: e.size, modificado: e.mtimeMs / 1000, esArchivo: e.isFile() } : null;
+    },
   };
   const r = await ejecutar(await readFile(archivo), { runtime, sistema, escribir: (t) => process.stdout.write(t) });
-  if (r.error) {
-    console.error(`error en ejecución: ${r.error.mensaje}` + (r.error.inicio != null ? ` (bytes ${r.error.inicio}..${r.error.fin} del código)` : ''));
+  if (r.error && r.error.salir != null) {
+    process.exitCode = r.error.salir; // `salir(código)`: no es un error
+  } else if (r.error) {
+    // Si el programa lleva la tabla de sus archivos (`rau wasm`), el mensaje ya dice el archivo, la línea y la columna.
+    const conLugar = r.error.mensaje.includes('\n  --> ');
+    let codigo = '';
+    const lugar = conLugar && /\n  --> (.*):(\d+):(\d+)$/.exec(r.error.mensaje);
+    if (lugar && r.error.inicio != null) {
+      // La línea subrayada, como en los ejecutables, si el archivo sigue ahí.
+      try {
+        const linea = fs.readFileSync(lugar[1], 'utf8').split('\n')[Number(lugar[2]) - 1]?.replace(/\r$/, '');
+        const columna = Number(lugar[3]);
+        if (linea != null && columna <= [...linea].length + 1) {
+          const margen = ' '.repeat(lugar[2].length);
+          // (Las posiciones del error cuentan bytes; las marcas, letras.)
+          const resto = new TextEncoder().encode([...linea].slice(columna - 1).join(''));
+          const marcas = Math.max(1, [...new TextDecoder().decode(resto.subarray(0, r.error.fin - r.error.inicio))].length);
+          codigo = `\n${margen} |\n${lugar[2]} | ${linea}\n${margen} | ${' '.repeat(columna - 1)}${'^'.repeat(marcas)} falló aquí`;
+        }
+      } catch { /* sin el archivo, basta con el lugar */ }
+    }
+    console.error(`error en ejecución: ${r.error.mensaje}${codigo}` + (r.error.inicio != null && !conLugar ? ` (bytes ${r.error.inicio}..${r.error.fin} del código)` : ''));
     process.exitCode = 1;
   } else if (r.vivos > 0) {
     // Lo que queda al terminar bien son datos que se apuntan en círculo (el conteo de referencias no los libera).
-    console.error(`aviso: al terminar quedaron ${r.vivos} objeto(s) sin liberar: datos que se apuntan en círculo (a través de listas)`);
+    console.error(`aviso: al terminar quedaron ${r.vivos} objeto(s) sin liberar (es un fallo de Rau, no de tu programa: avísanos)`);
   }
 }

@@ -7,6 +7,9 @@ Aquí van los cambios de la rama `motor-ara` respecto a `main` (`66fea90`, Falco
 
 ## [Sin publicar]
 
+### Corregido
+- **Actualizaciones**: si GitHub limita la consulta de versiones (60 por hora y dirección IP sin iniciar sesión), el gestor pregunta a `github.com` por la última versión estable en vez de mostrar «GitHub ha limitado la consulta». Las notas se leen de `notas/<tag>.md`.
+
 ## [1.6.0] — 2026-12-09
 
 Sale en el canal Estable. Notas para usuarios: `notas/v1.6.0.md`.

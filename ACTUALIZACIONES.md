@@ -37,6 +37,15 @@ español o inglés. Las categorías desconocidas siguen visibles en Otros cambio
 
 El ejemplo anterior es una plantilla, no notas de una versión publicada.
 
+## Consulta de versiones
+
+El gestor pide la lista de releases a `api.github.com`. Sin token, GitHub admite 60
+consultas por hora y dirección IP, y esa dirección puede ser compartida (CGNAT, VPN,
+oficinas). Si responde 403 o 429, el gestor pregunta a
+`github.com/<repo>/releases/latest`, que no tiene ese cupo, por la última versión
+estable, y lee sus notas de `notas/<tag>.md` en el tag. Por esa vía no se ven las
+versiones de Pruebas. Con `FALCON_UPDATE_TOKEN` no se usa esta alternativa.
+
 ## Paquetes compatibles con instalación automática
 
 Cada archivo publicado lleva la arquitectura explícita (`x86_64` o `arm64`):

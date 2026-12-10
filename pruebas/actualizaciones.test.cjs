@@ -24,6 +24,10 @@ function entorno(t, op = {}) {
     plataforma, arquitectura, entorno: { ...(op.instalable ? { APPIMAGE: '/test/Falcon.AppImage' } : {}), ...(op.token ? { FALCON_UPDATE_TOKEN: op.token } : {}) }, updater,
     net: { fetch: async (url, opciones) => {
       consultas.push({ url, opciones });
+      if (op.sinApi && !url.startsWith('https://api.github.com/')) {
+        if (url.endsWith('/releases/latest')) return op.sinApi.ultima ? { ok: true, status: 200, json: async () => ({ tag_name: op.sinApi.ultima }) } : { ok: false, status: 429 };
+        return op.sinApi.notas ? { ok: true, status: 200, text: async () => op.sinApi.notas } : { ok: false, status: 404 };
+      }
       if (op.errorHTTP) return { ok: false, status: op.errorHTTP };
       const pagina = Number(new URL(url).searchParams.get('page'));
       return { ok: true, json: async () => op.paginas ? op.paginas[pagina - 1] || [] : op.releases || [release('v1.2.0')] };
@@ -142,4 +146,23 @@ test('asset size comes from the installer of this platform and architecture, not
   const e = entorno(t, { arquitectura: 'arm64', releases: [release('v1.2.0', { assets: [
     { name: 'Falcon-Engine-1.2.0-linux-arm64.AppImage.blockmap', size: 1 }, { name: 'Falcon-Engine-1.2.0-windows-arm64.exe', size: 2 }, { name: 'Falcon-Engine-1.2.0-linux-arm64.AppImage', size: 3 }] })] });
   assert.equal((await e.llamar('comprobar', true)).release.tamano, 3);
+});
+test('API rate limit falls back to github.com for the latest stable release and its notes', async t => {
+  const e = entorno(t, { errorHTTP: 403, sinApi: { ultima: 'v1.2.0', notas: '## Added\n- Editor de materiales' } });
+  const s = await e.llamar('comprobar', true);
+  assert.equal(s.fase, 'disponible'); assert.equal(s.release.version, '1.2.0'); assert.equal(s.release.grupos.nuevo[0].texto, 'Editor de materiales');
+  assert.deepEqual(e.consultas.map(c => c.url).slice(1), ['https://github.com/MixdenYT/Falcon-engine/releases/latest', 'https://raw.githubusercontent.com/MixdenYT/Falcon-engine/v1.2.0/notas/v1.2.0.md']);
+  const sinNotas = entorno(t, { errorHTTP: 429, sinApi: { ultima: 'v1.2.0' } });
+  const n = await sinNotas.llamar('comprobar', true);
+  assert.equal(n.fase, 'disponible'); assert.equal(n.release.notas, '');
+  const alDia = await entorno(t, { errorHTTP: 403, sinApi: { ultima: 'v1.0.0' } }).llamar('comprobar', true);
+  assert.equal(alDia.fase, 'actualizada');
+  const instalable = entorno(t, { errorHTTP: 403, instalable: true, sinApi: { ultima: 'v1.2.0' } });
+  assert.equal((await instalable.llamar('comprobar', true)).fase, 'disponible');
+});
+test('rate limit with no fallback answer, or with a token, stays an error and never "up to date"', async t => {
+  const limitado = await entorno(t, { errorHTTP: 403, sinApi: {} }).llamar('comprobar', true);
+  assert.equal(limitado.fase, 'error'); assert.match(limitado.error, /limitado/);
+  const conToken = entorno(t, { errorHTTP: 403, token: 'secreto', sinApi: { ultima: 'v1.2.0' } });
+  assert.equal((await conToken.llamar('comprobar', true)).fase, 'error'); assert.equal(conToken.consultas.length, 1);
 });

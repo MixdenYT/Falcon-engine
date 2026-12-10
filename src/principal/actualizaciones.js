@@ -1,7 +1,7 @@
 // Standard electron-updater (NSIS / AppImage). No bundled GitHub credentials.
 const fs = require('node:fs');
 const path = require('node:path');
-const { versionNueva, notasTexto, agruparNotas, elegirRelease } = require('./notas-release');
+const { versionValida, versionNueva, notasTexto, agruparNotas, elegirRelease } = require('./notas-release');
 
 function repositorio(valor) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(valor || '')) throw new Error('Repositorio de actualizaciones no válido.');
@@ -50,6 +50,41 @@ function crearActualizaciones({ app, ipcMain, net, esGestor, publicar, plataform
     return { version: v, nombre: nombre || `Falcon engine ${v}`, fecha: fecha || null, tamano: Number.isFinite(tamano) ? tamano : null,
       notas: notasTexto(notas), grupos: agruparNotas(notas), url: `https://github.com/${repo.owner}/${repo.repo}/releases/tag/v${v}` };
   }
+  // Lista de releases por la API de GitHub. Sin token la API solo admite 60 consultas por hora y
+  // dirección IP (compartida en redes con CGNAT, VPN u oficinas): si la limita, se pregunta a
+  // github.com, que no tiene ese cupo, por la última versión estable.
+  async function publicadas() {
+    const releases = [];
+    // Paginate rather than relying on /latest's commit date ordering.
+    for (let pagina = 1; pagina <= 5; pagina++) {
+      const respuesta = await net.fetch(`https://api.github.com/repos/${repo.owner}/${repo.repo}/releases?per_page=100&page=${pagina}`, {
+        headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!token && (respuesta.status === 403 || respuesta.status === 429)) return ultimaEstable();
+      if (!respuesta.ok) throw Object.assign(new Error('GitHub HTTP ' + respuesta.status), { status: respuesta.status });
+      const lote = await respuesta.json();
+      if (!Array.isArray(lote)) throw new Error('Respuesta no válida');
+      releases.push(...lote);
+      if (lote.length < 100) break;
+      if (pagina === 5) throw new Error('Demasiadas releases para comprobarlas con seguridad');
+    }
+    return releases;
+  }
+  async function ultimaEstable() {
+    const base = `https://github.com/${repo.owner}/${repo.repo}/releases`;
+    const respuesta = await net.fetch(`${base}/latest`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20000) });
+    if (!respuesta.ok) throw Object.assign(new Error('GitHub HTTP ' + respuesta.status), { status: respuesta.status });
+    const tag = (await respuesta.json())?.tag_name;
+    if (!versionValida(tag)) throw new Error('Respuesta no válida');
+    // Las notas se publican desde notas/<tag>.md; si no se pueden leer, la ventana enlaza a GitHub.
+    let body = '';
+    try {
+      const notas = await net.fetch(`https://raw.githubusercontent.com/${repo.owner}/${repo.repo}/${encodeURIComponent(tag)}/notas/${encodeURIComponent(tag)}.md`, { signal: AbortSignal.timeout(20000) });
+      if (notas.ok) body = await notas.text();
+    } catch {}
+    return [{ tag_name: tag, name: null, body, published_at: null, assets: [] }];
+  }
   async function comprobar(manual = false) {
     if (tarea || ['descargando', 'descargada', 'instalando'].includes(estado.fase)) return estado;
     if (!manual && (!preferencias.avisar || Date.now() - ultimaComprobacion < 30 * 60 * 1000)) return estado;
@@ -57,20 +92,7 @@ function crearActualizaciones({ app, ipcMain, net, esGestor, publicar, plataform
     emitir({ fase: 'comprobando', error: null });
     tarea = (async () => {
       try {
-        const releases = [];
-        // Paginate rather than relying on /latest's commit date ordering.
-        for (let pagina = 1; pagina <= 5; pagina++) {
-          const respuesta = await net.fetch(`https://api.github.com/repos/${repo.owner}/${repo.repo}/releases?per_page=100&page=${pagina}`, {
-            headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-            signal: AbortSignal.timeout(20000),
-          });
-          if (!respuesta.ok) throw Object.assign(new Error('GitHub HTTP ' + respuesta.status), { status: respuesta.status });
-          const lote = await respuesta.json();
-          if (!Array.isArray(lote)) throw new Error('Respuesta no válida');
-          releases.push(...lote);
-          if (lote.length < 100) break;
-          if (pagina === 5) throw new Error('Demasiadas releases para comprobarlas con seguridad');
-        }
+        const releases = await publicadas();
         const r = elegirRelease(releases, version, preferencias.canal === 'pruebas');
         let release;
         if (r) {

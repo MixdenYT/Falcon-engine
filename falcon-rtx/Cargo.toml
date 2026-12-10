@@ -1,0 +1,26 @@
+[package]
+name = "falcon-rtx"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevy = { version = "0.20.1", features = ["bevy_solari", "free_camera"] }
+# Copia de bevy_framegen 0.1.1 con FSR 4 añadido (vendor/bevy_framegen/src/fsr/amd.rs).
+bevy_framegen = { path = "vendor/bevy_framegen", default-features = false, features = ["fsr"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[features]
+# DLSS necesita el DLSS SDK de NVIDIA (ver README). Sin esta función el visor reescala con FSR.
+dlss = ["bevy/dlss"]
+# FSR 4 con las DLL del FSR SDK 2.4 de AMD (ver README). Sin ellas, FSR 3.1.
+fsr4 = ["bevy_framegen/fsr4"]
+# Cargo.lock fija prettyplease 0.2.37: con la 0.3, bindgen (que usa DLSS) no compila. No hacer cargo update a ciegas.
+
+# Bevy va mucho más fluido en modo debug si sus dependencias se optimizan.
+[profile.dev.package."*"]
+opt-level = 1
+
+# Sin símbolos de depuración: el ejecutable va en el instalador (unos 110 MB en vez de 190).
+[profile.release]
+strip = true

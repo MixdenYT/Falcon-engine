@@ -63,6 +63,15 @@ export async function probar(escena) {
   if (sel) setTimeout(() => falcon.juego.enviar({ tipo: 'observar', nombre: sel.nombre }), 600);
 }
 
+// La escena en Falcon RTX: trazado de rayos con DLSS en las RTX, FSR 4 en las Radeon que lo tienen y FSR 3.1 en las demás.
+export async function verConRtx() {
+  await guardarTodo();
+  const rel = est.activo && est.activo.tipo === 'escena' ? est.activo.rel : est.proyecto.datos.escena_principal;
+  if (!rel) { avisar('Abre una escena 3D para verla con RTX.', 'aviso'); return; }
+  if (await falcon.juego.rtx({ escena: rel })) log(`Falcon RTX: abriendo ${rel} con trazado de rayos`, 'ok');
+  else avisar('No se pudo abrir Falcon RTX con esta escena.', 'error');
+}
+
 export function detener() { falcon.juego.enviar({ tipo: 'detener' }); }
 export function pausarJuego() { est.juego.pausado = !est.juego.pausado; falcon.juego.enviar({ tipo: 'pausa', valor: est.juego.pausado }); bus.emit('juego:estado', est.juego); }
 
@@ -70,6 +79,7 @@ export function pausarJuego() { est.juego.pausado = !est.juego.pausado; falcon.j
 export function escucharJuego() {
   falcon.juego.alInformar((m) => {
     switch (m.tipo) {
+      case 'rtx': log(m.texto, 'error'); avisar(m.texto, 'error'); break;
       case 'mostrar': log('Águila: ' + m.texto, 'juego', { canal: 'depurador' }); anotarEvento('juego:mostrar'); break;
       case 'error': {
         const e = m.error;

@@ -146,11 +146,16 @@ function pintarProbar() {
     <button class="btn principal" data-accion="probar" data-ayuda="Probar el juego (F5)">${icono('play', '', 13)}Probar</button>
     <button class="btn-icono" data-a="pausa" data-ayuda="Pausar (F7)" disabled>${icono('pausa', '', 15)}</button>
     <button class="btn-icono" data-a="stop" data-ayuda="Detener (F8)" disabled>${icono('stop', '', 13)}</button>
-    <button class="btn-icono" data-a="escena" data-ayuda="Probar la escena actual (F6)">${icono('pantalla', '', 16)}</button></div>`);
+    <button class="btn-icono" data-a="escena" data-ayuda="Probar la escena actual (F6)">${icono('pantalla', '', 16)}</button>
+    ${hayRtx() ? `<button class="btn-icono" data-a="rtx" data-ayuda="Ver con RTX: trazado de rayos, DLSS y FSR">${icono('rayos', '', 16)}</button>` : ''}</div>`);
   g.querySelector('[data-accion=probar]').onclick = () => A.probar();
+  g.querySelector('[data-a=rtx]')?.addEventListener('click', () => A.verConRtx());
   g.querySelector('[data-a=escena]').onclick = () => probarEscenaActual();
   z.append(g);
 }
+
+// Falcon RTX solo dibuja escenas 3D y no viene en todas las plataformas (ver BINARIO_RTX en main.js).
+const hayRtx = () => !!est.info?.rtx && est.proyecto?.datos.tipo === '3D';
 
 function probarEscenaActual() {
   const d = est.activo && est.activo.tipo === 'escena' ? est.activo : est.docs.find(x => x.tipo === 'escena');
@@ -292,6 +297,7 @@ function abrirMenu(b) {
     Depurar: [
       { texto: 'Probar', icono: 'play', atajo: 'F5', accion: () => A.probar() },
       { texto: 'Probar la escena actual', icono: 'pantalla', atajo: 'F6', accion: probarEscenaActual },
+      ...(hayRtx() ? [{ texto: 'Ver con RTX (trazado de rayos, DLSS y FSR)', icono: 'rayos', accion: () => A.verConRtx() }] : []),
       { texto: est.juego.pausado ? 'Seguir' : 'Pausar', icono: 'pausa', atajo: 'F7', desactivado: !est.juego.activo, accion: () => A.pausarJuego() },
       { texto: 'Detener', icono: 'stop', atajo: 'F8', desactivado: !est.juego.activo, accion: () => A.detener() },
       '-',

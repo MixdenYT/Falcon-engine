@@ -10,7 +10,9 @@ module.exports = {
   files: ['src/**/*', 'recursos/**/*', '!recursos/cqb/fragmentos/**/*', 'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md'],
   // electron-builder descarta carpetas «examples» de dependencias. Three.js usa
   // examples/jsm como biblioteca de ejecución (loaders, controles y posproceso).
-  extraResources: [{ from: 'node_modules/three/examples/jsm', to: 'app/node_modules/three/examples/jsm', filter: ['**/*'] }],
+  extraResources: [{ from: 'node_modules/three/examples/jsm', to: 'app/node_modules/three/examples/jsm', filter: ['**/*'] },
+    // Falcon RTX, si el workflow lo ha compilado para esta plataforma (falcon-rtx/dist).
+    ...(require('node:fs').existsSync('falcon-rtx/dist') ? [{ from: 'falcon-rtx/dist', to: 'falcon-rtx', filter: ['**/*'] }] : [])],
   afterPack: require('./herramientas/verificar-paquete.cjs'),
   extraFiles: [{ from: 'LICENSE', to: 'FALCON-LICENSE.txt' }, { from: 'THIRD_PARTY_NOTICES.md', to: 'FALCON-THIRD-PARTY-NOTICES.md' }],
   artifactName: 'Falcon-Engine-${version}-${os}-${arch}.${ext}',

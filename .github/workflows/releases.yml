@@ -51,6 +51,7 @@ jobs:
             /LICENSE
             /THIRD_PARTY_NOTICES.md
             /.gitattributes
+            /falcon-rtx/
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -63,8 +64,23 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run test:actualizaciones
+      # Falcon RTX (trazado de rayos, DLSS y FSR) solo se compila para x86_64; en arm64 el editor no ofrece el botón.
+      - if: matrix.plataforma == 'windows-x86_64' || matrix.plataforma == 'linux-x86_64'
+        uses: dtolnay/rust-toolchain@stable
+      - if: matrix.plataforma == 'windows-x86_64' || matrix.plataforma == 'linux-x86_64'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: falcon-rtx
+      - name: Compilar Falcon RTX
+        if: matrix.plataforma == 'windows-x86_64' || matrix.plataforma == 'linux-x86_64'
+        shell: bash
+        run: bash falcon-rtx/compilar-ci.sh
       - name: Compilar sin publicar
         run: npm run ${{ matrix.script }} -- --publish never
+      - name: Comprobar que Falcon RTX va en el paquete
+        if: matrix.plataforma == 'windows-x86_64' || matrix.plataforma == 'linux-x86_64'
+        shell: bash
+        run: ls dist-actualizaciones/*-unpacked/resources/falcon-rtx/falcon-rtx*
       - name: Instalar y probar todas las plantillas con Electron real
         run: node herramientas/probar-instalado.cjs
       - name: Conservar evidencias de las pruebas del instalador

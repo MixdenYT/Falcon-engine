@@ -3,6 +3,8 @@
 # NVIDIA DLSS (y del AMD FSR SDK en Windows) y sus licencias. electron-builder lo copia a
 # resources/falcon-rtx. Lo usa .github/workflows/releases.yml en Windows x86_64 y Linux x86_64.
 set -euo pipefail
+# En git-bash, MSYS convierte los argumentos que empiezan por / en rutas de Windows y rompe sparse-checkout.
+export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")"
 
 # Rust en Windows quiere rutas C:/...; git-bash da /c/...
@@ -39,6 +41,7 @@ case "$(uname -s)" in
     cp "$ffx/Kits/FidelityFX/docs/license.md" dist/licencias/AMD-FSR-SDK-licencia.md
     ;;
   Linux)
+    sudo apt-get update -q >/dev/null
     sudo apt-get install -y -q libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libvulkan-dev clang >/dev/null
     export VULKAN_SDK=/usr
     cargo build --release --locked --features dlss

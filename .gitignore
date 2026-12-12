@@ -7,3 +7,7 @@ recursos/cqb/modelos/personajes/*.glb
 examples/native-2d/build/
 pruebas/linea-base/salida/
 examples/native-rtx/build/
+
+# Falcon RTX: lo que compila cargo y lo que se empaqueta (lo genera el workflow de releases).
+falcon-rtx/target/
+falcon-rtx/dist/

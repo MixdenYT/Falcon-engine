@@ -1,7 +1,7 @@
 {
   "name": "falcon-engine",
   "productName": "Falcon Engine",
-  "version": "1.5.0",
+  "version": "1.6.2",
   "description": "Motor de videojuegos 2D y 3D con el lenguaje Rau",
   "main": "src/principal/main.js",
   "author": "Falcon Engine",

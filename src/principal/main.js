@@ -8,11 +8,15 @@ const fsp = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 const { exportarJuego, compilarNativo } = require('./exportar.js');
 const { crearActualizaciones } = require('./actualizaciones.js');
-const { rutaDeUrl, rutaReal, permitida, puedeBorrar, paginaDe, urlExterna, permisoWeb, datosSaneados } = require('./rutas.js');
+const { rutaDeUrl, rutaReal, permitida, puedeBorrar, paginaDe, urlExterna, permisoWeb, datosSaneados, dentroDe } = require('./rutas.js');
 
 const RAIZ_APP = path.resolve(__dirname, '..', '..');
 const ICONO = path.join(RAIZ_APP, 'recursos', 'icono.png');
 const VERSION = require(path.join(RAIZ_APP, 'package.json')).version;
+// Falcon RTX (falcon-rtx/): la escena 3D con trazado de rayos, DLSS y FSR. Lo compila el workflow de releases;
+// sin él (arm64, o sin compilar en desarrollo) el editor no ofrece el botón.
+const BINARIO_RTX = path.join(app.isPackaged ? path.join(process.resourcesPath, 'falcon-rtx') : path.join(RAIZ_APP, 'falcon-rtx', 'dist'),
+  process.platform === 'win32' ? 'falcon-rtx.exe' : 'falcon-rtx');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'falcon', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
@@ -206,12 +210,22 @@ ipcMain.on('ventana:tamano-contenido', (e, { ancho, alto } = {}) => {
   v.center();
 });
 
+// El juego 100 % Rau se compila con herramientas/rtx-nativo.mjs, examples/native-rtx y el compilador de Rau (mismo orden de búsqueda).
+// shortcut: el instalador aún no lleva el compilador de Rau ni examples/, así que la opción solo sale en el código fuente; empaquetarlos para ofrecerla a todos.
+const NATIVO_RAU = (() => {
+  if (!fs.existsSync(path.join(RAIZ_APP, 'herramientas', 'rtx-nativo.mjs')) || !fs.existsSync(path.join(RAIZ_APP, 'examples', 'native-rtx'))) return false;
+  return [process.env.RAU_DIR, path.resolve(RAIZ_APP, '../ara'), path.resolve(RAIZ_APP, '../ara-etapa5/ara')].some((d) => d && fs.existsSync(path.join(d, 'compilador', 'rau.rau'))
+    && [process.env.RAU, path.join(d, 'target', 'release', 'rau.exe'), path.join(d, 'target', 'x86_64-pc-windows-msvc', 'release', 'rau.exe')].some((x) => x && fs.existsSync(x)));
+})();
+
 // ---- IPC: aplicación ----
 ipcMain.handle('app:info', (e) => de(e, ...TODAS) && {
   version: VERSION, plataforma: process.platform, arquitectura: process.arch,
   electron: process.versions.electron, raizApp: RAIZ_APP,
   documentos: app.getPath('documents'), inicio: app.getPath('home'),
   usuario: require('node:os').userInfo().username,
+  rtx: fs.existsSync(BINARIO_RTX),
+  nativo: NATIVO_RAU,
 });
 // El juego solo necesita los ajustes, no la lista de proyectos recientes.
 ipcMain.handle('app:datos', (e) => {
@@ -454,6 +468,25 @@ ipcMain.handle('juego:probar-nativo', async (e, op = {}) => {
   } catch (err) {
     return { ok: false, error: String(err && err.message || err) };
   }
+});
+
+// Abre la escena en Falcon RTX, un programa aparte. Solo escenas .fscn del proyecto abierto en el editor.
+ipcMain.handle('juego:rtx', (e, op = {}) => {
+  const proyecto = de(e, 'editor') && permisos.get(e.sender.id)?.proyecto;
+  if (!proyecto || !fs.existsSync(BINARIO_RTX)) return false;
+  const escena = path.resolve(proyecto, String(op.escena || ''));
+  if (!/\.fscn$/i.test(escena) || !dentroDe(proyecto, escena) || !fs.existsSync(escena)) return false;
+  const editor = e.sender;
+  const hijo = require('node:child_process').spawn(BINARIO_RTX, [proyecto, escena], { cwd: path.dirname(BINARIO_RTX), windowsHide: false });
+  // Se guarda el final de lo que escribe para avisar en el editor si se cierra con error (sin Vulkan, escena 2D…).
+  let salida = '';
+  const guardar = (d) => { salida = (salida + d).slice(-2000); };
+  hijo.stdout.on('data', guardar);
+  hijo.stderr.on('data', guardar);
+  const avisar = (texto) => { if (!editor.isDestroyed()) editor.send('juego:de', { tipo: 'rtx', texto }); };
+  hijo.on('error', (err) => avisar('No se pudo abrir Falcon RTX: ' + err.message));
+  hijo.on('exit', (codigo) => { if (codigo) avisar(`Falcon RTX se cerró con un error (${codigo}): ` + salida.replace(/\x1b\[[0-9;]*m/g, '').trim().split('\n').slice(-3).join(' · ')); });
+  return true;
 });
 ipcMain.on('juego:a', (e, msg) => {
   if (!de(e, 'editor') || !msg) return;

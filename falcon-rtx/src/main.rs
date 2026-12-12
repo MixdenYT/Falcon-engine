@@ -7,6 +7,8 @@
 //! Uso: falcon-rtx <carpeta del proyecto> [escena.fscn]
 //! Cámara: clic izquierdo para mirar, WASD para moverse, Mayús para correr.
 
+// Sin ventana de consola al abrirlo desde el editor; los mensajes siguen llegando por stdout y stderr.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod enlace;
 
 use std::{collections::HashMap, f32::consts::PI, path::Path};

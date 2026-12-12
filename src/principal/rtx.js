@@ -8,7 +8,10 @@ const { spawn } = require('node:child_process');
 
 function ejecutable(raiz) {
   const nombre = process.platform === 'win32' ? 'falcon-rtx.exe' : 'falcon-rtx';
-  for (const c of [process.env.FALCON_RTX_EXE, path.join(raiz, 'falcon-rtx', 'bin', nombre)]) if (c && fs.existsSync(c)) return c;
+  // El instalador lo trae en resources/falcon-rtx (workflow de releases); en desarrollo, falcon-rtx/bin o falcon-rtx/dist.
+  const candidatos = [process.env.FALCON_RTX_EXE, process.resourcesPath && path.join(process.resourcesPath, 'falcon-rtx', nombre),
+    path.join(raiz, 'falcon-rtx', 'bin', nombre), path.join(raiz, 'falcon-rtx', 'dist', nombre)];
+  for (const c of candidatos) if (c && fs.existsSync(c)) return c;
   return null;
 }
 
@@ -26,7 +29,7 @@ function registrarRTX({ ipcMain, raiz, proyectoDe }) {
   ipcMain.handle('rtx:iniciar', (e, op = {}) => {
     const proyecto = proyectoDe(e), exe = ejecutable(raiz);
     if (!proyecto) return { ok: false, motivo: 'No hay ningún proyecto abierto.' };
-    if (!exe) return { ok: false, motivo: 'Falcon RTX no está instalado (falta falcon-rtx/bin).' };
+    if (!exe) return { ok: false, motivo: 'Falcon RTX no está instalado (falta el ejecutable falcon-rtx).' };
     const escena = String(op.escena || ''), abs = path.resolve(proyecto, escena);
     if (!/\.fscn$/i.test(escena) || !abs.startsWith(path.resolve(proyecto) + path.sep) || !fs.existsSync(abs)) return { ok: false, motivo: 'La escena no es un archivo .fscn del proyecto.' };
     const wc = e.sender, id = wc.id;

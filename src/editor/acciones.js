@@ -66,7 +66,7 @@ export async function probar(escena) {
 
 /** Si este proyecto se puede probar como juego 100 % Rau (el .exe nativo con trazado de rayos): 3D y en Windows x64. */
 export function puedeProbarNativo() {
-  return est.info?.plataforma === 'win32' && est.info?.arquitectura === 'x64' && est.proyecto?.datos.tipo === '3D';
+  return !!est.info?.nativo && est.info?.plataforma === 'win32' && est.info?.arquitectura === 'x64' && est.proyecto?.datos.tipo === '3D';
 }
 
 /** Compila el juego entero (también sus scripts y Blueprints) a un .exe con Rau y lo abre. Tarda unos segundos. */
@@ -88,6 +88,15 @@ export async function probarNativo() {
   log('▶ Juego 100 % Rau abierto en su propia ventana (WASD, Espacio, Mayús y E; clic atrapa el ratón)', 'ok', { canal: 'depurador' });
 }
 
+// La escena en Falcon RTX: trazado de rayos con DLSS en las RTX, FSR 4 en las Radeon que lo tienen y FSR 3.1 en las demás.
+export async function verConRtx() {
+  await guardarTodo();
+  const rel = est.activo && est.activo.tipo === 'escena' ? est.activo.rel : est.proyecto.datos.escena_principal;
+  if (!rel) { avisar('Abre una escena 3D para verla con RTX.', 'aviso'); return; }
+  if (await falcon.juego.rtx({ escena: rel })) log(`Falcon RTX: abriendo ${rel} con trazado de rayos`, 'ok');
+  else avisar('No se pudo abrir Falcon RTX con esta escena.', 'error');
+}
+
 export function detener() { falcon.juego.enviar({ tipo: 'detener' }); }
 export function pausarJuego() { est.juego.pausado = !est.juego.pausado; falcon.juego.enviar({ tipo: 'pausa', valor: est.juego.pausado }); bus.emit('juego:estado', est.juego); }
 
@@ -103,6 +112,7 @@ export function escucharJuego() {
         else for (const l of ['El juego 100 % Rau se ha cerrado con un error:', ...lineas.slice(-6)]) log(l, 'error', { canal: 'depurador' });
         break;
       }
+      case 'rtx': log(m.texto, 'error'); avisar(m.texto, 'error'); break;
       case 'error': {
         const e = m.error;
         log(`${e.archivo ? e.archivo + (e.linea ? ` · línea ${e.linea}` : '') + ': ' : ''}${e.mensaje}`, 'error', { canal: 'depurador', archivo: e.archivo, linea: e.linea });
@@ -456,7 +466,7 @@ export async function dialogoExportar() {
     { id: 'linux-arm64', nombre: 'Linux arm64', desc: 'Portátiles ARM, consolas portátiles, Raspberry Pi' },
   ];
   // El juego entero en Rau (sin Electron), con trazado de rayos: de momento, juegos 3D y desde Windows.
-  if (info.plataforma === 'win32' && p.datos.tipo === '3D') {
+  if (info.nativo && info.plataforma === 'win32' && p.datos.tipo === '3D') {
     plats.push({ id: 'win32-x64-rau', nombre: 'Windows x86_64 · 100 % Rau (beta)', desc: 'Un .exe nativo hecho solo con Rau, sin Electron y con trazado de rayos. Pesa unos 2 MB, pero necesita una gráfica con RTX. Aún no tiene animaciones ni partículas', sinDescarga: true });
   }
   const elegidas = new Set([plats.some(x => x.id === nativa) ? nativa : 'win32-x64']);

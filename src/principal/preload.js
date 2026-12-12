@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld('falcon', {
   juego: {
     probar: (op) => ipcRenderer.invoke('juego:probar', op),
     probarNativo: (op) => ipcRenderer.invoke('juego:probar-nativo', op),   // el .exe 100 % Rau
+    rtx: (op) => ipcRenderer.invoke('juego:rtx', op),        // la escena en Falcon RTX
     enviar: (msg) => ipcRenderer.send('juego:a', msg),       // editor → juego
     alRecibir: escuchar('juego:a'),                           // en el juego
     informar: (msg) => ipcRenderer.send('juego:de', msg),     // juego → editor

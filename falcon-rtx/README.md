@@ -28,6 +28,12 @@ Cámara: clic izquierdo para mirar, WASD para moverse, Mayús para correr.
 
 Aún **no**: la generación de fotogramas de FSR 3 (bevy_framegen la trae: un componente `FrameGeneration` en la cámara), huecos (CSG), archivos `.malla` y `.mat` (salen con el color del nodo), el ondulado del terreno y los modelos riggeados de personaje. Están marcados con `shortcut:` en `src/main.rs`.
 
+## En Falcon Engine
+
+Desde la 1.6.1, los instaladores de Windows x86_64 y Linux x86_64 lo traen ya compilado (con DLSS, y FSR 4 en Windows) en `resources/falcon-rtx`. En el editor, en una escena 3D, el botón del rayo junto a «Probar» (o Depurar → Ver con RTX) abre la escena aquí. Lo compila `compilar-ci.sh` desde `.github/workflows/releases.yml`; en arm64 no se compila y el botón no aparece.
+
+Para probarlo con `npm start`, compila con `bash compilar-ci.sh` (o copia el ejecutable a `falcon-rtx/dist/`).
+
 ## Compilar en Windows
 
 Hace falta [Rust](https://rustup.rs) 1.97.1 o posterior.

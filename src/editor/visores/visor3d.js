@@ -535,6 +535,9 @@ export async function crearVisor3D(contenedor, op = {}) {
   ro.observe(lienzo);
   function bucle(t) {
     if (!vivo) return;
+    // Mientras se juega, el visor dibuja ~4 veces por segundo: la ventana del juego usa la misma GPU
+    // (con SwiftShader, la misma CPU) y con iluminación global el editor le quitaba casi todo el tiempo.
+    if (est.juego.activo && t - ultimo < 250) { requestAnimationFrame(bucle); return; }
     const dt = Math.min(0.05, (t - ultimo) / 1000);
     ultimo = t;
     cuadrosMuestra++;

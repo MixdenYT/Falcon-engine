@@ -1,0 +1,42 @@
+# Las acciones del juego nativo (examples/native-rtx/entrada.rau): de los códigos de tecla del proyecto a los de
+# Windows, y los botones y ejes del mando con la distribución estándar de la Gamepad API.
+importar entrada
+
+fallos = 0
+
+func comprobar(que: texto, bien: booleano) -> entero:
+    si bien:
+        devolver 0
+    imprimir("MAL: " + que)
+    devolver 1
+
+fallos += comprobar("KeyW", vk_de_codigo("KeyW") == 87)
+fallos += comprobar("KeyA", vk_de_codigo("KeyA") == 65)
+fallos += comprobar("Digit3", vk_de_codigo("Digit3") == 51)
+fallos += comprobar("Numpad7", vk_de_codigo("Numpad7") == 103)
+fallos += comprobar("F1", vk_de_codigo("F1") == 112)
+fallos += comprobar("F12", vk_de_codigo("F12") == 123)
+fallos += comprobar("Space", vk_de_codigo("Space") == 32)
+fallos += comprobar("ArrowUp", vk_de_codigo("ArrowUp") == 38)
+fallos += comprobar("ShiftLeft", vk_de_codigo("ShiftLeft") == 160)
+fallos += comprobar("Raton0", vk_de_codigo("Raton0") == 1)
+fallos += comprobar("desconocida", vk_de_codigo("Lupa") == 0)
+
+# A (b0) y X (b2) pulsados: XINPUT_GAMEPAD_A = 0x1000, X = 0x4000; la cruceta arriba (b12) es 0x0001.
+botones = 4096 + 16384 + 1
+fallos += comprobar("b0 = A", boton_mando(0, botones, 0, 0))
+fallos += comprobar("b1 = B suelto", no boton_mando(1, botones, 0, 0))
+fallos += comprobar("b2 = X", boton_mando(2, botones, 0, 0))
+fallos += comprobar("b12 = cruceta arriba", boton_mando(12, botones, 0, 0))
+fallos += comprobar("b7 = gatillo derecho", boton_mando(7, 0, 0, 200) y no boton_mando(6, 0, 0, 200))
+fallos += comprobar("valor de b0", valor_mando("b0", botones, 0, 0, [0.0, 0.0, 0.0, 0.0]) == 1.0)
+
+# El stick izquierdo hacia arriba del todo (eje1 = −1 en la Gamepad API): «eje1-» vale 1 y «eje1+» 0; a medias, poco.
+ejes = [0.0, -1.0, 0.0, 0.0]
+fallos += comprobar("eje1- arriba", valor_mando("eje1-", 0, 0, 0, ejes) == 1.0)
+fallos += comprobar("eje1+ arriba", valor_mando("eje1+", 0, 0, 0, ejes) == 0.0)
+fallos += comprobar("zona muerta", valor_mando("eje0+", 0, 0, 0, [0.2, 0.0, 0.0, 0.0]) == 0.0)
+fallos += comprobar("a medias", valor_mando("eje0+", 0, 0, 0, [0.55, 0.0, 0.0, 0.0]) > 0.49)
+
+si fallos == 0:
+    imprimir("todo bien")

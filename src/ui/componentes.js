@@ -83,7 +83,10 @@ export function menuBajo(boton, items, op = {}) {
 export function dialogo({ titulo, sub, contenido, botones = [{ texto: 'Aceptar', tipo: 'principal', valor: true }], ancho, alAbrir, cerrable = true }) {
   return new Promise((resolver) => {
     const fondo = el('<div class="fondo-dialogo"></div>');
-    const d = el(`<div class="dialogo" role="dialog">${titulo ? `<h2>${esc(titulo)}</h2>` : ''}${sub ? `<p class="sub">${esc(sub)}</p>` : ''}<div class="cuerpo"></div><div class="acciones"></div></div>`);
+    const id = 'dlg' + Math.random().toString(36).slice(2, 8);
+    const d = el(`<div class="dialogo" role="dialog" aria-modal="true" ${titulo ? `aria-labelledby="${id}"` : ''}>${titulo ? `<h2 id="${id}">${esc(titulo)}</h2>` : ''}${sub ? `<p class="sub">${esc(sub)}</p>` : ''}<div class="cuerpo"></div><div class="acciones"></div></div>`);
+    // Al cerrar, el foco vuelve a donde estaba (el botón que abrió el diálogo).
+    const antes = document.activeElement;
     if (ancho) d.style.width = `min(${ancho}px, calc(100vw - 48px))`;
     const cuerpo = d.querySelector('.cuerpo');
     if (typeof contenido === 'string') cuerpo.innerHTML = contenido;
@@ -95,6 +98,7 @@ export function dialogo({ titulo, sub, contenido, botones = [{ texto: 'Aceptar',
       terminado = true;
       document.removeEventListener('keydown', tecla, true);
       fondo.remove();
+      if (antes && document.body.contains(antes)) antes.focus?.();
       resolver(v);
     };
     for (const b of botones) {
@@ -110,6 +114,14 @@ export function dialogo({ titulo, sub, contenido, botones = [{ texto: 'Aceptar',
     }
     const tecla = (e) => {
       if (e.key === 'Escape' && cerrable) { e.preventDefault(); e.stopPropagation(); cerrar(null); }
+      // Tab no sale del diálogo mientras está abierto.
+      if (e.key === 'Tab') {
+        const f = [...d.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && x.offsetParent);
+        if (!f.length) return;
+        if (!d.contains(document.activeElement)) { e.preventDefault(); f[0].focus(); }
+        else if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
       if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && !e.target.closest('.no-enter')) {
         const p = acciones.querySelector('.btn.principal');
         if (p) { e.preventDefault(); p.click(); }
@@ -119,8 +131,10 @@ export function dialogo({ titulo, sub, contenido, botones = [{ texto: 'Aceptar',
     fondo.addEventListener('mousedown', (e) => { if (e.target === fondo && cerrable) cerrar(null); });
     fondo.append(d);
     document.body.append(fondo);
+    // El foco entra en el diálogo: en el primer campo o, si no hay, en el botón principal.
     const primero = d.querySelector('input, select, textarea');
     if (primero) setTimeout(() => { primero.focus(); primero.select && primero.select(); });
+    else setTimeout(() => (acciones.querySelector('.btn.principal') || acciones.querySelector('.btn'))?.focus());
     alAbrir && alAbrir(d, cerrar);
   });
 }
@@ -155,7 +169,8 @@ export async function confirmar({ titulo, mensaje, aceptar = 'Aceptar', cancelar
 // ---- Avisos ----
 let contAvisos = null;
 export function avisar(texto, tipo = 'ok', ms = 3200) {
-  if (!contAvisos) { contAvisos = el('<div class="avisos"></div>'); document.body.append(contAvisos); }
+  // Los lectores de pantalla leen los avisos sin que el foco se mueva.
+  if (!contAvisos) { contAvisos = el('<div class="avisos" role="status" aria-live="polite"></div>'); document.body.append(contAvisos); }
   const ic = tipo === 'error' ? 'alerta' : tipo === 'aviso' ? 'info' : 'check';
   const a = el(`<div class="aviso-flotante ${tipo}">${icono(ic, '', 18)}<div>${esc(texto)}</div></div>`);
   contAvisos.append(a);
@@ -165,23 +180,41 @@ export function avisar(texto, tipo = 'ok', ms = 3200) {
 // ---- Globos de ayuda: cualquier elemento con data-ayuda="texto" ----
 let globo = null, tGlobo = 0;
 export function activarGlobos() {
-  document.addEventListener('mouseover', (e) => {
-    const t = e.target.closest && e.target.closest('[data-ayuda]');
-    clearTimeout(tGlobo);
-    if (globo) { globo.remove(); globo = null; }
+  const quitar = () => { clearTimeout(tGlobo); if (globo) { globo.remove(); globo = null; } };
+  const mostrar = (t, espera) => {
+    quitar();
     if (!t) return;
     tGlobo = setTimeout(() => {
       if (!document.body.contains(t)) return;
-      globo = el(`<div class="globo-ayuda">${esc(t.dataset.ayuda)}</div>`);
+      globo = el(`<div class="globo-ayuda" role="tooltip">${esc(t.dataset.ayuda)}</div>`);
       document.body.append(globo);
       const r = t.getBoundingClientRect(), g = globo.getBoundingClientRect();
       let x = r.left + r.width / 2 - g.width / 2, y = r.bottom + 6;
       if (y + g.height > innerHeight - 4) y = r.top - g.height - 6;
       globo.style.left = Math.max(4, Math.min(x, innerWidth - g.width - 4)) + 'px';
       globo.style.top = y + 'px';
-    }, 450);
-  });
-  document.addEventListener('mousedown', () => { clearTimeout(tGlobo); if (globo) { globo.remove(); globo = null; } });
+    }, espera);
+  };
+  document.addEventListener('mouseover', (e) => mostrar(e.target.closest && e.target.closest('[data-ayuda]'), 450));
+  // Con el teclado también: al llegar con Tab a un botón se ve qué hace.
+  document.addEventListener('focusin', (e) => { if (e.target.matches?.(':focus-visible')) mostrar(e.target.closest('[data-ayuda]'), 200); });
+  document.addEventListener('focusout', quitar);
+  document.addEventListener('mousedown', quitar);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') quitar(); });
+  nombrarBotones(document.body);
+  new MutationObserver((cambios) => { for (const c of cambios) for (const n of c.addedNodes) if (n.nodeType === 1) nombrarBotones(n); })
+    .observe(document.body, { childList: true, subtree: true });
+}
+
+// Un botón que solo tiene un icono no dice nada a un lector de pantalla: su texto de ayuda pasa a ser su nombre.
+// Si ya tiene texto, la ayuda queda como descripción.
+function nombrarBotones(raiz) {
+  const lista = raiz.matches?.('[data-ayuda]') ? [raiz, ...raiz.querySelectorAll('[data-ayuda]')] : raiz.querySelectorAll('[data-ayuda]');
+  for (const b of lista) {
+    if (b.hasAttribute('aria-label') || b.hasAttribute('aria-description')) continue;
+    if (b.textContent.trim()) b.setAttribute('aria-description', b.dataset.ayuda);
+    else b.setAttribute('aria-label', b.dataset.ayuda);
+  }
 }
 
 // ---- Barra de título con controles de ventana ----

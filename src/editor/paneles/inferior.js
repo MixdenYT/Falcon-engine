@@ -7,7 +7,7 @@ import { crearInterprete, aTexto } from '../../aguila/index.js';
 
 let erroresJuego = 0;
 
-const TITULOS = { salida: 'Salida', depurador: 'Depurador', rendimiento: 'Rendimiento', aguila: 'Águila', animacion: 'Animación', audio: 'Audio' };
+const TITULOS = { salida: 'Salida', depurador: 'Depurador', rendimiento: 'Rendimiento', aguila: 'Consola', animacion: 'Animación', audio: 'Audio' };
 let interpConsola = null;
 const historialConsola = [];
 
@@ -131,11 +131,11 @@ export function crearInferior(contenedor, op = {}) {
 
   function pintarConsola(c) {
     const lista = el('<div class="registro desplazable"></div>');
-    const entrada = el(`<div class="consola-entrada"><span class="prompt">›</span><input placeholder="Escribe Águila y pulsa Intro · por ejemplo  2 + 2  o  mostrar(&quot;hola&quot;)" spellcheck="false"></div>`);
+    const entrada = el(`<div class="consola-entrada"><span class="prompt">›</span><input placeholder="Escribe una cuenta o una orden y pulsa Intro · por ejemplo  2 + 2  o  mostrar(&quot;hola&quot;)" aria-label="Consola: escribe una cuenta o una orden" spellcheck="false"></div>`);
     c.append(lista, entrada);
     const input = entrada.querySelector('input');
     const escribir = (t, tipo = '') => { lista.append(el(`<div class="linea ${tipo}"><span class="txt">${esc(t)}</span></div>`)); lista.scrollTop = lista.scrollHeight; };
-    escribir(est.juego.activo ? 'Conectado al juego: lo que escribas se ejecuta en el nodo observado.' : 'Consola de Águila. Con el juego en marcha, se ejecuta dentro del juego.', 'ok');
+    escribir(est.juego.activo ? 'Conectado al juego: lo que escribas se ejecuta en el nodo observado.' : 'Consola: prueba cuentas y órdenes al momento. Con el juego en marcha, se ejecutan dentro del juego.', 'ok');
     let idx = historialConsola.length;
     let espera = new Map();
     limpiezas.push(bus.on('juego:resultado', (m) => {

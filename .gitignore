@@ -6,3 +6,4 @@ recursos/cqb/modelos/personajes/*.glb
 
 examples/native-2d/build/
 pruebas/linea-base/salida/
+examples/native-rtx/build/

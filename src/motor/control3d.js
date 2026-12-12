@@ -61,7 +61,8 @@ export class Controles3D {
     this.mostrarCuerpo();
   }
 
-  get capturado() { return !!this.lienzo && document.pointerLockElement === this.lienzo; }
+  // `capturaExterna`: el ratón lo atrapa la ventana de Falcon RTX y llega por el enlace (rtx.js).
+  get capturado() { return !!this.capturaExterna || (!!this.lienzo && document.pointerLockElement === this.lienzo); }
   get primeraPersona() { return !!this.jugador && this.jugador.props.controles === 'primera_persona'; }
 
   buscarJugador(nodos) {

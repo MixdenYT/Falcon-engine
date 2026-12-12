@@ -1,0 +1,83 @@
+# Pruebas de src/motor/rau/vehiculo3d.rau (las ejecuta pruebas/rigidos3d.test.js, con los módulos copiados al lado).
+importar rigidos3d
+importar vehiculo3d
+
+global fallos = 0
+
+func comprobar(que: texto, bien: booleano):
+    si bien:
+        imprimir("ok", que)
+    sino:
+        fallos += 1
+        imprimir("MAL", que)
+
+func pista() -> Rigidos3D:
+    m = Rigidos3D()
+    m.gravedad = -9.81
+    m.caja(0.0, -0.5, 0.0, 500.0, 0.5, 500.0, 0.0)
+    devolver m
+
+func segundos(coche: Vehiculo3D, m: Rigidos3D, t: decimal):
+    para k en rango(entero(t * 60)):
+        coche.avanzar(m, 1.0 / 60.0)
+
+func derecho(m: Rigidos3D, c: entero) -> decimal:
+    devolver m.r[9 * c + 4]
+
+# Se posa sobre sus cuatro ruedas, con los muelles cargados con su peso, y se queda quieto.
+m = pista()
+coche = Vehiculo3D(m, 0.0, 1.0, 0.0, 1200.0)
+segundos(coche, m, 3.0)
+c = coche.chasis
+apoyadas = coche.en_suelo[0] y coche.en_suelo[1] y coche.en_suelo[2] y coche.en_suelo[3]
+comprobar("se posa en sus cuatro ruedas (altura {m.py[c]}, muelle {coche.compresion[0]})", apoyadas y abs(coche.compresion[0] - 0.12) < 0.02 y abs(m.py[c] - 0.76) < 0.04)
+comprobar("y se queda quieto ({coche.velocidad(m)} km/h)", abs(coche.velocidad(m)) < 0.5 y abs(m.px[c]) < 0.05)
+
+# A fondo: acelera hacia delante (−z), cambia de marcha y no se levanta.
+coche.acelerador = 1.0
+segundos(coche, m, 6.0)
+rapido = coche.velocidad(m)
+comprobar("a fondo 6 s llega a {rapido} km/h en marcha {coche.marcha + 1}", rapido > 60.0 y rapido < 220.0 y coche.marcha >= 1 y m.pz[c] < -30.0)
+comprobar("sin torcerse ni levantarse (x {m.px[c]})", abs(m.px[c]) < 0.5 y derecho(m, c) > 0.99)
+
+# Frenando a fondo se para, y más pronto que soltando el acelerador.
+coche.acelerador = 0.0
+coche.freno = 1.0
+z_al_frenar = m.pz[c]
+segundos(coche, m, 6.0)
+frenada = z_al_frenar - m.pz[c]
+comprobar("frena de {rapido} km/h a {coche.velocidad(m)} en {frenada} m", abs(coche.velocidad(m)) < 1.0 y frenada > 10.0 y frenada < 150.0)
+
+# Con el volante a la derecha gira a la derecha, sin volcar.
+m = pista()
+coche = Vehiculo3D(m, 0.0, 1.0, 0.0, 1200.0)
+c = coche.chasis
+segundos(coche, m, 1.5)
+coche.acelerador = 0.5
+segundos(coche, m, 3.0)
+coche.volante = 0.4
+segundos(coche, m, 3.0)
+comprobar("gira a la derecha (x {m.px[c]}) sin volcar ({derecho(m, c)})", m.px[c] > 3.0 y derecho(m, c) > 0.9)
+
+# El freno de mano bloquea las ruedas de atrás: patinan.
+coche.volante = 0.0
+coche.acelerador = 0.0
+coche.freno_mano = 1.0
+segundos(coche, m, 0.3)
+comprobar("el freno de mano bloquea las traseras (giro {coche.giro[2]}, patinaje {coche.patina[2]})", coche.giro[2] == 0.0 y coche.patina[2] > 0.5 y coche.giro[0] != 0.0)
+
+# Mismo arranque, mismo resultado, bit a bit.
+func vuelta() -> decimal:
+    w = pista()
+    v = Vehiculo3D(w, 0.0, 1.0, 0.0, 1200.0)
+    v.acelerador = 0.8
+    v.volante = -0.3
+    segundos(v, w, 4.0)
+    devolver w.px[v.chasis] + w.pz[v.chasis] * 3.0 + v.giro[1]
+comprobar("es determinista", vuelta() == vuelta())
+
+si fallos == 0:
+    imprimir("todo bien")
+sino:
+    imprimir("{fallos} comprobaciones mal")
+    salir(1)

@@ -18,7 +18,7 @@
   --borde-suave: #1A201C;
   --texto: #E7EDE9;
   --texto-2: #A9B5AE;
-  --texto-3: #6E7A73;
+  --texto-3: #808C85;   /* 4,5:1 o más sobre todos los paneles (antes #6E7A73: 3,7:1) */
   --verde: #3DDC84;
   --verde-oscuro: #0E2A1A;
   --verde-tenue: rgba(61, 220, 132, .12);
@@ -150,15 +150,15 @@ textarea.campo { height: auto; padding: 8px 11px; resize: vertical; line-height:
 .buscador .campo { padding-left: 34px; background: var(--panel); }
 
 /* Campo con prefijo de eje (X Y Z) */
-.vector { display: flex; gap: 6px; min-width: 0; }
+.vector { display: flex; gap: 5px; min-width: 0; }
 .eje {
   flex: 1; display: flex; align-items: center; min-width: 0; height: 34px; border-radius: var(--r-campo);
-  background: var(--fondo); border: 1px solid var(--borde); padding-left: 9px;
+  background: var(--fondo); border: 1px solid var(--borde); padding-left: 6px;
 }
 .eje:focus-within { border-color: var(--verde); }
-.eje b { font-size: 11px; font-weight: 800; width: 10px; flex: none; }
+.eje b { font-size: 12px; font-weight: 800; width: 9px; flex: none; }
 .eje b.x { color: var(--eje-x); } .eje b.y { color: var(--eje-y); } .eje b.z { color: var(--eje-z); }
-.eje input { flex: 1; min-width: 0; width: 100%; height: 100%; border: 0; outline: none; background: none; padding: 0 4px 0 5px; font-size: 14px; }
+.eje input { flex: 1; min-width: 0; width: 100%; height: 100%; border: 0; outline: none; background: none; padding: 0 2px 0 4px; font-size: 14px; font-variant-numeric: tabular-nums; }
 
 /* ---------- Interruptor ---------- */
 .interruptor { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; color: var(--texto-2); font-size: 14px; }
@@ -192,7 +192,7 @@ textarea.campo { height: auto; padding: 8px 11px; resize: vertical; line-height:
 }
 .pestanas > button:hover { color: var(--texto); }
 .pestanas > button.activo { background: var(--panel-elevado); color: var(--texto); font-weight: 700; }
-.insignia { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--error-tenue); color: var(--error); font-size: 11px; font-weight: 800; display: inline-grid; place-items: center; }
+.insignia { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--error-tenue); color: var(--error); font-size: 12px; font-weight: 800; display: inline-grid; place-items: center; }
 .insignia.verde { background: var(--verde-tenue); color: var(--verde); }
 
 /* ---------- Chips ---------- */
@@ -226,7 +226,7 @@ textarea.campo { height: auto; padding: 8px 11px; resize: vertical; line-height:
 .menu-flotante .opcion .atajo { margin-left: auto; padding-left: 24px; color: var(--texto-3); font-size: 12px; font-family: var(--mono); }
 .menu-flotante .opcion .marca { width: 16px; color: var(--verde); }
 .menu-flotante .linea { height: 1px; background: var(--borde); margin: 5px 4px; }
-.menu-flotante .cabecera { padding: 8px 10px 4px; font-size: 11px; font-weight: 800; color: var(--texto-3); letter-spacing: .08em; text-transform: uppercase; }
+.menu-flotante .cabecera { padding: 8px 10px 4px; font-size: 12px; font-weight: 800; color: var(--texto-3); letter-spacing: .08em; text-transform: uppercase; }
 @keyframes aparecer { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 
 /* ---------- Diálogos ---------- */
@@ -266,6 +266,40 @@ textarea.campo { height: auto; padding: 8px 11px; resize: vertical; line-height:
 .fila-flex { display: flex; align-items: center; gap: 10px; }
 .crece { flex: 1; min-width: 0; }
 .vacio-texto { color: var(--texto-3); font-size: 13px; padding: 14px; text-align: center; }
-.kbd { font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius: 5px; background: var(--panel-elevado); border: 1px solid var(--borde); color: var(--texto-2); }
+.kbd { font-family: var(--mono); font-size: 12px; padding: 2px 6px; border-radius: 5px; background: var(--panel-elevado); border: 1px solid var(--borde); color: var(--texto-2); }
 .cargando { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--borde); border-top-color: var(--verde); animation: girar .8s linear infinite; }
 @keyframes girar { to { transform: rotate(360deg); } }
+
+/* ---------- Accesibilidad ---------- */
+/* Foco visible con el teclado (no con el ratón): un anillo verde que sigue la forma del control. */
+:focus-visible { outline: 2px solid var(--verde); outline-offset: 2px; }
+.campo:focus-visible, input:focus-visible, textarea:focus-visible { outline: none; }
+.lista-archivos [data-rel]:focus-visible, .arbol .fila-nodo:focus-visible { outline-offset: -2px; }
+::selection { background: rgba(61, 220, 132, .32); color: var(--texto); }
+input, textarea { caret-color: var(--verde); }
+
+/* Contraste alto (Ajustes): textos secundarios y bordes más claros, mismos colores de marca. */
+.contraste-alto {
+  --texto-2: #CDD7D1;
+  --texto-3: #AEBAB3;
+  --borde: #3B4741;
+  --borde-suave: #2C3530;
+  --panel-hover: #22302A;
+}
+.contraste-alto :focus-visible { outline-width: 3px; }
+
+/* Menos movimiento: por petición del sistema o de los Ajustes. Los cambios de estado siguen viéndose (al instante);
+   solo el giro de «cargando» se mantiene, más lento, porque dice que algo está pasando. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; scroll-behavior: auto !important; }
+  .cargando { animation-duration: 2.4s !important; }
+}
+.menos-movimiento *, .menos-movimiento *::before, .menos-movimiento *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; scroll-behavior: auto !important; }
+.menos-movimiento .cargando { animation-duration: 2.4s !important; }
+
+/* ---------- Soltar archivos desde el escritorio (gestor y editor) ---------- */
+.capa-soltar { position: fixed; inset: 0; z-index: 1500; pointer-events: none; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 56px; background: rgba(5, 6, 5, .35); }
+.tarjeta-soltar { display: flex; align-items: center; gap: 14px; max-width: min(560px, 92vw); padding: 14px 20px 14px 14px; border-radius: var(--r-tarjeta); background: var(--panel-elevado); border: 1.5px dashed var(--verde-borde); box-shadow: var(--sombra); }
+.tarjeta-soltar .caja { width: 46px; height: 46px; border-radius: 12px; background: var(--verde-oscuro); color: var(--verde); display: grid; place-items: center; flex: none; }
+.tarjeta-soltar b { display: block; font-size: 16px; font-weight: 800; }
+.tarjeta-soltar span:last-child { display: block; color: var(--texto-2); font-size: 13px; margin-top: 2px; }

@@ -1,5 +1,5 @@
 // Puente seguro entre las páginas (editor, gestor, juego) y el proceso principal.
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 
 const escuchar = (canal) => (fn) => {
   const h = (e, datos) => fn(datos);
@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('falcon', {
     enfocarEditor: () => ipcRenderer.send('ventana:enfocar-editor'),
     pantallaCompleta: () => ipcRenderer.send('ventana:pantalla-completa'),
     tamanoContenido: (ancho, alto) => ipcRenderer.send('ventana:tamano-contenido', { ancho, alto }),
+    // Tamaño de toda la interfaz (accesibilidad). Es el zoom del navegador: el ratón y los lienzos siguen cuadrando.
+    zoom: (factor) => { const f = Number(factor); if (f >= 0.75 && f <= 2) webFrame.setZoomFactor(f); },
   },
   app: {
     info: () => ipcRenderer.invoke('app:info'),
@@ -68,8 +70,17 @@ contextBridge.exposeInMainWorld('falcon', {
     mostrarEnCarpeta: (ruta) => ipcRenderer.send('sistema:mostrar-en-carpeta', ruta),
     abrirUrl: (url) => ipcRenderer.send('sistema:abrir-url', url),
   },
+  // Falcon RTX (solo responde a la página del juego: src/principal/rtx.js).
+  rtx: {
+    disponible: () => ipcRenderer.invoke('rtx:disponible'),
+    iniciar: (op) => ipcRenderer.invoke('rtx:iniciar', op),
+    enviar: (linea) => ipcRenderer.send('rtx:a', linea),
+    parar: () => ipcRenderer.send('rtx:parar'),
+    alRecibir: escuchar('rtx:de'),
+  },
   juego: {
     probar: (op) => ipcRenderer.invoke('juego:probar', op),
+    probarNativo: (op) => ipcRenderer.invoke('juego:probar-nativo', op),   // el .exe 100 % Rau
     enviar: (msg) => ipcRenderer.send('juego:a', msg),       // editor → juego
     alRecibir: escuchar('juego:a'),                           // en el juego
     informar: (msg) => ipcRenderer.send('juego:de', msg),     // juego → editor

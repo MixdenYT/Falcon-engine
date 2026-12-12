@@ -8,6 +8,7 @@ import { tipoRecurso, sinExtension, normalizarEscena } from '../../motor/proyect
 import { icono } from '../../ui/iconos.js';
 import { el, esc, $, $$, menuBajo, menu, avisar } from '../../ui/componentes.js';
 import { menuTipos } from '../paneles/arbol.js';
+import { importarSoltados } from '../soltar.js';
 
 const HOJAS = new Set(['Sprite', 'Colision']);
 
@@ -510,15 +511,26 @@ export function crearVisor2D(contenedor, op = {}) {
 
   function esUI(d, n) { for (let p = buscarPadre(d.datos.raiz, n.id); p; p = buscarPadre(d.datos.raiz, p.id)) if (p.tipo === 'Interfaz') return true; return n.tipo === 'Interfaz'; }
 
-  // Soltar archivos desde el panel Archivos o Recursos.
-  lienzo.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/falcon-archivo')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  // Soltar archivos: desde el panel Archivos o Recursos, o desde el escritorio (se importan y se colocan aquí).
+  lienzo.dataset.soltar = 'escena';
+  lienzo.addEventListener('dragover', (e) => {
+    const t = e.dataTransfer.types;
+    if (t.includes('text/falcon-archivo') || t.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }
+  });
   lienzo.addEventListener('drop', async (e) => {
-    const rel = e.dataTransfer.getData('text/falcon-archivo');
     const d = doc();
-    if (!rel || !d) return;
+    if (!d) return;
+    const rel = e.dataTransfer.getData('text/falcon-archivo');
+    if (!rel && !e.dataTransfer.files.length) return;
     e.preventDefault();
     actualizarCoords(e);
-    const pos = [encajar(raton.wx), encajar(raton.wy)];
+    const x = raton.wx, y = raton.wy;
+    const rels = rel ? [rel] : await importarSoltados(e.dataTransfer);
+    // Varios archivos a la vez: uno al lado del otro, para que no queden apilados.
+    for (let i = 0; i < rels.length; i++) await colocar(d, rels[i], [encajar(x + i * 48), encajar(y)], x + i * 48, y);
+  });
+
+  async function colocar(d, rel, pos, wx, wy) {
     const t = tipoRecurso(rel);
     const nombre = sinExtension(rel).replace(/^./, c => c.toUpperCase());
     if (t === 'imagen') {
@@ -537,12 +549,12 @@ export function crearVisor2D(contenedor, op = {}) {
       anadirNodo(d, c.tipo, { nodo: c, nombre: c.nombre, padre: d.datos.raiz.id });
     } else if (t === 'sonido') anadirNodo(d, 'Sonido', { nombre, props: { sonido: rel }, padre: d.datos.raiz.id });
     else if (t === 'script' || t === 'blueprint') {
-      const n = elegir(d, raton.wx, raton.wy);
+      const n = elegir(d, wx, wy);
       if (!n) { avisar('Suelta el script encima de un nodo para asignárselo.', 'aviso'); return; }
       cambiarNodo(d, n.id, (x) => { if (t === 'script') x.script = rel; else x.blueprint = rel; });
       avisar(`${rel} asignado a ${n.nombre}`);
-    } else avisar('Ese tipo de archivo no se puede soltar en una escena 2D.', 'aviso');
-  });
+    } else avisar(`«${rel}» ya está en el proyecto, pero ese tipo de archivo no se puede poner en una escena 2D.`, 'aviso');
+  }
 
   // ---------- Teclado ----------
   const teclaAbajo = (e) => {
@@ -589,7 +601,7 @@ export function crearVisor2D(contenedor, op = {}) {
   // ---------- Barra ----------
   function fijarHerramienta(h) {
     herramienta = h; est._herramienta2d = h;
-    $$('[data-h]', raiz).forEach(b => b.classList.toggle('activo', b.dataset.h === h));
+    $$('[data-h]', raiz).forEach(b => { b.classList.toggle('activo', b.dataset.h === h); b.setAttribute('aria-pressed', String(b.dataset.h === h)); });
     sucio = true;
   }
   function pintarZoom() { const z = raiz.querySelector('.zoom'); if (z) z.textContent = Math.round(cam().zoom * 100) + ' %'; }

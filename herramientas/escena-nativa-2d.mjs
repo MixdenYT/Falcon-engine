@@ -25,10 +25,11 @@ export const DT = 1 / 60;
 
 /** El repositorio de Rau y su rau.exe, o null si no están (CI sin Windows, o sin Rau al lado). */
 export function rutasRau() {
-  const dir = process.env.RAU_DIR || resolve(falcon, '../ara-etapa5/ara');
-  const exe = process.env.RAU || join(dir, 'target/x86_64-pc-windows-msvc/release/rau.exe');
+  // El mismo orden que herramientas/rtx-nativo.mjs: RAU_DIR, o el repositorio de Rau junto a este (../ara o ../ara-etapa5/ara).
+  const dir = [process.env.RAU_DIR, resolve(falcon, '../ara'), resolve(falcon, '../ara-etapa5/ara')].find((d) => d && existsSync(join(d, 'compilador/rau.rau')));
+  const exe = dir && [process.env.RAU, join(dir, 'target/x86_64-pc-windows-msvc/release/rau.exe'), join(dir, 'target/release/rau.exe')].find((e) => e && existsSync(e));
   // Windows x64, o Windows ARM64, que corre el x64 emulado.
-  return process.platform === 'win32' && existsSync(exe) && existsSync(join(dir, 'compilador/rau.rau')) ? { dir, exe } : null;
+  return process.platform === 'win32' && exe ? { dir, exe } : null;
 }
 
 // ---------- El guion ----------

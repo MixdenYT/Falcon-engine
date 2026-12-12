@@ -1,0 +1,637 @@
+# Cuerpos rígidos 3D de Falcon Engine: cajas y esferas con masa que caen, chocan, ruedan, se apilan y se duermen.
+#
+# Escrito desde cero en Rau. La organización sigue la de los motores de conducción con física detallada (se tomó
+# como referencia OpenSLRR, sin usar su código): paso fijo, cuerpos sueltos con masa e inercia, cuerpos quietos
+# (masa 0) que solo frenan a los demás, contactos con impulsos acumulados, rozamiento, rebote y sueño.
+#
+#     m = Rigidos3D()
+#     suelo = m.caja(0.0, -0.5, 0.0, 20.0, 0.5, 20.0, 0.0)        # masa 0: no se mueve
+#     c = m.caja(0.0, 3.0, 0.0, 0.5, 0.5, 0.5, 10.0)              # medias medidas y masa en kg
+#     m.avanzar(1.0 / 60.0)                                        # un fotograma (dentro da pasos fijos)
+#     imprimir(m.py[c])
+#
+# Todo es determinista: con los mismos datos da los mismos resultados bit a bit en WebAssembly y en código máquina.
+
+const CAJA = 0
+const ESFERA = 1
+
+estructura Rigidos3D:
+    n: entero
+    # Posición, giro (cuaternión), velocidad y velocidad de giro de cada cuerpo.
+    px: lista[decimal]
+    py: lista[decimal]
+    pz: lista[decimal]
+    qw: lista[decimal]
+    qx: lista[decimal]
+    qy: lista[decimal]
+    qz: lista[decimal]
+    vx: lista[decimal]
+    vy: lista[decimal]
+    vz: lista[decimal]
+    wx: lista[decimal]
+    wy: lista[decimal]
+    wz: lista[decimal]
+    # 1/masa (0: quieto para siempre) y 1/inercia en sus ejes.
+    masa_inv: lista[decimal]
+    ix: lista[decimal]
+    iy: lista[decimal]
+    iz: lista[decimal]
+    forma: lista[entero]
+    # Medias medidas de la caja; en la esfera, `hx` es el radio.
+    hx: lista[decimal]
+    hy: lista[decimal]
+    hz: lista[decimal]
+    rebote: lista[decimal]
+    roce: lista[decimal]
+    dormido: lista[booleano]
+    quieto: lista[decimal]
+    # Su giro como matriz (3 × 3 por filas), al día en cada paso.
+    r: lista[decimal]
+    # Los contactos del paso: cuerpos, normal (de `a` hacia `b`), punto, cuánto se meten y los impulsos acumulados.
+    ca: lista[entero]
+    cb: lista[entero]
+    cn: lista[decimal]
+    cp: lista[decimal]
+    cd: lista[decimal]
+    ci: lista[decimal]
+    rayo_normal: lista[decimal]
+    rayo_cuerpo: entero
+    gravedad: decimal
+    paso: decimal
+    resto: decimal
+    vueltas: entero
+
+    func crear(este):
+        este.gravedad = -18.0
+        este.paso = 1.0 / 120.0
+        este.vueltas = 10
+
+    func cuerpo(este, forma: entero, x: decimal, y_: decimal, z: decimal, hx: decimal, hy: decimal, hz: decimal, masa: decimal) -> entero:
+        agregar(este.px, x)
+        agregar(este.py, y_)
+        agregar(este.pz, z)
+        agregar(este.qw, 1.0)
+        para l en [este.qx, este.qy, este.qz, este.vx, este.vy, este.vz, este.wx, este.wy, este.wz, este.quieto]:
+            agregar(l, 0.0)
+        agregar(este.forma, forma)
+        agregar(este.hx, hx)
+        agregar(este.hy, hy)
+        agregar(este.hz, hz)
+        agregar(este.rebote, 0.2)
+        agregar(este.roce, 0.6)
+        agregar(este.dormido, falso)
+        para k en rango(9):
+            agregar(este.r, 0.0)
+        si masa <= 0.0:
+            para l en [este.masa_inv, este.ix, este.iy, este.iz]:
+                agregar(l, 0.0)
+        sino:
+            agregar(este.masa_inv, 1.0 / masa)
+            si forma == ESFERA:
+                i = 1.0 / (0.4 * masa * hx * hx)
+                para l en [este.ix, este.iy, este.iz]:
+                    agregar(l, i)
+            sino:
+                agregar(este.ix, 3.0 / (masa * (hy * hy + hz * hz)))
+                agregar(este.iy, 3.0 / (masa * (hx * hx + hz * hz)))
+                agregar(este.iz, 3.0 / (masa * (hx * hx + hy * hy)))
+        este.n += 1
+        este.girar_matriz(este.n - 1)
+        devolver este.n - 1
+
+    # Una caja (medias medidas) o una esfera (radio). Con masa 0 no se mueve.
+    func caja(este, x: decimal, y_: decimal, z: decimal, hx: decimal, hy: decimal, hz: decimal, masa: decimal) -> entero:
+        devolver este.cuerpo(CAJA, x, y_, z, hx, hy, hz, masa)
+
+    func esfera(este, x: decimal, y_: decimal, z: decimal, radio: decimal, masa: decimal) -> entero:
+        devolver este.cuerpo(ESFERA, x, y_, z, radio, radio, radio, masa)
+
+    # Gira el cuerpo: cuaternión (w, x, y, z).
+    func orientar(este, i: entero, w: decimal, x: decimal, y_: decimal, z: decimal):
+        l = raiz(w * w + x * x + y_ * y_ + z * z)
+        este.qw[i] = w / l
+        este.qx[i] = x / l
+        este.qy[i] = y_ / l
+        este.qz[i] = z / l
+        este.girar_matriz(i)
+
+    func girar_matriz(este, i: entero):
+        w = este.qw[i]
+        x = este.qx[i]
+        y_ = este.qy[i]
+        z = este.qz[i]
+        k = 9 * i
+        este.r[k] = 1.0 - 2.0 * (y_ * y_ + z * z)
+        este.r[k + 1] = 2.0 * (x * y_ - w * z)
+        este.r[k + 2] = 2.0 * (x * z + w * y_)
+        este.r[k + 3] = 2.0 * (x * y_ + w * z)
+        este.r[k + 4] = 1.0 - 2.0 * (x * x + z * z)
+        este.r[k + 5] = 2.0 * (y_ * z - w * x)
+        este.r[k + 6] = 2.0 * (x * z - w * y_)
+        este.r[k + 7] = 2.0 * (y_ * z + w * x)
+        este.r[k + 8] = 1.0 - 2.0 * (x * x + y_ * y_)
+
+    # Un empujón en un punto del mundo (kg·m/s): cambia la velocidad y el giro, y despierta al cuerpo.
+    func empujar(este, i: entero, jx: decimal, jy: decimal, jz: decimal, x: decimal, y_: decimal, z: decimal):
+        si este.masa_inv[i] == 0.0:
+            devolver
+        este.dormido[i] = falso
+        este.quieto[i] = 0.0
+        este.impulso(i, jx, jy, jz, x - este.px[i], y_ - este.py[i], z - este.pz[i])
+
+    # Aplica el impulso `j` en el brazo `b` (desde el centro del cuerpo).
+    func impulso(este, i: entero, jx: decimal, jy: decimal, jz: decimal, bx: decimal, by: decimal, bz: decimal):
+        m = este.masa_inv[i]
+        # Un cuerpo dormido hace de pared hasta que algo lo despierta.
+        si m == 0.0 o este.dormido[i]:
+            devolver
+        este.vx[i] += jx * m
+        este.vy[i] += jy * m
+        este.vz[i] += jz * m
+        g = este.inercia(i, by * jz - bz * jy, bz * jx - bx * jz, bx * jy - by * jx)
+        este.wx[i] += g[0]
+        este.wy[i] += g[1]
+        este.wz[i] += g[2]
+
+    # 1/inercia del cuerpo, en el mundo, por un vector: R · diag · Rᵗ · v.
+    func inercia(este, i: entero, x: decimal, y_: decimal, z: decimal) -> lista[decimal]:
+        k = 9 * i
+        r = este.r
+        a = (r[k] * x + r[k + 3] * y_ + r[k + 6] * z) * este.ix[i]
+        b = (r[k + 1] * x + r[k + 4] * y_ + r[k + 7] * z) * este.iy[i]
+        c = (r[k + 2] * x + r[k + 5] * y_ + r[k + 8] * z) * este.iz[i]
+        devolver [r[k] * a + r[k + 1] * b + r[k + 2] * c, r[k + 3] * a + r[k + 4] * b + r[k + 5] * c, r[k + 6] * a + r[k + 7] * b + r[k + 8] * c]
+
+    # Cuánto ocupa la caja `i` a cada lado de su centro en la dirección `d`.
+    func alcance(este, i: entero, dx: decimal, dy: decimal, dz: decimal) -> decimal:
+        si este.forma[i] == ESFERA:
+            devolver este.hx[i]
+        k = 9 * i
+        r = este.r
+        devolver este.hx[i] * abs(r[k] * dx + r[k + 3] * dy + r[k + 6] * dz) + este.hy[i] * abs(r[k + 1] * dx + r[k + 4] * dy + r[k + 7] * dz) + este.hz[i] * abs(r[k + 2] * dx + r[k + 5] * dy + r[k + 8] * dz)
+
+    func contacto(este, a: entero, b: entero, nx: decimal, ny: decimal, nz: decimal, x: decimal, y_: decimal, z: decimal, hondo: decimal):
+        agregar(este.ca, a)
+        agregar(este.cb, b)
+        para v en [nx, ny, nz]:
+            agregar(este.cn, v)
+        para v en [x, y_, z]:
+            agregar(este.cp, v)
+        agregar(este.cd, hondo)
+        para k en rango(3):
+            agregar(este.ci, 0.0)
+
+    # El punto del mundo `p`, en las medidas de la caja `i`.
+    func a_local(este, i: entero, x: decimal, y_: decimal, z: decimal) -> lista[decimal]:
+        k = 9 * i
+        r = este.r
+        dx = x - este.px[i]
+        dy = y_ - este.py[i]
+        dz = z - este.pz[i]
+        devolver [r[k] * dx + r[k + 3] * dy + r[k + 6] * dz, r[k + 1] * dx + r[k + 4] * dy + r[k + 7] * dz, r[k + 2] * dx + r[k + 5] * dy + r[k + 8] * dz]
+
+    func esfera_esfera(este, a: entero, b: entero):
+        dx = este.px[b] - este.px[a]
+        dy = este.py[b] - este.py[a]
+        dz = este.pz[b] - este.pz[a]
+        d = raiz(dx * dx + dy * dy + dz * dz)
+        suma = este.hx[a] + este.hx[b]
+        si d >= suma:
+            devolver
+        si d < 0.000001:
+            dx = 0.0
+            dy = 1.0
+            dz = 0.0
+            d = 1.0
+        sino:
+            dx /= d
+            dy /= d
+            dz /= d
+        k = este.hx[a] - (suma - d) / 2
+        este.contacto(a, b, dx, dy, dz, este.px[a] + dx * k, este.py[a] + dy * k, este.pz[a] + dz * k, suma - d)
+
+    # Esfera `e` contra caja `c`: el punto de la caja más cercano al centro de la esfera.
+    func esfera_caja(este, e: entero, c: entero):
+        l = este.a_local(c, este.px[e], este.py[e], este.pz[e])
+        h = [este.hx[c], este.hy[c], este.hz[c]]
+        q = [maximo(-h[0], minimo(h[0], l[0])), maximo(-h[1], minimo(h[1], l[1])), maximo(-h[2], minimo(h[2], l[2]))]
+        dx = l[0] - q[0]
+        dy = l[1] - q[1]
+        dz = l[2] - q[2]
+        d = raiz(dx * dx + dy * dy + dz * dz)
+        radio = este.hx[e]
+        si d >= radio:
+            devolver
+        hondo = radio - d
+        si d < 0.000001:
+            # El centro está dentro de la caja: sale por la cara más cercana.
+            eje = 0
+            para k en rango(3):
+                si h[k] - abs(l[k]) < h[eje] - abs(l[eje]):
+                    eje = k
+            hondo = radio + h[eje] - abs(l[eje])
+            dx = 0.0
+            dy = 0.0
+            dz = 0.0
+            lado = 1.0
+            si l[eje] < 0.0:
+                lado = -1.0
+            si eje == 0:
+                dx = lado
+            sino si eje == 1:
+                dy = lado
+            sino:
+                dz = lado
+            q[eje] = lado * h[eje]
+        sino:
+            dx /= d
+            dy /= d
+            dz /= d
+        # Al mundo. La normal va de la caja a la esfera.
+        k = 9 * c
+        r = este.r
+        nx = r[k] * dx + r[k + 1] * dy + r[k + 2] * dz
+        ny = r[k + 3] * dx + r[k + 4] * dy + r[k + 5] * dz
+        nz = r[k + 6] * dx + r[k + 7] * dy + r[k + 8] * dz
+        x = este.px[c] + r[k] * q[0] + r[k + 1] * q[1] + r[k + 2] * q[2]
+        y_ = este.py[c] + r[k + 3] * q[0] + r[k + 4] * q[1] + r[k + 5] * q[2]
+        z = este.pz[c] + r[k + 6] * q[0] + r[k + 7] * q[1] + r[k + 8] * q[2]
+        este.contacto(c, e, nx, ny, nz, x, y_, z, hondo)
+
+    # Caja contra caja: se busca el eje en el que menos se meten (15 ejes: las caras de cada una y los cruces de sus
+    # aristas). Si no se separan en ninguno, se tocan: los contactos son las esquinas de cada una dentro de la otra.
+    func caja_caja(este, a: entero, b: entero):
+        dx = este.px[b] - este.px[a]
+        dy = este.py[b] - este.py[a]
+        dz = este.pz[b] - este.pz[a]
+        ra = 9 * a
+        rb = 9 * b
+        r = este.r
+        menor = 1000000000.0
+        nx = 0.0
+        ny = 1.0
+        nz = 0.0
+        de_arista = falso
+        para eje en rango(15):
+            ex = 0.0
+            ey = 0.0
+            ez = 0.0
+            si eje < 3:
+                ex = r[ra + eje]
+                ey = r[ra + 3 + eje]
+                ez = r[ra + 6 + eje]
+            sino si eje < 6:
+                ex = r[rb + eje - 3]
+                ey = r[rb + 3 + eje - 3]
+                ez = r[rb + 6 + eje - 3]
+            sino:
+                i = (eje - 6) // 3
+                j = (eje - 6) % 3
+                ex = r[ra + 3 + i] * r[rb + 6 + j] - r[ra + 6 + i] * r[rb + 3 + j]
+                ey = r[ra + 6 + i] * r[rb + j] - r[ra + i] * r[rb + 6 + j]
+                ez = r[ra + i] * r[rb + 3 + j] - r[ra + 3 + i] * r[rb + j]
+                l = raiz(ex * ex + ey * ey + ez * ez)
+                si l < 0.0001:
+                    continuar
+                ex /= l
+                ey /= l
+                ez /= l
+            d = dx * ex + dy * ey + dz * ez
+            dentro = este.alcance(a, ex, ey, ez) + este.alcance(b, ex, ey, ez) - abs(d)
+            si dentro <= 0.0:
+                devolver
+            # Las aristas solo ganan si se meten claramente menos: así las cajas apoyadas usan sus caras.
+            si (eje < 6 y dentro < menor) o (eje >= 6 y dentro < menor * 0.95 - 0.001):
+                menor = dentro
+                de_arista = eje >= 6
+                si d < 0.0:
+                    ex = -ex
+                    ey = -ey
+                    ez = -ez
+                nx = ex
+                ny = ey
+                nz = ez
+        # Las esquinas de `b` dentro de `a` y las de `a` dentro de `b`, medidas en la normal encontrada.
+        antes = largo(este.cd)
+        si no de_arista:
+            cara_a = este.px[a] * nx + este.py[a] * ny + este.pz[a] * nz + este.alcance(a, nx, ny, nz)
+            cara_b = este.px[b] * nx + este.py[b] * ny + este.pz[b] * nz - este.alcance(b, nx, ny, nz)
+            para vuelta en rango(2):
+                c = b
+                otro = a
+                si vuelta == 1:
+                    c = a
+                    otro = b
+                k = 9 * c
+                para e en rango(8):
+                    sx = este.hx[c] * (2 * (e % 2) - 1)
+                    sy = este.hy[c] * (2 * (e // 2 % 2) - 1)
+                    sz = este.hz[c] * (2 * (e // 4) - 1)
+                    x = este.px[c] + r[k] * sx + r[k + 1] * sy + r[k + 2] * sz
+                    y_ = este.py[c] + r[k + 3] * sx + r[k + 4] * sy + r[k + 5] * sz
+                    z = este.pz[c] + r[k + 6] * sx + r[k + 7] * sy + r[k + 8] * sz
+                    loc = este.a_local(otro, x, y_, z)
+                    si abs(loc[0]) > este.hx[otro] + 0.01 o abs(loc[1]) > este.hy[otro] + 0.01 o abs(loc[2]) > este.hz[otro] + 0.01:
+                        continuar
+                    hondo = cara_a - (x * nx + y_ * ny + z * nz)
+                    si vuelta == 1:
+                        hondo = x * nx + y_ * ny + z * nz - cara_b
+                    si hondo > -0.005:
+                        este.contacto(a, b, nx, ny, nz, x, y_, z, hondo)
+        si largo(este.cd) == antes:
+            # Arista contra arista (o caras cruzadas sin esquinas dentro): un contacto entre las dos.
+            # shortcut: el punto es el medio entre los puntos más salientes de cada caja, no el cruce exacto de las
+            # aristas; calcularlo exacto si se ven cajas que giran solas al apoyarse en una arista.
+            sa = este.saliente(a, nx, ny, nz)
+            sb = este.saliente(b, -nx, -ny, -nz)
+            este.contacto(a, b, nx, ny, nz, (sa[0] + sb[0]) / 2, (sa[1] + sb[1]) / 2, (sa[2] + sb[2]) / 2, menor)
+
+    # El punto de la caja `i` que más sale en la dirección `d` (si una cara o una arista miran a `d`, su centro).
+    func saliente(este, i: entero, dx: decimal, dy: decimal, dz: decimal) -> lista[decimal]:
+        k = 9 * i
+        r = este.r
+        h = [este.hx[i], este.hy[i], este.hz[i]]
+        p = [este.px[i], este.py[i], este.pz[i]]
+        para e en rango(3):
+            s = r[k + e] * dx + r[k + 3 + e] * dy + r[k + 6 + e] * dz
+            lado = 0.0
+            si s > 0.01:
+                lado = h[e]
+            sino si s < -0.01:
+                lado = -h[e]
+            p[0] += r[k + e] * lado
+            p[1] += r[k + 3 + e] * lado
+            p[2] += r[k + 6 + e] * lado
+        devolver p
+
+    func buscar_contactos(este):
+        este.ca = []
+        este.cb = []
+        este.cn = []
+        este.cp = []
+        este.cd = []
+        este.ci = []
+        # shortcut: se prueba cada cuerpo con todos los demás (basta para unos cientos); pasar a una rejilla o a
+        # ordenar por un eje cuando una escena tenga miles de cuerpos sueltos.
+        radios: lista[decimal] = []
+        para i en rango(este.n):
+            si este.forma[i] == ESFERA:
+                agregar(radios, este.hx[i])
+            sino:
+                agregar(radios, raiz(este.hx[i] * este.hx[i] + este.hy[i] * este.hy[i] + este.hz[i] * este.hz[i]))
+        para a en rango(este.n):
+            para b en rango(a + 1, este.n):
+                si (este.masa_inv[a] == 0.0 o este.dormido[a]) y (este.masa_inv[b] == 0.0 o este.dormido[b]):
+                    continuar
+                dx = este.px[b] - este.px[a]
+                dy = este.py[b] - este.py[a]
+                dz = este.pz[b] - este.pz[a]
+                suma = radios[a] + radios[b]
+                si dx * dx + dy * dy + dz * dz > suma * suma:
+                    continuar
+                antes = largo(este.cd)
+                si este.forma[a] == ESFERA y este.forma[b] == ESFERA:
+                    este.esfera_esfera(a, b)
+                sino si este.forma[a] == ESFERA:
+                    este.esfera_caja(a, b)
+                sino si este.forma[b] == ESFERA:
+                    este.esfera_caja(b, a)
+                sino:
+                    este.caja_caja(a, b)
+                si largo(este.cd) > antes:
+                    # Un cuerpo dormido despierta si el otro le llega con velocidad.
+                    para par en [[a, b], [b, a]]:
+                        i = par[0]
+                        j = par[1]
+                        si este.dormido[i] y este.masa_inv[j] != 0.0 y no este.dormido[j]:
+                            si este.vx[j] * este.vx[j] + este.vy[j] * este.vy[j] + este.vz[j] * este.vz[j] > 0.05:
+                                este.dormido[i] = falso
+                                este.quieto[i] = 0.0
+
+    # Velocidad del punto de contacto `c` de `b` respecto a `a`.
+    func velocidad_relativa(este, c: entero) -> lista[decimal]:
+        a = este.ca[c]
+        b = este.cb[c]
+        ax = este.cp[3 * c] - este.px[a]
+        ay = este.cp[3 * c + 1] - este.py[a]
+        az = este.cp[3 * c + 2] - este.pz[a]
+        bx = este.cp[3 * c] - este.px[b]
+        by = este.cp[3 * c + 1] - este.py[b]
+        bz = este.cp[3 * c + 2] - este.pz[b]
+        devolver [este.vx[b] + este.wy[b] * bz - este.wz[b] * by - este.vx[a] - este.wy[a] * az + este.wz[a] * ay, este.vy[b] + este.wz[b] * bx - este.wx[b] * bz - este.vy[a] - este.wz[a] * ax + este.wx[a] * az, este.vz[b] + este.wx[b] * by - este.wy[b] * bx - este.vz[a] - este.wx[a] * ay + este.wy[a] * ax]
+
+    # Cuánto cuesta cambiar la velocidad del contacto `c` en la dirección `d` (1 / masa efectiva).
+    func resistencia(este, c: entero, dx: decimal, dy: decimal, dz: decimal) -> decimal:
+        k = 0.0
+        para i en [este.ca[c], este.cb[c]]:
+            si este.masa_inv[i] == 0.0 o este.dormido[i]:
+                continuar
+            bx = este.cp[3 * c] - este.px[i]
+            by = este.cp[3 * c + 1] - este.py[i]
+            bz = este.cp[3 * c + 2] - este.pz[i]
+            tx = by * dz - bz * dy
+            ty = bz * dx - bx * dz
+            tz = bx * dy - by * dx
+            g = este.inercia(i, tx, ty, tz)
+            k += este.masa_inv[i] + (g[1] * bz - g[2] * by) * dx + (g[2] * bx - g[0] * bz) * dy + (g[0] * by - g[1] * bx) * dz
+        devolver k
+
+    func aplicar(este, c: entero, jx: decimal, jy: decimal, jz: decimal):
+        a = este.ca[c]
+        b = este.cb[c]
+        este.impulso(a, -jx, -jy, -jz, este.cp[3 * c] - este.px[a], este.cp[3 * c + 1] - este.py[a], este.cp[3 * c + 2] - este.pz[a])
+        este.impulso(b, jx, jy, jz, este.cp[3 * c] - este.px[b], este.cp[3 * c + 1] - este.py[b], este.cp[3 * c + 2] - este.pz[b])
+
+    # Un paso fijo de `dt` segundos.
+    func dar_paso(este, dt: decimal):
+        para i en rango(este.n):
+            si este.masa_inv[i] != 0.0 y no este.dormido[i]:
+                este.vy[i] += este.gravedad * dt
+        este.buscar_contactos()
+        nc = largo(este.cd)
+        # De cada contacto: su rebote pedido y dos direcciones de roce.
+        objetivo: lista[decimal] = []
+        t1: lista[decimal] = []
+        t2: lista[decimal] = []
+        kn: lista[decimal] = []
+        k1: lista[decimal] = []
+        k2: lista[decimal] = []
+        para c en rango(nc):
+            nx = este.cn[3 * c]
+            ny = este.cn[3 * c + 1]
+            nz = este.cn[3 * c + 2]
+            v = este.velocidad_relativa(c)
+            vn = v[0] * nx + v[1] * ny + v[2] * nz
+            reb = maximo(este.rebote[este.ca[c]], este.rebote[este.cb[c]])
+            # Solo rebota si llega con fuerza; y lo que ya se ha metido se saca poco a poco (sin dar energía).
+            pide = 0.0
+            si vn < -1.0:
+                pide = -reb * vn
+            agregar(objetivo, maximo(pide, 0.2 / dt * maximo(0.0, este.cd[c] - 0.005)))
+            ux = 1.0
+            uy = 0.0
+            uz = 0.0
+            si abs(nx) > 0.7:
+                ux = 0.0
+                uy = 1.0
+            # t1 = normal × u, t2 = normal × t1
+            ax = ny * uz - nz * uy
+            ay = nz * ux - nx * uz
+            az = nx * uy - ny * ux
+            l = raiz(ax * ax + ay * ay + az * az)
+            ax /= l
+            ay /= l
+            az /= l
+            para w en [ax, ay, az]:
+                agregar(t1, w)
+            para w en [ny * az - nz * ay, nz * ax - nx * az, nx * ay - ny * ax]:
+                agregar(t2, w)
+            agregar(kn, este.resistencia(c, nx, ny, nz))
+            agregar(k1, este.resistencia(c, t1[3 * c], t1[3 * c + 1], t1[3 * c + 2]))
+            agregar(k2, este.resistencia(c, t2[3 * c], t2[3 * c + 1], t2[3 * c + 2]))
+        para vuelta en rango(este.vueltas):
+            para c en rango(nc):
+                si kn[c] <= 0.0:
+                    continuar
+                nx = este.cn[3 * c]
+                ny = este.cn[3 * c + 1]
+                nz = este.cn[3 * c + 2]
+                v = este.velocidad_relativa(c)
+                # La normal: el impulso acumulado nunca tira (solo empuja).
+                j = (objetivo[c] - (v[0] * nx + v[1] * ny + v[2] * nz)) / kn[c]
+                viejo = este.ci[3 * c]
+                este.ci[3 * c] = maximo(0.0, viejo + j)
+                j = este.ci[3 * c] - viejo
+                este.aplicar(c, nx * j, ny * j, nz * j)
+                # El roce: limitado por lo que aprieta el contacto.
+                tope = raiz(este.roce[este.ca[c]] * este.roce[este.cb[c]]) * este.ci[3 * c]
+                para e en rango(2):
+                    t = t1
+                    k = k1[c]
+                    si e == 1:
+                        t = t2
+                        k = k2[c]
+                    si k <= 0.0:
+                        continuar
+                    v = este.velocidad_relativa(c)
+                    j = -(v[0] * t[3 * c] + v[1] * t[3 * c + 1] + v[2] * t[3 * c + 2]) / k
+                    viejo = este.ci[3 * c + 1 + e]
+                    este.ci[3 * c + 1 + e] = maximo(-tope, minimo(tope, viejo + j))
+                    j = este.ci[3 * c + 1 + e] - viejo
+                    este.aplicar(c, t[3 * c] * j, t[3 * c + 1] * j, t[3 * c + 2] * j)
+        # Mover y girar; lo que lleva medio segundo casi parado se duerme.
+        para i en rango(este.n):
+            si este.masa_inv[i] == 0.0 o este.dormido[i]:
+                continuar
+            este.px[i] += este.vx[i] * dt
+            este.py[i] += este.vy[i] * dt
+            este.pz[i] += este.vz[i] * dt
+            wx = este.wx[i]
+            wy = este.wy[i]
+            wz = este.wz[i]
+            w = este.qw[i]
+            x = este.qx[i]
+            y_ = este.qy[i]
+            z = este.qz[i]
+            este.orientar(i, w - 0.5 * dt * (wx * x + wy * y_ + wz * z), x + 0.5 * dt * (wx * w + wy * z - wz * y_), y_ + 0.5 * dt * (wy * w + wz * x - wx * z), z + 0.5 * dt * (wz * w + wx * y_ - wy * x))
+            # Un poco de freno del aire al giro: sin él, una esfera rodaría para siempre.
+            freno = 1.0 - 0.4 * dt
+            este.wx[i] *= freno
+            este.wy[i] *= freno
+            este.wz[i] *= freno
+            si este.vx[i] * este.vx[i] + este.vy[i] * este.vy[i] + este.vz[i] * este.vz[i] < 0.01 y wx * wx + wy * wy + wz * wz < 0.02:
+                este.quieto[i] += dt
+                si este.quieto[i] > 0.5:
+                    este.dormido[i] = verdadero
+                    para velocidades en [este.vx, este.vy, este.vz, este.wx, este.wy, este.wz]:
+                        velocidades[i] = 0.0
+            sino:
+                este.quieto[i] = 0.0
+
+    # Lanza un rayo desde `o` en la dirección `d` (de largo 1) y devuelve a qué distancia toca algo, o -1 si no
+    # toca nada antes de `hasta`. No mira el cuerpo `ignorar`. La normal de lo tocado queda en `rayo_normal`.
+    func rayo(este, ox: decimal, oy: decimal, oz: decimal, dx: decimal, dy: decimal, dz: decimal, hasta: decimal, ignorar: entero) -> decimal:
+        cerca = -1.0
+        para i en rango(este.n):
+            si i == ignorar:
+                continuar
+            t = -1.0
+            nx = 0.0
+            ny = 1.0
+            nz = 0.0
+            si este.forma[i] == ESFERA:
+                cx = ox - este.px[i]
+                cy = oy - este.py[i]
+                cz = oz - este.pz[i]
+                b = cx * dx + cy * dy + cz * dz
+                disc = b * b - (cx * cx + cy * cy + cz * cz - este.hx[i] * este.hx[i])
+                si disc < 0.0:
+                    continuar
+                t = -b - raiz(disc)
+                si t < 0.0:
+                    continuar
+                nx = (cx + dx * t) / este.hx[i]
+                ny = (cy + dy * t) / este.hx[i]
+                nz = (cz + dz * t) / este.hx[i]
+            sino:
+                # En las medidas de la caja: el rayo entra por la última de sus tres «rebanadas» y sale por la primera.
+                lo = este.a_local(i, ox, oy, oz)
+                k = 9 * i
+                r = este.r
+                ld = [r[k] * dx + r[k + 3] * dy + r[k + 6] * dz, r[k + 1] * dx + r[k + 4] * dy + r[k + 7] * dz, r[k + 2] * dx + r[k + 5] * dy + r[k + 8] * dz]
+                h = [este.hx[i], este.hy[i], este.hz[i]]
+                entra = -1000000000.0
+                sale = 1000000000.0
+                eje = 0
+                lado = 1.0
+                para e en rango(3):
+                    si abs(ld[e]) < 0.0000001:
+                        si abs(lo[e]) > h[e]:
+                            sale = -1.0
+                        continuar
+                    t0 = (-h[e] - lo[e]) / ld[e]
+                    t1 = (h[e] - lo[e]) / ld[e]
+                    por_abajo = 1.0
+                    si t0 > t1:
+                        cambio = t0
+                        t0 = t1
+                        t1 = cambio
+                        por_abajo = -1.0
+                    si t0 > entra:
+                        entra = t0
+                        eje = e
+                        lado = -por_abajo
+                    sale = minimo(sale, t1)
+                si entra > sale o entra < 0.0:
+                    continuar
+                t = entra
+                nx = r[k + eje] * lado
+                ny = r[k + 3 + eje] * lado
+                nz = r[k + 6 + eje] * lado
+            si t <= hasta y (cerca < 0.0 o t < cerca):
+                cerca = t
+                este.rayo_normal = [nx, ny, nz]
+                este.rayo_cuerpo = i
+        devolver cerca
+
+    # La velocidad del punto del mundo `p` del cuerpo `i`.
+    func velocidad_en(este, i: entero, x: decimal, y_: decimal, z: decimal) -> lista[decimal]:
+        bx = x - este.px[i]
+        by = y_ - este.py[i]
+        bz = z - este.pz[i]
+        devolver [este.vx[i] + este.wy[i] * bz - este.wz[i] * by, este.vy[i] + este.wz[i] * bx - este.wx[i] * bz, este.vz[i] + este.wx[i] * by - este.wy[i] * bx]
+
+    # Avanza `dt` segundos de juego en pasos fijos (lo que sobra se guarda para la siguiente llamada).
+    func avanzar(este, dt: decimal):
+        este.resto += minimo(dt, 0.1)
+        mientras este.resto >= este.paso:
+            este.dar_paso(este.paso)
+            este.resto -= este.paso
+
+    # Energía de movimiento de todos los cuerpos (para pruebas).
+    func energia(este) -> decimal:
+        e = 0.0
+        para i en rango(este.n):
+            si este.masa_inv[i] != 0.0:
+                e += 0.5 * (este.vx[i] * este.vx[i] + este.vy[i] * este.vy[i] + este.vz[i] * este.vz[i]) / este.masa_inv[i]
+        devolver e

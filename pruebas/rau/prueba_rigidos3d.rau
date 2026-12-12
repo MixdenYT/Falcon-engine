@@ -1,0 +1,106 @@
+# Pruebas de rigidos3d.rau: `rau prueba_rigidos3d.rau`. Escribe una línea por comprobación y «todo bien» al final.
+importar rigidos3d
+
+global fallos = 0
+
+func comprobar(que: texto, bien: booleano):
+    si bien:
+        imprimir("ok", que)
+    sino:
+        fallos += 1
+        imprimir("MAL", que)
+
+func mundo() -> Rigidos3D:
+    m = Rigidos3D()
+    m.caja(0.0, -0.5, 0.0, 20.0, 0.5, 20.0, 0.0)
+    devolver m
+
+func segundos(m: Rigidos3D, t: decimal):
+    para k en rango(entero(t * 60)):
+        m.avanzar(1.0 / 60.0)
+
+# Una caja cae, se posa sobre el suelo sin hundirse y se duerme.
+m = mundo()
+c = m.caja(0.3, 3.0, 0.0, 0.5, 0.5, 0.5, 10.0)
+segundos(m, 3.0)
+comprobar("la caja se posa en el suelo ({m.py[c]})", abs(m.py[c] - 0.5) < 0.02)
+comprobar("y se duerme", m.dormido[c])
+
+# Una torre de cuatro cajas se queda en pie.
+m = mundo()
+torre: lista[entero] = []
+para k en rango(4):
+    agregar(torre, m.caja(0.0, 0.5 + k * 1.0, 0.0, 0.5, 0.5, 0.5, 10.0))
+segundos(m, 4.0)
+recta = verdadero
+para k en rango(4):
+    si abs(m.py[torre[k]] - (0.5 + k)) > 0.05 o abs(m.px[torre[k]]) > 0.05 o abs(m.pz[torre[k]]) > 0.05:
+        recta = falso
+comprobar("una torre de cuatro cajas aguanta (la de arriba en {m.py[torre[3]]})", recta)
+
+# Una esfera que rebota mucho sube; una que no rebota se queda.
+m = mundo()
+viva = m.esfera(-3.0, 2.0, 0.0, 0.5, 5.0)
+m.rebote[viva] = 0.8
+muerta = m.esfera(3.0, 2.0, 0.0, 0.5, 5.0)
+m.rebote[muerta] = 0.0
+m.rebote[0] = 0.0
+alto_viva = 0.0
+alto_muerta = 0.0
+tocado = falso
+para k en rango(120):
+    m.avanzar(1.0 / 60.0)
+    si m.py[viva] < 0.6:
+        tocado = verdadero
+    si tocado:
+        alto_viva = maximo(alto_viva, m.py[viva])
+        alto_muerta = maximo(alto_muerta, m.py[muerta])
+comprobar("la esfera elástica rebota hasta {alto_viva}", alto_viva > 1.2 y alto_viva < 2.0)
+comprobar("la que no rebota se queda en {alto_muerta}", alto_muerta < 0.62)
+
+# Dos esferas iguales chocan de frente sin gravedad: se cambian las velocidades y el impulso total no cambia.
+m = Rigidos3D()
+m.gravedad = 0.0
+a = m.esfera(-2.0, 0.0, 0.0, 0.5, 2.0)
+b = m.esfera(2.0, 0.0, 0.0, 0.5, 2.0)
+m.rebote[a] = 1.0
+m.rebote[b] = 1.0
+m.roce[a] = 0.0
+m.roce[b] = 0.0
+m.vx[a] = 3.0
+m.vx[b] = -1.0
+segundos(m, 2.0)
+comprobar("choque elástico: velocidades {m.vx[a]} y {m.vx[b]}", abs(m.vx[a] + 1.0) < 0.05 y abs(m.vx[b] - 3.0) < 0.05)
+
+# Una esfera en una rampa (caja girada 20° en z) baja rodando.
+m = Rigidos3D()
+rampa = m.caja(0.0, 0.0, 0.0, 6.0, 0.25, 3.0, 0.0)
+m.orientar(rampa, cos(-0.1745), 0.0, 0.0, sen(-0.1745))
+bola = m.esfera(-2.0, 1.6, 0.0, 0.4, 3.0)
+segundos(m, 1.5)
+comprobar("la esfera baja la rampa (x {m.px[bola]}) rodando (giro {m.wz[bola]})", m.px[bola] > -1.0 y m.wz[bola] < -1.0)
+
+# Una caja empujada con fuerza derriba a otra que dormía.
+m = mundo()
+quieta = m.caja(2.0, 1.0, 0.0, 0.25, 1.0, 0.25, 5.0)
+segundos(m, 2.0)
+dormia = m.dormido[quieta]
+bala = m.esfera(-2.0, 1.4, 0.0, 0.3, 8.0)
+m.vx[bala] = 14.0
+segundos(m, 2.0)
+comprobar("un golpe despierta y tumba a la caja dormida (altura {m.py[quieta]})", dormia y m.py[quieta] < 0.6)
+
+# Mismo arranque, mismo resultado, bit a bit.
+func caida() -> decimal:
+    w = mundo()
+    para k en rango(6):
+        w.caja(0.1 * k, 1.0 + 1.2 * k, 0.05 * k, 0.5, 0.5, 0.5, 4.0 + k)
+    segundos(w, 3.0)
+    devolver w.px[3] + w.py[5] * 3.0 + w.qz[2]
+comprobar("es determinista", caida() == caida())
+
+si fallos == 0:
+    imprimir("todo bien")
+sino:
+    imprimir("{fallos} comprobaciones mal")
+    salir(1)

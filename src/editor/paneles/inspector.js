@@ -1,6 +1,6 @@
 // Inspector de nodos con pestañas Inspector · Señales · Grupos.
 import { est, bus, abrirDocumento, archivosDeTipo, log } from '../estado.js';
-import { seleccionar, nuevoBlueprint, nuevoScript } from '../acciones.js';
+import { seleccionar, nuevoBlueprint, nuevoScript, dialogoImportar, probar } from '../acciones.js';
 import { cambiarProp, cambiarNodo, cambiarExportado, renombrarNodo, eliminarNodos, duplicarNodos, copiarNodos } from '../operaciones.js';
 import { tipo as tipoNodo, COLORES_FAMILIA, recorrer, buscarNodo } from '../../motor/tipos.js';
 import { contarNodos } from '../../motor/blueprints.js';
@@ -10,7 +10,8 @@ import { esRau, simbolosRau } from '../rau.js';
 import { PRIMITIVAS } from '../../motor/escena3d.js';
 import { icono } from '../../ui/iconos.js';
 import { el, esc, $, $$, menu, menuBajo, dialogo, pedirTexto, interruptor, pintarDeslizador, avisar } from '../../ui/componentes.js';
-import { ajustarTamanoImagen } from './arbol.js';
+import { ajustarTamanoImagen, menuTipos } from './arbol.js';
+import { importarSoltados } from '../soltar.js';
 
 const NOMBRES_SECCION = { 'Transformación': 'Transformación' };
 const cacheExportadas = new Map();
@@ -73,8 +74,22 @@ export function crearInspector(contenedor) {
   }
 
   function fila(etiqueta, html, ayuda) {
-    const f = el(`<div class="prop"><label>${esc(etiqueta)}</label><div class="valor">${html}</div>${ayuda ? `<div class="ayuda-prop">${esc(ayuda)}</div>` : ''}</div>`);
+    const f = el(`<div class="prop"><label>${esc(etiqueta)}</label><div class="valor">${html}</div>${ayuda ? ayudaProp(ayuda) : ''}</div>`);
+    // Una ayuda larga enseña su primera frase y «Más» despliega el resto (así no empuja todo lo demás hacia abajo).
+    const mas = f.querySelector('.mas-ayuda');
+    if (mas) mas.onclick = () => {
+      const resto = f.querySelector('.resto-ayuda');
+      resto.hidden = !resto.hidden;
+      mas.textContent = resto.hidden ? 'Más' : 'Menos';
+      mas.setAttribute('aria-expanded', String(!resto.hidden));
+    };
     return f;
+  }
+
+  function ayudaProp(ayuda) {
+    const corta = ayuda.length > 120 ? /^(.{30,150}?[.!?»])\s/.exec(ayuda)?.[1] : null;
+    if (!corta) return `<div class="ayuda-prop">${esc(ayuda)}</div>`;
+    return `<div class="ayuda-prop">${esc(corta)}<span class="resto-ayuda" hidden> ${esc(ayuda.slice(corta.length).trim())}</span> <button class="mas-ayuda" aria-expanded="false">Más</button></div>`;
   }
 
   function campo(doc, n, p) {
@@ -86,7 +101,7 @@ export function crearInspector(contenedor) {
       case 'vector2': case 'vector3': case 'angulo3': case 'vector4': {
         const ejes = p.tipo === 'vector2' ? ['x', 'y'] : p.tipo === 'vector4' ? ['x', 'y', 'z', 'w'] : ['x', 'y', 'z'];
         const etq = p.tipo === 'vector4' ? ['←', '↑', '→', '↓'] : ejes.map(e => e.toUpperCase());
-        const f = fila(p.etiqueta, `<div class="vector" style="flex:1">${ejes.map((e, i) => `<div class="eje"><b class="${e}">${etq[i]}</b><input data-i="${i}" value="${redondo(v?.[i] ?? 0)}${p.tipo === 'angulo3' ? '°' : ''}" spellcheck="false"></div>`).join('')}</div>`);
+        const f = fila(p.etiqueta, `<div class="vector" style="flex:1">${ejes.map((e, i) => `<div class="eje"><b class="${e}">${etq[i]}</b><input data-i="${i}" value="${redondo(v?.[i] ?? 0)}${p.tipo === 'angulo3' ? '°' : ''}" title="${esc(p.etiqueta)} ${etq[i]}: ${redondo(v?.[i] ?? 0)}" aria-label="${esc(p.etiqueta)} ${etq[i]}" spellcheck="false"></div>`).join('')}</div>`);
         $$('input', f).forEach(inp => {
           const aplicar = () => { const arr = (n.props[p.clave] || []).slice(); arr[Number(inp.dataset.i)] = num(inp.value.replace('°', '').replace(',', '.')); fijar(arr); };
           inp.onchange = aplicar;
@@ -169,7 +184,8 @@ export function crearInspector(contenedor) {
   function campoRecurso(doc, n, p, v, fijar) {
     const filtro = p.filtro;
     const lista = filtro === 'escena' ? est.archivos.filter(a => a.rel.endsWith('.fscn')) : archivosDeTipo(filtro);
-    const f = fila(p.etiqueta, `<div class="recurso"><input class="campo" readonly value="${esc(v || '')}" placeholder="Ninguno · arrastra un archivo aquí"><button class="btn-icono peq" data-a="elegir">${icono('carpeta', '', 15)}</button>${v ? `<button class="btn-icono peq" data-a="quitar">${icono('cerrar', '', 14)}</button>` : ''}</div>`, p.ayuda);
+    // Se ve el nombre del archivo (la ruta entera, en el globo): «oro.mat» se reconoce mejor que «materiales/o…».
+    const f = fila(p.etiqueta, `<div class="recurso"><input class="campo" readonly value="${esc(v ? v.split('/').pop() : '')}" title="${esc(v || '')}" aria-label="${esc(p.etiqueta)}: ${esc(v || 'ninguno')}" placeholder="Ninguno · arrastra un archivo aquí"><button class="btn-icono peq" data-a="elegir">${icono('carpeta', '', 15)}</button>${v ? `<button class="btn-icono peq" data-a="quitar">${icono('cerrar', '', 14)}</button>` : ''}</div>`, p.ayuda);
     const aplicar = (rel) => {
       fijar(rel);
       if (filtro === 'imagen' && rel && n.tipo === 'Sprite') ajustarTamanoImagen(doc, rel, est.proyecto.ajustesImportacion(rel));
@@ -180,8 +196,21 @@ export function crearInspector(contenedor) {
     const q = $('[data-a=quitar]', f);
     if (q) q.onclick = () => fijar('');
     const inp = $('input', f);
-    inp.ondragover = (e) => { if (e.dataTransfer.types.includes('text/falcon-archivo')) e.preventDefault(); };
-    inp.ondrop = (e) => { const rel = e.dataTransfer.getData('text/falcon-archivo'); if (rel && (lista.some(a => a.rel === rel))) aplicar(rel); else avisar('Ese archivo no es del tipo adecuado.', 'aviso'); };
+    const valeTipo = (rel) => filtro === 'escena' ? rel.endsWith('.fscn') : tipoRecurso(rel) === filtro;
+    inp.dataset.soltar = 'campo';
+    inp.ondragover = (e) => { if (e.dataTransfer.types.includes('text/falcon-archivo') || e.dataTransfer.types.includes('Files')) e.preventDefault(); };
+    inp.ondrop = async (e) => {
+      // Un archivo del escritorio: se importa al proyecto y, si es del tipo que pide el campo, se usa aquí mismo.
+      if (e.dataTransfer.files.length) {
+        e.preventDefault();
+        const hechos = await importarSoltados(e.dataTransfer);
+        const bueno = hechos.find(valeTipo);
+        if (bueno) aplicar(bueno); else if (hechos.length) avisar('Importado, pero no es del tipo que pide este campo.', 'aviso');
+        return;
+      }
+      const rel = e.dataTransfer.getData('text/falcon-archivo');
+      if (rel && valeTipo(rel)) aplicar(rel); else avisar('Ese archivo no es del tipo adecuado.', 'aviso');
+    };
     if (filtro === 'material' && v) {
       const b = el(`<button class="btn texto peq" style="grid-column:2;justify-self:start">${icono('material', '', 14)}Editar material</button>`);
       b.onclick = () => abrirDocumento(v);
@@ -309,8 +338,16 @@ export function crearInspector(contenedor) {
         <div class="prop"><label>Nodos</label><div class="valor mono" style="font-size:13px">${contar(doc.datos.raiz)}</div></div>
         <div class="prop"><label>Archivo</label><div class="valor mono" style="font-size:12px;color:var(--texto-2);word-break:break-all">${esc(doc.rel)}</div></div>
       </div>
-      <div class="vacio-insp" style="padding-top:10px">Selecciona un nodo en el árbol o en el visor para ver sus propiedades.</div></div>`);
+      <div class="vacio-insp" style="padding-top:10px">Selecciona un nodo en el árbol o en el visor para ver y cambiar sus propiedades.</div>
+      <div class="seccion-insp pasos-insp"><div class="titulo-seccion">Siguientes pasos</div>
+        <button class="paso-insp" data-a="anadir">${icono('mas', '', 16)}<span><b>Añadir algo a la escena</b><small>Un personaje, una plataforma, una luz…</small></span></button>
+        <button class="paso-insp" data-a="importar">${icono('subir', '', 16)}<span><b>Traer imágenes, sonidos o modelos</b><small>O arrástralos desde tu escritorio a la escena</small></span></button>
+        <button class="paso-insp" data-a="probar">${icono('play', '', 16)}<span><b>Probar el juego</b><small>Se abre en otra ventana · F5</small></span></button>
+      </div></div>`);
     $('input', c).onchange = async (e) => { if (e.target.checked) { est.proyecto.datos.escena_principal = doc.rel; await est.proyecto.guardar(); log(`Escena principal: ${doc.rel}`, 'ok'); } pintar(); };
+    $('[data-a=anadir]', c).onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); menuTipos(r.left, r.bottom + 4, doc); };
+    $('[data-a=importar]', c).onclick = () => dialogoImportar();
+    $('[data-a=probar]', c).onclick = () => probar();
     cuerpo.append(c);
   }
 

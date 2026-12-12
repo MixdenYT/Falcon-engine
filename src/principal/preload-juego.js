@@ -35,6 +35,14 @@ contextBridge.exposeInMainWorld('falcon', {
     existe: (ruta) => ipcRenderer.invoke('fs:existe', ruta),
     listar: (ruta, recursivo) => ipcRenderer.invoke('fs:listar', ruta, recursivo),
   },
+  // Falcon RTX: el visor nativo con trazado de rayos, DLSS y FSR (src/principal/rtx.js).
+  rtx: {
+    disponible: () => ipcRenderer.invoke('rtx:disponible'),
+    iniciar: (op) => ipcRenderer.invoke('rtx:iniciar', op),
+    enviar: (linea) => ipcRenderer.send('rtx:a', linea),
+    parar: () => ipcRenderer.send('rtx:parar'),
+    alRecibir: escuchar('rtx:de'),
+  },
   juego: {
     alRecibir: escuchar('juego:a'),                       // editor → juego
     informar: (msg) => ipcRenderer.send('juego:de', msg), // juego → editor

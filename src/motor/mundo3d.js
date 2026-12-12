@@ -2,6 +2,7 @@
 import { Escena3D, THREE, aplicarTransformacion, aplicarReflejos, materialPropio } from './escena3d.js';
 import { RECORTABLES, restarCajas, solapan } from './huecos.js';
 import { Lumbre } from './lumbre.js';
+import { EnlaceRTX } from './rtx.js';
 import { Controles3D } from './control3d.js';
 import { Tactico3D } from './tactico3d.js';
 import { resolverCalidad, AjusteAutomatico, CALIDADES } from './graficos.js';
@@ -57,6 +58,13 @@ export class Mundo3D {
     if (!this.m.ctx) this.m.ctx = this.m.lienzo.getContext('2d');
     this.prepararRaton();
     if (!this.controles.lienzo) this.controles.conectar(this.m.lienzo);
+    // Si el juego va con Falcon RTX, el visor se abre (o se vuelve a abrir) con la escena nueva.
+    this.rtx ||= new EnlaceRTX(this);
+    const esc = this.m.escalado;
+    if (this.m.trazado && !(await this.rtx.iniciar(this.m.escenaRel, { rt: true, escalado: esc.modo, calidad: esc.calidad }))) {
+      this.m.trazado = false;
+      this.m.informar({ tipo: 'mostrar', texto: this.rtx.motivo });
+    }
   }
 
   prepararRaton() {
@@ -83,6 +91,7 @@ export class Mundo3D {
 
   destruir() {
     this.tactico.destruir();
+    this.rtx?.parar();
     this.limpiarTrazas(true);
     if (this.lumbre) { this.lumbre.destruir(); this.lumbre = null; }
     void this.escena.destruir();
@@ -574,6 +583,19 @@ export class Mundo3D {
         if (n._colorPrev !== undefined && malla && malla.isMesh && !malla.userData.hueco && !n.props.material) materialPropio(malla).color.set(n.props.color);
         n._colorPrev = n.props.color;
       }
+      // Los scripts pueden hacer que un objeto proyecte sombra o no, y que emita luz.
+      if (n.tipo === 'Malla3D' || n.tipo === 'Personaje3D') {
+        const p = n.props, firma = p.sombras + '|' + p.emision + '|' + p.intensidad_emision;
+        if (n._luzPrev !== undefined && n._luzPrev !== firma) {
+          (o.userData.visual || o.userData.malla || o).traverse(x => { if (x.isMesh && !x.userData.hueco) x.castShadow = p.sombras !== false; });
+          const malla = o.userData.malla;
+          if (n.tipo === 'Malla3D' && malla && malla.isMesh && !malla.userData.hueco && !p.material) {
+            const mat = materialPropio(malla);
+            if (mat.emissive) { mat.emissive.set(p.emision || '#000000'); mat.emissiveIntensity = p.intensidad_emision ?? 1.4; }
+          }
+        }
+        n._luzPrev = firma;
+      }
       if (n.tipo === 'Entorno') {
         // Los scripts pueden cambiar el cielo, la luz ambiental o los ajustes de Lumbre.
         const p = n.props;
@@ -634,7 +656,12 @@ export class Mundo3D {
     if (m.camara.tiempoTemblor > 0 && !m.pausado) m.camara.tiempoTemblor -= dtR * (m.velocidad || 1);
     const prev = cam.position.clone();
     if (t) cam.position.add(new THREE.Vector3((Math.random() - 0.5) * t * 60, (Math.random() - 0.5) * t * 60, 0));
-    if (this.lumbre) {
+    if (this.rtx?.activo) {
+      // La escena la dibuja el visor nativo en su ventana; aquí queda el lienzo en negro con la interfaz.
+      this.rtx.enviar(cam);
+      if (!this._rtxNegro) { this.renderer.setRenderTarget(null); this.renderer.clear(); this._rtxNegro = true; }
+    } else if (this.lumbre) {
+      this._rtxNegro = false;
       this.lumbre.actualizar(cam, dtR, ancho, alto);
       this.lumbre.renderizar(cam, ancho, alto);
       // Mientras Lumbre calcula las sondas por primera vez el juego va más lento: no se mide.

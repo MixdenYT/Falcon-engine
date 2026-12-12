@@ -7,20 +7,28 @@ import { Proyecto } from '../motor/proyecto.js';
 import { necesitaConversion, renombrarScriptsAntiguos } from '../rau/convertir.js';
 import { cargarCompiladorBlueprints, compilarBlueprint } from '../motor/blueprints-rau.js';
 import { icono, logo } from '../ui/iconos.js';
+import { abrirPaleta } from './paleta.js';
+import { activarSoltarGlobal } from './soltar.js';
+import { crearBarraEstado, hojaAtajos } from './ayuda-rapida.js';
+import { mostrarRecorrido } from './recorrido.js';
+import { aplicarAccesibilidad, atajosTamano, TAMANOS, NOMBRES_TAMANO } from '../ui/accesibilidad.js';
 import { el, esc, $, $$, menuBajo, controlesVentana, barraArrastrable, activarGlobos, confirmar, avisar, dialogo } from '../ui/componentes.js';
 
 const falcon = window.falcon;
+// Las vistas del editor. La ayuda dice, en una frase, para qué sirve cada una (se ve al pasar el ratón).
 const MODOS = [
-  { id: '2D', texto: '2D', icono: 'imagen' },
-  { id: '3D', texto: '3D', icono: 'cubo' },
-  { id: 'blueprints', texto: 'Blueprints', icono: 'blueprint' },
-  { id: 'aguila', texto: 'Rau', icono: 'codigo' },
-  { id: 'recursos', texto: 'Recursos', icono: 'carpeta' },
+  { id: '2D', texto: '2D', icono: 'imagen', ayuda: 'Escenas 2D: coloca sprites, plataformas y personajes (Ctrl+1)' },
+  { id: '3D', texto: '3D', icono: 'cubo', ayuda: 'Escenas 3D: coloca objetos, luces y cámaras (Ctrl+2)' },
+  { id: 'blueprints', texto: 'Blueprints', icono: 'blueprint', ayuda: 'Da comportamiento a tus objetos uniendo bloques, sin escribir código (Ctrl+3)' },
+  { id: 'aguila', texto: 'Rau', icono: 'codigo', ayuda: 'Da comportamiento escribiendo código en Rau, en español (Ctrl+4)' },
+  { id: 'recursos', texto: 'Recursos', icono: 'carpeta', ayuda: 'Tus imágenes, sonidos y modelos: impórtalos y prepáralos (Ctrl+5)' },
 ];
 
 let disposicion = null;
 let nombreDisposicion = '';
+let docDisposicion = null; // el documento para el que se hizo la vista
 let cambiandoDisposicion = Promise.resolve();
+let barraEstado = null;
 
 async function iniciar() {
   activarGlobos();
@@ -28,6 +36,10 @@ async function iniciar() {
   est.info = await falcon.app.info();
   const datosApp = await falcon.app.datos();
   est.ajustes = { autoguardado: true, intervaloAutoguardado: 2, tamFuenteCodigo: 14, cuadricula: 32, mostrarFps: true, ...(datosApp.ajustes || {}) };
+  // Accesibilidad (tamaño de la interfaz, contraste, movimiento) y arrastrar archivos desde el escritorio.
+  aplicarAccesibilidad(est.ajustes);
+  atajosTamano((t, f) => { avisar(t); est.ajustes.tamInterfaz = f; barraEstado?.tamano(f); });
+  activarSoltarGlobal();
   est.proyecto = new Proyecto(q.get('proyecto'));
   try { await est.proyecto.cargar(); }
   catch (e) {
@@ -58,8 +70,11 @@ async function iniciar() {
   if (sesion && sesion.modo === 'recursos') est.modo = 'recursos';
 
   pintarBarra();
+  barraEstado = crearBarraEstado($('#app'), () => nombreDisposicion, { buscar: () => abrirPaleta(menus()), atajos: () => hojaAtajos(), tamano: (e) => elegirTamano(e.currentTarget) });
   await relayout();
   document.querySelector('.cargando-editor')?.remove();
+  // La primera vez que se abre el editor (en modo avanzado), el recorrido por sus zonas.
+  if (est.modoEditor === 'avanzado' && !est.ajustes.recorridoVisto) setTimeout(() => recorrido(), 900);
 
   bus.on('doc:activo', (d) => { if (d) est.modo = modoDeDoc(d); pintarModos(); relayout(); guardarSesion(); });
   bus.on('docs:lista', guardarSesion);
@@ -116,7 +131,9 @@ function pintarModos() {
   const cont = $('.modos');
   if (!cont) return;
   const sencillo = est.modoEditor === 'sencillo';
-  cont.innerHTML = MODOS.map(m => `<button data-modo="${m.id}" class="${est.modo === m.id ? 'activo' : ''}">${sencillo ? '' : icono(m.icono, '', 16)}${m.texto}</button>`).join('');
+  cont.setAttribute('role', 'tablist');
+  cont.setAttribute('aria-label', 'Vistas del editor');
+  cont.innerHTML = MODOS.map(m => `<button data-modo="${m.id}" role="tab" aria-selected="${est.modo === m.id}" data-ayuda="${m.ayuda}" class="${est.modo === m.id ? 'activo' : ''}">${sencillo ? '' : icono(m.icono, '', 16)}${m.texto}</button>`).join('');
   $$('button', cont).forEach(b => b.onclick = () => irAModo(b.dataset.modo));
 }
 
@@ -146,9 +163,13 @@ function pintarProbar() {
     <button class="btn principal" data-accion="probar" data-ayuda="Probar el juego (F5)">${icono('play', '', 13)}Probar</button>
     <button class="btn-icono" data-a="pausa" data-ayuda="Pausar (F7)" disabled>${icono('pausa', '', 15)}</button>
     <button class="btn-icono" data-a="stop" data-ayuda="Detener (F8)" disabled>${icono('stop', '', 13)}</button>
-    <button class="btn-icono" data-a="escena" data-ayuda="Probar la escena actual (F6)">${icono('pantalla', '', 16)}</button></div>`);
+    <button class="btn-icono" data-a="escena" data-ayuda="Probar la escena actual (F6)">${icono('pantalla', '', 16)}</button>
+    ${A.puedeProbarNativo() ? `<button class="btn-icono" data-a="nativo" data-ayuda="Probar el juego 100 % Rau, con trazado de rayos (Mayús F5)">${icono('rayos', '', 16)}</button>` : ''}</div>`);
   g.querySelector('[data-accion=probar]').onclick = () => A.probar();
   g.querySelector('[data-a=escena]').onclick = () => probarEscenaActual();
+  const nativo = g.querySelector('[data-a=nativo]');
+  // Compilar tarda unos segundos: el botón se apaga mientras tanto.
+  if (nativo) nativo.onclick = async () => { nativo.disabled = true; try { await A.probarNativo(); } finally { nativo.disabled = false; } };
   z.append(g);
 }
 
@@ -202,11 +223,16 @@ function nombreDeDisposicion() {
 async function relayout() {
   cambiandoDisposicion = cambiandoDisposicion.then(async () => {
     const nombre = nombreDeDisposicion();
-    if (nombre === nombreDisposicion && disposicion) { disposicion.alCambiarDoc && disposicion.alCambiarDoc(); return; }
+    // Las escenas cambian de documento solas (sus visores y paneles escuchan `doc:activo`); las vistas de scripts,
+    // Blueprints, materiales y mallas se hacen para un documento, así que con otro se rehacen (si no, al pasar de un
+    // script a otro se seguía viendo y editando el primero).
+    const sigue = nombre.startsWith('escena') || nombre === 'sencillo' || nombre === 'recursos' || docDisposicion === est.activo;
+    if (nombre === nombreDisposicion && disposicion && sigue) { disposicion.alCambiarDoc && disposicion.alCambiarDoc(); return; }
     if (disposicion) disposicion.destruir();
-    $$('#app > :not(.barra-titulo)').forEach(x => x.remove());
+    $$('#app > :not(.barra-titulo):not(.barra-estado)').forEach(x => x.remove());
     const cont = $('#app');
     nombreDisposicion = nombre;
+    docDisposicion = est.activo;
     try {
       if (nombre === 'escena2D' || nombre === 'escena3D') { const m = await import('./disposiciones/escena.js'); disposicion = await m.crearDisposicionEscena(cont, nombre.slice(-2)); }
       else if (nombre === 'blueprints') { const m = await import('./disposiciones/blueprints.js'); disposicion = await m.crearDisposicionBlueprints(cont); }
@@ -222,6 +248,7 @@ async function relayout() {
     }
     pintarModos();
     pintarCursoFlotante();
+    barraEstado?.consejo();
   }).catch(e => console.error(e));
   return cambiandoDisposicion;
 }
@@ -266,10 +293,11 @@ async function cambiarModoEditor(m) {
 }
 
 // ---------- Menús ----------
-function abrirMenu(b) {
+// Los menús de la barra superior. También los usa la paleta de comandos (Ctrl+P).
+function menus() {
   const d = est.activo;
   const esEscena = d && d.tipo === 'escena';
-  const items = {
+  return {
     Escena: [
       { texto: 'Nueva escena 2D', icono: 'imagen', accion: () => A.nuevaEscena('2D') },
       { texto: 'Nueva escena 3D', icono: 'cubo', accion: () => A.nuevaEscena('3D') },
@@ -292,6 +320,8 @@ function abrirMenu(b) {
     Depurar: [
       { texto: 'Probar', icono: 'play', atajo: 'F5', accion: () => A.probar() },
       { texto: 'Probar la escena actual', icono: 'pantalla', atajo: 'F6', accion: probarEscenaActual },
+      // El juego entero compilado con Rau a un .exe con trazado de rayos (solo 3D en Windows x64).
+      ...(A.puedeProbarNativo() ? [{ texto: 'Probar 100 % Rau con trazado de rayos (beta)', icono: 'play', atajo: 'Mayús F5', accion: () => A.probarNativo() }] : []),
       { texto: est.juego.pausado ? 'Seguir' : 'Pausar', icono: 'pausa', atajo: 'F7', desactivado: !est.juego.activo, accion: () => A.pausarJuego() },
       { texto: 'Detener', icono: 'stop', atajo: 'F8', desactivado: !est.juego.activo, accion: () => A.detener() },
       '-',
@@ -318,15 +348,21 @@ function abrirMenu(b) {
       { texto: 'Blueprints paso a paso', icono: 'blueprint', accion: () => A.abrirGuia('blueprints') },
       { texto: 'Atajos de teclado', icono: 'boton', accion: () => A.abrirGuia('atajos') },
       { texto: 'Exportar tu juego', icono: 'exportar', accion: () => A.abrirGuia('exportar') },
+      { texto: 'Tu juego 100 % Rau (beta)', icono: 'rayos', accion: () => A.abrirGuia('nativo') },
       { texto: 'Iluminación global · Lumbre', icono: 'sol', accion: () => A.abrirGuia('lumbre') },
       { texto: 'Controles 3D · primera y tercera persona', icono: 'persona', accion: () => A.abrirGuia('controles3d') },
       { texto: 'Curso «Mi primer juego» (modo Sencillo)', icono: 'estrella', accion: () => cambiarModoEditor('sencillo') },
+      { texto: 'Recorrido por el editor', icono: 'info', accion: () => recorrido() },
+      '-',
+      { texto: 'Atajos de teclado', icono: 'teclado', atajo: 'F1', accion: () => hojaAtajos() },
+      { texto: 'Buscar acción, archivo o nodo…', icono: 'buscar', atajo: 'Ctrl P', accion: () => abrirPaleta(menus()) },
+      { texto: 'Buscar en todos los scripts…', atajo: 'Ctrl Mayús F', accion: () => abrirPaleta(menus(), '# ') },
       '-',
       { texto: 'Acerca de Falcon engine', icono: 'info', accion: () => A.acercaDe() },
     ],
-  }[b.dataset.menu];
-  menuBajo(b, items);
+  };
 }
+function abrirMenu(b) { menuBajo(b, menus()[b.dataset.menu]); }
 
 async function abrirEscenaDialogo() {
   const escenas = est.archivos.filter(a => a.rel.endsWith('.fscn'));
@@ -367,7 +403,7 @@ async function renombrarAntiguos() {
 
 /**
  * Si el proyecto tiene scripts de Águila, explica la conversión a Rau y la hace si se acepta. Al abrir el proyecto
- * solo se pregunta una vez (si se rechaza, queda anotado en el proyecto y se puede hacer desde el menú Juego).
+ * solo se pregunta una vez (si se rechaza, queda anotado en el proyecto y se puede hacer desde el menú Depurar).
  */
 async function ofrecerConversion(pedida) {
   if (!necesitaConversion(est.archivos.map(a => a.rel))) return;
@@ -387,7 +423,7 @@ async function ofrecerConversion(pedida) {
     botones: [{ texto: 'Ahora no', tipo: 'secundario', valor: false }, { texto: 'Convertir a Rau', tipo: 'principal', valor: true }],
   });
   if (!r) {
-    if (!pedida) { est.proyecto.datos.conversion_rau = 'rechazada'; await est.proyecto.guardar(); log('Conversión a Rau aplazada: está en el menú Juego.', 'aviso'); }
+    if (!pedida) { est.proyecto.datos.conversion_rau = 'rechazada'; await est.proyecto.guardar(); log('Conversión a Rau aplazada: está en el menú Depurar.', 'aviso'); }
     return;
   }
   const { convertirProyecto } = await import('../rau/convertir.js');
@@ -470,11 +506,16 @@ async function alCerrar(e) {
 function atajos(e) {
   const enTexto = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
   const ctrl = e.ctrlKey || e.metaKey;
+  if (e.key === 'F5' && e.shiftKey) { e.preventDefault(); A.probarNativo(); return; }
   if (e.key === 'F5') { e.preventDefault(); A.probar(); return; }
   if (e.key === 'F6') { e.preventDefault(); probarEscenaActual(); return; }
   if (e.key === 'F7') { e.preventDefault(); if (est.juego.activo) A.pausarJuego(); return; }
   if (e.key === 'F8') { e.preventDefault(); if (est.juego.activo) A.detener(); return; }
   if (ctrl && e.code === 'KeyS') { e.preventDefault(); e.shiftKey ? A.guardarTodo() : A.guardar(); return; }
+  if (e.key === 'F1') { e.preventDefault(); hojaAtajos(); return; }
+  // Paleta de comandos: Ctrl+P (acciones, archivos y nodos) y Ctrl+Mayús+F (texto en todos los scripts).
+  if (ctrl && e.code === 'KeyP') { e.preventDefault(); abrirPaleta(menus()); return; }
+  if (ctrl && e.shiftKey && e.code === 'KeyF') { e.preventDefault(); abrirPaleta(menus(), '# '); return; }
   if (ctrl && e.code === 'KeyW') { e.preventDefault(); if (est.activo) cerrarDoc(est.activo); return; }
   if (ctrl && /^Digit[1-5]$/.test(e.code) && est.modoEditor === 'avanzado') { e.preventDefault(); irAModo(MODOS[Number(e.code.slice(5)) - 1].id); return; }
   if (enTexto) return;
@@ -487,6 +528,31 @@ function atajos(e) {
   if (ctrl && e.code === 'KeyC') { copiarNodos(d); return; }
   if (ctrl && e.code === 'KeyV') { e.preventDefault(); pegarNodos(d); return; }
   if ((e.key === 'Delete') && d.seleccion.length && !e.target.closest('canvas')) { eliminarNodos(d); }
+}
+
+// El recorrido por las zonas del editor, en la vista de escena (es donde están todas). Se recuerda que ya se vio.
+async function recorrido() {
+  if (est.modoEditor === 'sencillo') await cambiarModoEditor('avanzado');
+  if (!nombreDisposicion.startsWith('escena')) await irAModo(est.proyecto.datos.tipo === '3D' ? '3D' : '2D');
+  mostrarRecorrido(async () => {
+    if (est.ajustes.recorridoVisto) return;
+    est.ajustes.recorridoVisto = true;
+    const datos = await falcon.app.datos();
+    (datos.ajustes ||= {}).recorridoVisto = true;
+    await falcon.app.guardarDatos(datos);
+  });
+}
+
+// Tamaño de la interfaz desde la barra de estado: se aplica al momento y se recuerda.
+function elegirTamano(boton) {
+  menuBajo(boton, TAMANOS.map(t => ({ texto: NOMBRES_TAMANO[t], icono: (est.ajustes.tamInterfaz || 1) === t ? 'check' : 'vacio', accion: async () => {
+    const datos = await falcon.app.datos();
+    (datos.ajustes ||= {}).tamInterfaz = t;
+    await falcon.app.guardarDatos(datos);
+    est.ajustes.tamInterfaz = t;
+    aplicarAccesibilidad(est.ajustes);
+    barraEstado?.tamano(t);
+  } })));
 }
 
 function iniciarAutoguardado() {

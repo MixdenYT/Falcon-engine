@@ -1,0 +1,86 @@
+# imagen.rau · leer imágenes (PNG, JPG, BMP, GIF) en Rau con GDI+, la API plana de Windows (gdiplus.dll), por la FFI.
+#
+#     im = leer_imagen("texturas/piedra.png", 1024)
+#     si im.ancho > 0: ...   # im.pixeles: ancho × alto píxeles RGBA de 8 bits, fila a fila desde arriba
+#
+# Las que pasan de `lado_maximo` píxeles se reducen al leerlas (vecino más cercano): una textura de juego no necesita
+# más en este visor y así cabe en la GPU sin pensarlo.
+importar nativo.bufer
+
+externa "gdiplus.dll" func GdiplusStartup(ficha: entero, entrada: entero, salida: entero) -> i32
+externa "gdiplus.dll" func GdipCreateBitmapFromFile(ruta: entero, imagen: entero) -> i32
+externa "gdiplus.dll" func GdipGetImageWidth(imagen: entero, ancho: entero) -> i32
+externa "gdiplus.dll" func GdipGetImageHeight(imagen: entero, alto: entero) -> i32
+externa "gdiplus.dll" func GdipBitmapLockBits(imagen: entero, rect: entero, modo: u32, formato: i32, datos: entero) -> i32
+externa "gdiplus.dll" func GdipBitmapUnlockBits(imagen: entero, datos: entero) -> i32
+externa "gdiplus.dll" func GdipDisposeImage(imagen: entero) -> i32
+
+estructura Imagen:
+    ancho: entero
+    alto: entero
+    pixeles: Bufer
+
+global gdiplus_listo = falso
+
+func imagen_vacia() -> Imagen:
+    devolver Imagen(0, 0, bufer(4))
+
+func leer_imagen(ruta: texto, lado_maximo: entero) -> Imagen:
+    si no existe_archivo(ruta):
+        devolver imagen_vacia()
+    s = bufer(64)
+    si no gdiplus_listo:
+        # GdiplusStartupInput: versión 1, sin avisos de depuración.
+        entrada = bufer(24)
+        poner_i32(entrada, 0, 1)
+        si GdiplusStartup(direccion(s, 0), direccion(entrada, 0), 0) != 0:
+            devolver imagen_vacia()
+        gdiplus_listo = verdadero
+    nombre = bufer(2 * largo(bytes(ruta)) + 4)
+    poner_texto_ancho(nombre, 0, reemplazar(ruta, "/", "\\"))
+    si GdipCreateBitmapFromFile(direccion(nombre, 0), direccion(s, 0)) != 0:
+        devolver imagen_vacia()
+    im = leer_i64(s, 0)
+    GdipGetImageWidth(im, direccion(s, 8))
+    GdipGetImageHeight(im, direccion(s, 16))
+    ancho = leer_i32(s, 8)
+    alto = leer_i32(s, 16)
+    # Rect {0, 0, ancho, alto} y BitmapData (Width, Height, Stride, PixelFormat, Scan0, Reserved): 32 bits ARGB.
+    poner_i32(s, 24, 0)
+    poner_i32(s, 28, 0)
+    poner_i32(s, 32, ancho)
+    poner_i32(s, 36, alto)
+    datos = bufer(32)
+    si ancho <= 0 o alto <= 0 o GdipBitmapLockBits(im, direccion(s, 24), 1, 2498570, direccion(datos, 0)) != 0:
+        GdipDisposeImage(im)
+        devolver imagen_vacia()
+    paso = leer_i32(datos, 8)
+    origen = Bufer(leer_i64(datos, 16), absoluto(paso) * alto)
+    si paso < 0:
+        # Filas de abajo arriba: Scan0 apunta a la última y el paso es negativo.
+        origen = Bufer(leer_i64(datos, 16) + paso * (alto - 1), -paso * alto)
+    reduccion = 1
+    mientras ancho // reduccion > lado_maximo o alto // reduccion > lado_maximo:
+        reduccion += 1
+    w = maximo(ancho // reduccion, 1)
+    h = maximo(alto // reduccion, 1)
+    pixeles = bufer(4 * w * h)
+    para y_ en rango(h):
+        fila = y_ * reduccion * absoluto(paso)
+        si paso < 0:
+            fila = (alto - 1 - y_ * reduccion) * absoluto(paso)
+        para x en rango(w):
+            p = fila + 4 * x * reduccion
+            # En memoria es BGRA; el shader quiere RGBA.
+            poner_u8(pixeles, 4 * (y_ * w + x), leer_u8(origen, p + 2))
+            poner_u8(pixeles, 4 * (y_ * w + x) + 1, leer_u8(origen, p + 1))
+            poner_u8(pixeles, 4 * (y_ * w + x) + 2, leer_u8(origen, p))
+            poner_u8(pixeles, 4 * (y_ * w + x) + 3, leer_u8(origen, p + 3))
+    GdipBitmapUnlockBits(im, direccion(datos, 0))
+    GdipDisposeImage(im)
+    devolver Imagen(w, h, pixeles)
+
+func absoluto(n: entero) -> entero:
+    si n < 0:
+        devolver -n
+    devolver n

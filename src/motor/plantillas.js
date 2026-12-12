@@ -17,6 +17,7 @@ export const PLANTILLAS = [
   { id: 'plataformas', nombre: 'Plataformas', tipo: '2D', descripcion: 'Salta, recoge monedas, esquiva enemigos y llega a la bandera.', icono: 'persona', etiqueta: 'Blueprints + Rau' },
   { id: 'topdown', nombre: 'Aventura top-down', tipo: '2D', descripcion: 'Vista desde arriba: recoge gemas y huye de las babosas.', icono: 'estrella', etiqueta: 'Rau' },
   { id: 'puzzle', nombre: 'Puzle de cajas', tipo: '2D', descripcion: 'Empuja las cajas hasta las marcas, casilla a casilla.', icono: 'plantillas', etiqueta: 'Rau' },
+  { id: 'recolector', nombre: 'Recolector 3D', tipo: '3D', descripcion: 'Recoge las cinco monedas antes de nada. Pequeño, en Rau y listo para exportar como .exe nativo.', icono: 'moneda', etiqueta: 'Rau · 100 % nativo' },
   { id: 'mazmorra', nombre: 'Mazmorra 3D', tipo: '3D', descripcion: 'Explora en tercera persona con antorchas y un cofre.', icono: 'cubo', etiqueta: 'Blueprints' },
   { id: 'pruebas_luz', nombre: 'Pruebas de iluminación', tipo: '3D', descripcion: 'Mapa para probar Lumbre: rebotes de color, ventana, espejos, neón, sombras y día/noche.', icono: 'sol', etiqueta: 'Lumbre' },
   { id: 'curso', nombre: 'Mi primer juego', tipo: '2D', descripcion: 'El proyecto del curso guiado, en modo Sencillo.', icono: 'libro', etiqueta: 'Curso' },
@@ -660,6 +661,77 @@ async function plantillaMazmorra(nombre) {
   return { datos, archivos, importacion: {}, carpetas: CARPETAS_3D, abrir: ['escenas/mazmorra.fscn'] };
 }
 
+// ---------- Recolector 3D ----------
+// Un juego entero con lo que mejor se entiende al empezar: monedas que giran y se recogen al tocarlas (`toca`), un
+// marcador (una Etiqueta con su script), sonidos, música y ganar al tenerlas todas. Todo lo que usa funciona igual en
+// el editor y en el juego exportado 100 % en Rau (examples/native-rtx).
+const S_RECOLECTOR = {
+  moneda: `# moneda.rau · gira y, cuando el jugador la toca, suma un punto, suena y desaparece
+clase Moneda extiende Malla3D:
+    exportar giro = 120.0
+
+    cuando se_actualiza(delta):
+        yo.rotacion_y += giro * delta
+
+    cuando toca(otro):
+        si otro.nombre == "Jugador":
+            ganar_puntos(1)
+            sonar("moneda")
+            temblar_camara(2.0, 0.15)
+            yo.eliminar()
+`,
+  marcador: `# marcador.rau · cuenta las monedas y gana la partida al tenerlas todas
+clase Marcador extiende Etiqueta:
+    exportar total = 5
+
+    cuando empieza():
+        musica("tema", 0.4)
+
+    cuando se_actualiza(delta):
+        yo.texto = texto(puntos()) + " / " + texto(total)
+        si puntos() >= total:
+            sonar("ganar")
+            ganar_partida()
+`,
+};
+
+async function plantillaRecolector(nombre) {
+  const archivos = {};
+  archivos['texturas/piedra_color.png'] = await gen.texturaPiedra();
+  archivos['texturas/madera.png'] = await gen.texturaMadera();
+  archivos['materiales/piedra.mat'] = materialBasico('piedra', { color: '#D8D2C4', rugosidad: 0.85, textura: 'texturas/piedra_color.png' });
+  archivos['materiales/madera.mat'] = materialBasico('madera', { color: '#FFFFFF', rugosidad: 0.7, textura: 'texturas/madera.png' });
+  archivos['materiales/oro.mat'] = materialBasico('oro', { color: '#FFC83D', rugosidad: 0.3, metalico: 0.9, emision: '#3A2600' });
+  archivos['sonidos/moneda.wav'] = gen.sintetizar('moneda');
+  archivos['sonidos/ganar.wav'] = gen.sintetizar('ganar');
+  archivos['música/tema.wav'] = gen.sintetizar('tema');
+  const caja = (n, x, z, sx, alto, sz) => N('Malla3D', n, { posicion: [x, alto / 2, z], escala: [sx, alto, sz], malla: 'cubo', material: 'materiales/madera.mat', color: '#B88A55', escala_textura: 1 });
+  const moneda = (n, x, y, z) => N('Malla3D', n, { posicion: [x, y, z], escala: [0.7, 0.7, 0.18], malla: 'esfera', material: 'materiales/oro.mat', color: '#FFC83D', colision: 'area', sombras: true }, [], { script: 'scripts/moneda.rau', grupos: ['monedas'] });
+  const raiz = N('Nodo3D', 'Recolector', {}, [
+    N('Entorno', 'Entorno', { cielo: '#5C8FD6', horizonte: '#CFE0EE', ambiente: 0.45 }),
+    N('Luz3D', 'Sol', { posicion: [6, 12, 4], rotacion: [-50, 30, 0], tipo_luz: 'sol', intensidad: 2.6, color: '#FFF1DC' }),
+    N('Malla3D', 'Suelo', { posicion: [0, 0, 0], escala: [30, 1, 30], malla: 'plano', material: 'materiales/piedra.mat', color: '#D8D2C4', colision: 'caja', escala_textura: 2 }),
+    N('Nodo3D', 'Cajas', {}, [caja('Plataforma', 0, -8, 3, 0.8, 3), caja('Caja', -5, -2, 1.5, 1.5, 1.5), caja('Caja2', 6, 2, 1.5, 1, 1.5), caja('Muro', -9, 6, 1, 2, 6)]),
+    N('Nodo3D', 'Monedas', {}, [moneda('Moneda', 3, 1, -3), moneda('Moneda2', -6, 1, 4), moneda('Moneda3', 7, 1, 7), moneda('Moneda4', 0, 1.7, -8), moneda('Moneda5', -4, 1, -9)]),
+    N('Personaje3D', 'Jugador', { posicion: [0, 0, 6], controles: 'tercera_persona', color: '#3DDC84' }, [
+      N('Camara3D', 'Cámara3D', { posicion: [0, 3.2, 6], rotacion: [-18, 0, 0], fov: 65, actual: true }),
+    ]),
+    N('Interfaz', 'Interfaz', {}, [
+      N('Etiqueta', 'Marcador', { posicion: [24, 22], texto: '0 / 5', tam: 26, icono: 'moneda', fondo: true }, [], { script: 'scripts/marcador.rau' }),
+      N('Etiqueta', 'Ayuda', { posicion: [640, 684], texto: 'WASD moverte · ratón para mirar · Espacio saltar · recoge las cinco monedas', tam: 15, color: '#2B3A33', alineacion: 'centro' }),
+    ]),
+  ]);
+  Object.assign(archivos, {
+    'escenas/recolector.fscn': escenaVacia('3D', raiz),
+    'scripts/moneda.rau': S_RECOLECTOR.moneda,
+    'scripts/marcador.rau': S_RECOLECTOR.marcador,
+  });
+  const datos = datosProyecto(nombre, '3D');
+  datos.escena_principal = 'escenas/recolector.fscn';
+  datos.gravedad = 18;
+  return { datos, archivos, importacion: {}, carpetas: CARPETAS_3D, abrir: ['escenas/recolector.fscn'] };
+}
+
 // ---------- Pruebas de iluminación ----------
 const S_LUZ = {
   ciclo: `# ciclo_dia.rau · pulsa E para pasar del día a la noche (y al revés)
@@ -909,7 +981,7 @@ const CONSTRUCTORES = {
   shooter_tercera: (nombre) => plantillaShooter(nombre, 'tercera_persona'),
   shooter_primera: plantillaCQB,
   vacio2d: plantillaVacio2D, vacio3d: plantillaVacio3D, plataformas: plantillaPlataformas,
-  topdown: plantillaTopdown, puzzle: plantillaPuzzle, mazmorra: plantillaMazmorra, pruebas_luz: plantillaPruebasLuz, curso: plantillaCurso,
+  topdown: plantillaTopdown, puzzle: plantillaPuzzle, mazmorra: plantillaMazmorra, recolector: plantillaRecolector, pruebas_luz: plantillaPruebasLuz, curso: plantillaCurso,
 };
 
 /**

@@ -79,6 +79,11 @@ externa propiedad Nodo.emitiendo: booleano
 externa propiedad Nodo.texto: texto
 externa propiedad Nodo.tam: decimal
 externa propiedad Nodo.intensidad: decimal
+# Si el objeto o personaje proyecta sombra (con Lumbre y con trazado de rayos).
+externa propiedad Nodo.sombras: booleano
+# Luz propia de un Objeto 3D: su color ("#FF8800"; "#000000" es apagada) y su fuerza. Con trazado de rayos ilumina y da sombras.
+externa propiedad Nodo.emision: texto
+externa propiedad Nodo.intensidad_emision: decimal
 externa propiedad Nodo.fov: decimal
 externa propiedad Nodo.volumen: decimal
 externa propiedad Nodo.restante: decimal
@@ -210,6 +215,14 @@ externa func temblar_camara()
 externa func temblar_camara(fuerza: decimal, segundos: decimal)
 externa func calidad_grafica() -> texto
 externa func calidad_grafica(nivel: texto) -> texto
+# Falcon RTX: trazado de rayos por hardware en el visor nativo. Devuelve si está pedido.
+externa func trazado_rayos() -> booleano
+externa func trazado_rayos(activo: booleano) -> booleano
+# Reescalado de Falcon RTX. Modo: "auto", "dlss", "fsr" o "apagado". Calidad: "nativa", "calidad",
+# "equilibrado", "rendimiento" o "ultra_rendimiento". Devuelve el modo.
+externa func reescalado() -> texto
+externa func reescalado(modo: texto) -> texto
+externa func reescalado(modo: texto, calidad: texto) -> texto
 externa func pausar_juego()
 externa func pausar_juego(pausado: booleano)
 

@@ -557,11 +557,13 @@ export class Escena3D {
     // Las mallas con el mismo color, rugosidad y metálico comparten material (menos cambios de estado al dibujar).
     // Quien vaya a modificar el material de una malla debe llamar antes a materialPropio().
     const color = p.color || '#8A8F8C', rugosidad = p.rugosidad ?? 0.7, metalico = p.metalico ?? 0;
-    const clave = `${color}|${rugosidad}|${metalico}`;
+    const emision = p.emision && !/^#0{3,6}$/.test(p.emision) ? p.emision : '', fuerza = p.intensidad_emision ?? 1.4;
+    const clave = `${color}|${rugosidad}|${metalico}|${emision}|${emision ? fuerza : ''}`;
     this.materialesComunes ||= new Map();
     let m = this.materialesComunes.get(clave);
     if (!m) {
       m = new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: rugosidad, metalness: metalico });
+      if (emision) { m.emissive.set(emision); m.emissiveIntensity = fuerza; }
       m.userData.comun = true;
       this.materialesComunes.set(clave, m);
     }

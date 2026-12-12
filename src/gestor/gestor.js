@@ -5,6 +5,7 @@ import { PLANTILLAS, crearProyecto } from '../motor/plantillas.js';
 import { GUIAS } from '../ui/guias.js';
 import { LECCIONES } from '../editor/lecciones.js';
 import { tarjetaApoyo, botonApoyo, iniciarComunidad } from './comunidad.js';
+import { aplicarAccesibilidad, atajosTamano, TAMANOS, NOMBRES_TAMANO } from '../ui/accesibilidad.js';
 
 const falcon = window.falcon;
 let info, datos;
@@ -22,6 +23,9 @@ async function iniciar() {
   datos.ajustes = { ...AJUSTES_DEF, ...(datos.ajustes || {}) };
   if (!datos.ajustes.carpetaProyectos) datos.ajustes.carpetaProyectos = info.documentos.replace(/\\/g, '/') + '/Falcon Engine Proyectos';
   activarGlobos();
+  aplicarAccesibilidad(datos.ajustes);
+  atajosTamano((t, f) => { datos.ajustes.tamInterfaz = f; avisar(t); });
+  activarSoltarProyecto();
   pintarMarco();
   await comprobarRecientes();
   pintar();
@@ -192,6 +196,29 @@ async function borrarProyecto(r) {
   avisar('Proyecto enviado a la papelera');
 }
 
+// Arrastrar la carpeta de un proyecto (desde el Explorador o el escritorio) a la ventana lo abre.
+function activarSoltarProyecto() {
+  const capa = el(`<div class="capa-soltar oculto" aria-hidden="true"><div class="tarjeta-soltar"><span class="caja">${icono('carpetaAbierta', '', 26)}</span><div><b>Suelta la carpeta de tu proyecto para abrirlo</b><span>La que contiene el archivo proyecto.falcon.</span></div></div></div>`);
+  document.body.append(capa);
+  const esArchivos = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  document.addEventListener('dragover', (e) => { if (!esArchivos(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; capa.classList.remove('oculto'); });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) capa.classList.add('oculto'); });
+  document.addEventListener('drop', async (e) => {
+    if (!esArchivos(e)) return;
+    e.preventDefault();
+    capa.classList.add('oculto');
+    const ruta = [...e.dataTransfer.files].map(f => falcon.fs.rutaDeArchivo(f)).find(Boolean);
+    if (!ruta) return;
+    // Si se suelta el propio proyecto.falcon, vale su carpeta.
+    const carpeta = /proyecto\.(falcon|talon)$/i.test(ruta) ? ruta.replace(/[\\/][^\\/]+$/, '') : ruta;
+    if (!(await falcon.fs.existe(await falcon.app.archivoProyecto(carpeta)))) {
+      avisar('Eso no es un proyecto de Falcon: suelta la carpeta que tiene el archivo proyecto.falcon.', 'error', 5000);
+      return;
+    }
+    falcon.app.abrirProyecto(carpeta);
+  });
+}
+
 async function abrirProyectoDialogo(titulo = 'Abrir proyecto') {
   const ruta = await falcon.dialogo.carpeta({ titulo, ruta: datos.ajustes.carpetaProyectos });
   if (!ruta) return;
@@ -310,21 +337,37 @@ const ILUSTRACION_PLANTILLA = {
   shooter_tercera: () => `<svg viewBox="0 0 360 150"><rect width="360" height="150" fill="#87ABBA"/><path d="M0 82H360V150H0Z" fill="#355B49"/><path d="M150 150 173 82H190L230 150" fill="#929782"/><path d="M30 100V48H103V100ZM257 100V30H330V100Z" fill="#52788B"/><path d="M210 107H267V126H210Z" fill="#B7A17B"/><circle cx="153" cy="100" r="9" fill="#61C8C0"/><path d="M145 112H162V146H145Z" fill="#61C8C0"/><path d="M175 75h10m-5-5v10" stroke="white"/><circle cx="195" cy="92" r="5" fill="#F36B64"/></svg>`,
   shooter_primera: () => `<svg viewBox="0 0 360 150"><rect width="360" height="150" fill="#172830"/><path d="M0 0 138 50V100L0 150ZM360 0 222 50V100L360 150Z" fill="#506879"/><path d="M0 150 138 100H222L360 150" fill="#414953"/><path d="M35 115V45L87 54V108ZM273 108V54L325 45V115Z" fill="#0C1C24"/><path d="M175 75h10m-5-5v10" stroke="#E7EDE9" stroke-width="2"/><rect x="167" y="88" width="18" height="28" fill="#F36B64"/><path d="M155 30H205" stroke="#A3DFFF" stroke-width="5"/></svg>`,
   vacio2d: () => ilustracion('2D', 0), vacio3d: () => ilustracion('3D', 0), plataformas: () => ilustracion('2D', 0),
+  recolector: () => `<svg viewBox="0 0 360 150" preserveAspectRatio="xMidYMid slice"><rect width="360" height="150" fill="#5C8FD6"/><path d="M0 92H360V150H0Z" fill="#CFC6B4"/><path d="M0 92H360" stroke="#B5AA94" stroke-width="2"/><rect x="238" y="70" width="58" height="30" rx="3" fill="#B88A55"/><rect x="40" y="62" width="34" height="38" rx="3" fill="#A87C4A"/><g fill="#FFC83D" stroke="#C98F2E" stroke-width="3"><ellipse cx="120" cy="78" rx="9" ry="13"/><ellipse cx="205" cy="68" rx="9" ry="13"/><ellipse cx="267" cy="52" rx="9" ry="13"/><ellipse cx="320" cy="84" rx="9" ry="13"/></g><rect x="160" y="74" width="24" height="44" rx="12" fill="#3DDC84"/><rect x="246" y="12" width="74" height="24" rx="12" fill="#0B0F0D" opacity=".7"/><circle cx="262" cy="24" r="6" fill="#FFC83D"/><rect x="274" y="20" width="36" height="8" rx="4" fill="#E7EDE9"/></svg>`,
   topdown: () => ilustracion('2D', 2), puzzle: () => ilustracion('2D', 1), mazmorra: () => ilustracion('3D', 0), curso: () => ilustracion('2D', 0),
 };
 
+// Lo difícil que es cada plantilla, para que quien empieza sepa por dónde ir. Las que no están, intermedias.
+const NIVEL_PLANTILLA = {
+  curso: 'empezar', vacio2d: 'empezar', vacio3d: 'empezar', plataformas: 'empezar', recolector: 'empezar', academia_blueprints: 'empezar', topdown: 'empezar',
+  puzzle: 'intermedio', mazmorra: 'intermedio',
+  pruebas_luz: 'avanzado', shooter_tercera: 'avanzado', shooter_primera: 'avanzado',
+};
+const NIVELES = { empezar: 'Para empezar', intermedio: 'Intermedio', avanzado: 'Avanzado' };
+const nivelDe = (p) => NIVEL_PLANTILLA[p.id] || 'intermedio';
+let filtroPlantillas = '';
+
 function vistaPlantillas(c) {
+  const orden = Object.keys(NIVELES);
+  const lista = PLANTILLAS.filter(p => !filtroPlantillas || nivelDe(p) === filtroPlantillas)
+    .sort((a, b) => orden.indexOf(nivelDe(a)) - orden.indexOf(nivelDe(b)));
   c.innerHTML = `
     <header class="cabecera"><div><h1>Plantillas</h1><p>Proyectos completos para empezar: con escenas, Blueprints, scripts en Rau, sprites y sonidos.</p></div></header>
-    <section class="plantillas">${PLANTILLAS.map(p => `
+    <div class="segmentado filtro-plantillas" role="group" aria-label="Filtrar las plantillas por nivel">${[['', 'Todas'], ...Object.entries(NIVELES)].map(([k, t]) => `<button data-nivel="${k}" class="${filtroPlantillas === k ? 'activo' : ''}" aria-pressed="${filtroPlantillas === k}">${t}</button>`).join('')}</div>
+    <section class="plantillas">${lista.map(p => `
       <article class="plantilla">
-        <div class="miniatura">${ILUSTRACION_PLANTILLA[p.id]?.() || ilustracion(p.tipo)}</div>
+        <div class="miniatura"><span class="nivel-plantilla ${nivelDe(p)}">${NIVELES[nivelDe(p)]}</span>${ILUSTRACION_PLANTILLA[p.id]?.() || ilustracion(p.tipo)}</div>
         <div class="info"><b>${esc(p.nombre)}</b><p>${esc(p.descripcion)}</p>
           <div class="fila-flex"><span class="etiqueta-plantilla">${p.tipo}${p.etiqueta ? ' · ' + esc(p.etiqueta) : ''}</span><button class="btn principal peq" data-p="${p.id}">Usar plantilla</button></div>
         </div>
       </article>`).join('')}
     </section>`;
   $$('[data-p]', c).forEach(b => b.onclick = () => nuevoProyecto(b.dataset.p));
+  $$('[data-nivel]', c).forEach(b => b.onclick = () => { filtroPlantillas = b.dataset.nivel; vistaPlantillas(c); c.querySelector(`[data-nivel="${filtroPlantillas}"]`)?.focus(); });
 }
 
 // ---------- Vista Aprender ----------
@@ -364,7 +407,13 @@ function vistaAjustes(c) {
         <div class="control">${interruptor(a.autoguardado, '', 'autoguardado')}<select class="campo" data-k="intervaloAutoguardado" style="width:120px">${[1, 2, 5, 10].map(m => `<option value="${m}" ${a.intervaloAutoguardado == m ? 'selected' : ''}>cada ${m} min</option>`).join('')}</select></div></div>
       <div class="ajuste"><div class="texto-ajuste"><b>Abrir el último proyecto al iniciar</b><span>Salta el gestor y continúa donde lo dejaste.</span></div>
         <div class="control">${interruptor(a.abrirUltimo, '', 'abrirUltimo')}</div></div>
-      <div class="ajuste"><div class="texto-ajuste"><b>Tamaño de letra del código</b><span>En el editor de Águila. También con A− / A+.</span></div>
+      <div class="ajuste"><div class="texto-ajuste"><b>Tamaño de la interfaz</b><span>Agranda menús, paneles y textos en todas las ventanas. También con Ctrl + y Ctrl −.</span></div>
+        <div class="control"><select class="campo" data-k="tamInterfaz" style="width:190px">${TAMANOS.map(t => `<option value="${t}" ${(Number(a.tamInterfaz) || 1) === t ? 'selected' : ''}>${NOMBRES_TAMANO[t]}</option>`).join('')}</select></div></div>
+      <div class="ajuste"><div class="texto-ajuste"><b>Contraste alto</b><span>Textos secundarios y bordes más claros, para leer mejor con mucha luz o con vista cansada.</span></div>
+        <div class="control">${interruptor(a.contrasteAlto, '', 'contrasteAlto')}</div></div>
+      <div class="ajuste"><div class="texto-ajuste"><b>Reducir animaciones</b><span>Los menús y avisos aparecen sin movimiento. Si tu sistema ya lo pide, se hace solo.</span></div>
+        <div class="control">${interruptor(a.menosMovimiento, '', 'menosMovimiento')}</div></div>
+      <div class="ajuste"><div class="texto-ajuste"><b>Tamaño de letra del código</b><span>En el editor de Rau. También con A− / A+.</span></div>
         <div class="control"><select class="campo" data-k="tamFuenteCodigo" style="width:120px">${[12, 13, 14, 15, 16, 18, 20].map(m => `<option value="${m}" ${a.tamFuenteCodigo == m ? 'selected' : ''}>${m} px</option>`).join('')}</select></div></div>
       <div class="ajuste"><div class="texto-ajuste"><b>Mostrar FPS al probar</b><span>Fotogramas por segundo en la barra de la ventana de prueba.</span></div>
         <div class="control">${interruptor(a.mostrarFps, '', 'mostrarFps')}</div></div>
@@ -373,7 +422,7 @@ function vistaAjustes(c) {
       <div class="ajuste"><div class="texto-ajuste"><b>Sistema</b><span>Falcon engine ${esc(info.version)} · ${esc(info.plataforma)} ${esc(info.arquitectura)} · Electron ${esc(info.electron)}</span></div>
         <div class="control"><button class="btn secundario peq" data-a="borrar-recientes">Vaciar recientes</button></div></div>
     </section>`;
-  const guardar = async () => { await guardarDatos(); avisar('Ajustes guardados'); };
+  const guardar = async () => { await guardarDatos(); aplicarAccesibilidad(a); avisar('Ajustes guardados'); };
   $$('[data-k]', c).forEach(e => {
     if (e.classList.contains('segmentado')) {
       const pintarSeg = () => $$('button', e).forEach(b => b.classList.toggle('activo', b.dataset.v === a[e.dataset.k]));

@@ -101,6 +101,8 @@ const P = {
   pantalla: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.5V20"/>',
   luzPuntual: '<circle cx="12" cy="10" r="4"/><path d="M12 17v4M8.5 14.5l-2.5 3M15.5 14.5l2.5 3"/>',
   foco: '<path d="M8 4h8l-1.5 6h-5z"/><path d="M9.5 10L5 20h14l-4.5-10"/>',
+  teclado: '<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M17 10h.01M7 14h10"/>',
+  lupa: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4M8.5 11h5M11 8.5v5"/>',
   vacio: '',
 };
 

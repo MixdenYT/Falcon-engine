@@ -1,5 +1,6 @@
 // El mundo del juego en ejecución: nodos vivos, scripts (Rau y Águila), física, eventos y la API que usan los dos.
 
+import { MODOS_ESCALADO, CALIDADES_ESCALADO } from './rtx.js';
 import { crearInterprete, InstanciaScript, aTexto, tipoDe, ErrorAguila, FuncionAguila, analizar } from '../aguila/index.js';
 import { claseBlueprint, generadoDe } from './blueprints.js';
 import { tipo as tipoNodo, nombresMiembros } from './tipos.js';
@@ -320,6 +321,9 @@ export class Mundo {
     // Calidad gráfica (3D): «automatica» o un nivel. El jugador puede cambiarla.
     this.calidadOpcion = op.calidad || this.proyecto.datos.calidad_grafica || 'automatica';
     this.preferenciaLumbre = op.lumbre !== false;
+    // Falcon RTX (visor nativo: trazado de rayos por hardware, DLSS y FSR). Lo elige el jugador (F10) o un script.
+    this.trazado = !!(op.trazado ?? this.proyecto.datos.trazado_rayos);
+    this.escalado = { modo: MODOS_ESCALADO[op.escalado] ? op.escalado : MODOS_ESCALADO[this.proyecto.datos.reescalado] ? this.proyecto.datos.reescalado : 'auto', calidad: CALIDADES_ESCALADO[op.calidadEscalado] ? op.calidadEscalado : 'calidad' };
     this.calidadNivel = null;
     this.crearInterprete();
   }
@@ -383,6 +387,20 @@ export class Mundo {
       }
       return m.calidadNivel || 'baja';
     });
+    g('trazado_rayos', (si) => {
+      if (si !== undefined && si !== null) void m.fijarTrazado(!!si);
+      return !!m.trazado;
+    });
+    g('reescalado', (modo, calidad) => {
+      if (modo !== undefined && modo !== null) {
+        const limpio = (t) => String(t).toLowerCase().trim().replace(/\s+/g, '_').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const mo = limpio(modo), ca = calidad === undefined || calidad === null ? m.escalado.calidad : limpio(calidad);
+        if (!MODOS_ESCALADO[mo]) throw Object.assign(new Error(`«${modo}» no es un modo de reescalado.`), { esErrorAguilaNativo: true, explicacion: 'Usa "auto", "dlss", "fsr" o "apagado".' });
+        if (!CALIDADES_ESCALADO[ca]) throw Object.assign(new Error(`«${calidad}» no es una calidad de reescalado.`), { esErrorAguilaNativo: true, explicacion: 'Usa "nativa", "calidad", "equilibrado", "rendimiento" o "ultra_rendimiento".' });
+        m.fijarEscalado(mo, ca);
+      }
+      return m.escalado.modo;
+    });
     g('distancia', (a, b, c, d) => {
       if (typeof a === 'number') return Math.hypot(c - a, d - b);
       return m.distancia(a, b);
@@ -400,6 +418,27 @@ export class Mundo {
   fijarLumbre(si) {
     this.preferenciaLumbre = !!si;
     if (this.d3) this.d3.aplicarCalidad();
+  }
+
+  // Falcon RTX: abre o cierra el visor nativo. Si no se puede (no está instalado, la escena no es 3D), el
+  // juego sigue con Lumbre y se avisa.
+  async fijarTrazado(si) {
+    this.trazado = !!si;
+    const rtx = this.d3 && this.d3.rtx;
+    if (rtx) {
+      if (!si) rtx.parar();
+      else if (!(await rtx.iniciar(this.escenaRel, { rt: true, escalado: this.escalado.modo, calidad: this.escalado.calidad }))) {
+        this.trazado = false;
+        this.informar({ tipo: 'mostrar', texto: rtx.motivo });
+      }
+    }
+    this.op.alGraficos && this.op.alGraficos();
+    return this.trazado;
+  }
+  fijarEscalado(modo, calidad = this.escalado.calidad) {
+    this.escalado = { modo, calidad };
+    if (this.d3 && this.d3.rtx) this.d3.rtx.ajustar({ escalado: modo, calidad });
+    this.op.alGraficos && this.op.alGraficos();
   }
 
   claveGuardado(k) { return 'falcon:' + (this.proyecto.datos.nombre || 'juego') + ':' + k; }

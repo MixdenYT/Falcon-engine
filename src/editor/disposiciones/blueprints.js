@@ -25,7 +25,7 @@ export async function crearDisposicionBlueprints(contenedor) {
 
   if (!doc) {
     const lista = archivosDeTipo('blueprint');
-    const v = el(`<section class="panel visor"><div class="vacio-visor"><div><b>Blueprints: lógica sin escribir código</b>Une bloques como «Al actualizar», «Si» y «Saltar» y Falcon los convierte en Águila.<br>
+    const v = el(`<section class="panel visor"><div class="vacio-visor"><div><b>Blueprints: lógica sin escribir código</b>Une bloques como «Al actualizar», «Si» y «Saltar» y Falcon los convierte en Rau.<br>
       <button class="btn principal" data-a="nuevo">${icono('mas', '', 16)}Nuevo Blueprint</button>
       ${lista.length ? `<div style="margin-top:18px;display:flex;flex-direction:column;gap:4px;align-items:center">${lista.map(a => `<button class="btn fantasma peq" data-r="${esc(a.rel)}">${icono('blueprint', '', 15)}${esc(a.rel)}</button>`).join('')}</div>` : ''}</div></div></section>`);
     v.querySelector('[data-a=nuevo]').onclick = async () => { const r = await nuevoBlueprint(est.activo?.nodoSel || null); if (r) abrirDocumento(r); };

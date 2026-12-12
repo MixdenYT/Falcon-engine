@@ -1,0 +1,325 @@
+# rotulos.rau · el texto en pantalla del juego nativo (los nodos Etiqueta: marcadores, avisos, ayudas), en Rau.
+#
+# Las letras las dibuja Windows (GDI, con la tipografía del sistema) en una imagen aparte, en blanco sobre negro. Esa
+# cobertura se tiñe con el color de cada etiqueta y se compone, con su fondo de píldora y su icono, en `capa`: un búfer
+# RGBA de ancho × alto (premultiplicado y en sRGB) que el shader pone encima de la imagen trazada. Se colocan como en
+# el editor (src/motor/render2d.js, `dibujarUI`), y solo se redibuja cuando cambia algo.
+#
+# También los Botones (aclarados bajo el ratón) y los Paneles, en el orden del árbol, como `dibujarUI`; `ui_bajo` dice
+# qué hay bajo el ratón para los clics.
+#
+# shortcut: la letra es Segoe UI (la de Windows), no la Manrope del editor ni la `fuente` del Inspector; los iconos son
+# círculos. Cargar fuentes .ttf con AddFontResourceExW cuando haga falta.
+importar nativo.bufer
+importar anfitrion3d
+
+externa "gdi32.dll" func CreateCompatibleDC(dc: entero) -> entero
+externa "gdi32.dll" func CreateDIBSection(dc: entero, info: entero, uso: u32, bits: entero, seccion: entero, desplazamiento: u32) -> entero
+externa "gdi32.dll" func SelectObject(dc: entero, objeto: entero) -> entero
+externa "gdi32.dll" func CreateFontW(alto: i32, ancho: i32, escape: i32, orientacion: i32, peso: i32, cursiva: u32, subrayado: u32, tachado: u32, juego: u32, precision: u32, recorte: u32, calidad: u32, familia: u32, nombre: entero) -> entero
+externa "gdi32.dll" func SetTextColor(dc: entero, color: u32) -> u32
+externa "gdi32.dll" func SetBkMode(dc: entero, modo: i32) -> i32
+externa "gdi32.dll" func TextOutW(dc: entero, x: i32, y_: i32, texto: entero, n: i32) -> booleano
+externa "gdi32.dll" func GetTextExtentPoint32W(dc: entero, texto: entero, n: i32, tam: entero) -> booleano
+externa "gdi32.dll" func PatBlt(dc: entero, x: i32, y_: i32, ancho: i32, alto: i32, operacion: u32) -> booleano
+externa "gdi32.dll" func GdiFlush() -> booleano
+
+# La imagen de GDI donde se escribe cada texto antes de teñirlo (cabe una línea de letra de tamaño 200).
+const LIENZO_ANCHO = 4096
+const LIENZO_ALTO = 640
+
+estructura Rotulos:
+    ancho: entero
+    alto: entero
+    # El búfer que lee el shader: ancho × alto píxeles RGBA.
+    capa: Bufer
+    dc: entero
+    # Los píxeles de la imagen de GDI (BGRA, de arriba abajo).
+    pixeles: Bufer
+    # Una fuente de GDI por tamaño de letra.
+    fuentes: diccionario[entero, entero]
+    # Los nodos de interfaz que se dibujan (Etiqueta, Boton y PanelUI), en el orden del árbol.
+    etiquetas: lista[entero]
+    firma: entero
+    # Lo dibujado la última vez (x, y, ancho, alto), para borrarlo antes de dibujar otra vez.
+    cajas: lista[lista[entero]]
+    # Cuánto más grande es la imagen que la resolución de diseño del proyecto (en la que están los rótulos).
+    escala: decimal
+    # Dónde quedó cada uno la última vez (x, y, ancho, alto en píxeles de la imagen), para los clics.
+    limites: diccionario[entero, lista[decimal]]
+    # El botón que tiene el ratón encima (0 ninguno).
+    hover: entero
+
+func rotulos_nuevos(ancho: entero, alto: entero, capa: Bufer, escala: decimal) -> Rotulos:
+    dc = CreateCompatibleDC(0)
+    # BITMAPINFOHEADER: 32 bits por píxel y alto negativo (la primera fila es la de arriba).
+    info = bufer(44)
+    poner_i32(info, 0, 40)
+    poner_i32(info, 4, LIENZO_ANCHO)
+    poner_i32(info, 8, -LIENZO_ALTO)
+    poner_u16(info, 12, 1)
+    poner_u16(info, 14, 32)
+    bits = bufer(8)
+    SelectObject(dc, CreateDIBSection(dc, direccion(info, 0), 0, direccion(bits, 0), 0, 0))
+    # Letras blancas sin fondo: lo blanco es la cobertura.
+    SetBkMode(dc, 1)
+    SetTextColor(dc, 16777215)
+    fuentes: diccionario[entero, entero] = {}
+    etiquetas: lista[entero] = []
+    para h en rango(1, largo(logica.tipo)):
+        si contiene(["Etiqueta", "Boton", "PanelUI"], logica.tipo[h]):
+            agregar(etiquetas, h)
+    cajas: lista[lista[entero]] = []
+    limites: diccionario[entero, lista[decimal]] = {}
+    r = Rotulos(ancho, alto, capa, dc, Bufer(leer_i64(bits, 0), 4 * LIENZO_ANCHO * LIENZO_ALTO), fuentes, etiquetas, -1, cajas, escala, limites, 0)
+    # La memoria de la GPU no viene a cero.
+    para i en rango(ancho * alto):
+        poner_i32(capa, 4 * i, 0)
+    devolver r
+
+# Cambia si cambia cualquier etiqueta o algo por encima de ella (las versiones de los nodos solo crecen).
+func firma_rotulos(r: Rotulos) -> entero:
+    f = 0
+    para h en r.etiquetas:
+        p = h
+        mientras p > 0:
+            f += logica.version[p]
+            si logica.eliminado[p]:
+                f += 1000000
+            p = logica.padre[p]
+    devolver f + r.hover * 1000003
+
+# Dibuja las etiquetas en la capa si algo ha cambiado. Devuelve si la ha cambiado.
+func actualizar_rotulos(r: Rotulos) -> booleano:
+    f = firma_rotulos(r)
+    si f == r.firma:
+        devolver falso
+    r.firma = f
+    para c en r.cajas:
+        limpiar_caja(r, c)
+    cajas: lista[lista[entero]] = []
+    r.cajas = cajas
+    para h en r.etiquetas:
+        si se_ve_en_pantalla(h):
+            x = logica.px[h]
+            y_ = logica.py[h]
+            # Como en el editor: la posición es relativa a la del padre si el padre es de la interfaz (no una capa
+            # Interfaz, que no tiene posición, ni un nodo 3D).
+            p = logica.padre[h]
+            mientras p > 0:
+                si contiene(["Etiqueta", "Boton", "PanelUI"], logica.tipo[p]):
+                    x += logica.px[p]
+                    y_ += logica.py[p]
+                p = logica.padre[p]
+            si logica.tipo[h] == "Boton":
+                dibujar_boton(r, h, x * r.escala, y_ * r.escala)
+            sino si logica.tipo[h] == "PanelUI":
+                dibujar_panel(r, h, x * r.escala, y_ * r.escala)
+            sino:
+                dibujar_etiqueta(r, h, x * r.escala, y_ * r.escala)
+        sino si tiene(r.limites, h):
+            quitar(r.limites, h)
+    devolver verdadero
+
+func se_ve_en_pantalla(h: entero) -> booleano:
+    si no l3_se_ve(h):
+        devolver falso
+    p = h
+    mientras p > 0:
+        si logica.tipo[p] == "Interfaz" y no l3_booleano(p, "visible_capa", verdadero):
+            devolver falso
+        p = logica.padre[p]
+    devolver verdadero
+
+func fuente_de(r: Rotulos, tam: entero) -> entero:
+    si no tiene(r.fuentes, tam):
+        nombre = bufer(32)
+        poner_texto_ancho(nombre, 0, "Segoe UI")
+        # Negrita (700), juego de caracteres por defecto y suavizado en grises (ANTIALIASED_QUALITY), sin ClearType:
+        # la cobertura tiene que ser la misma en los tres canales.
+        r.fuentes[tam] = CreateFontW(-tam, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 4, 0, direccion(nombre, 0))
+    devolver r.fuentes[tam]
+
+func dibujar_etiqueta(r: Rotulos, h: entero, x: decimal, y_: decimal):
+    t = l3_texto(h, "texto", "Texto")
+    tam = minimo(maximo(l3_numero(h, "tam", 24.0), 6.0), 200.0) * r.escala
+    icono = l3_texto(h, "icono", "ninguno")
+    con_icono = icono == "moneda" o icono == "vida" o icono == "estrella"
+    # El texto, en la imagen de GDI.
+    medida = rasterizar(r, t, tam)
+    w = medida[0]
+    a = medida[1]
+    ancho_icono = 0.0
+    si con_icono:
+        ancho_icono = tam * 1.05
+    total = decimal(w) + ancho_icono
+    x0 = x
+    alineacion = l3_texto(h, "alineacion", "izquierda")
+    si alineacion == "centro":
+        x0 = x - total / 2
+    sino si alineacion == "derecha":
+        x0 = x - total
+    cy = y_ + tam * 0.6
+    caja = [entero(x0) - 2, entero(cy - a / 2) - 2, w + entero(ancho_icono) + 4, a + 4]
+    si l3_booleano(h, "fondo", falso):
+        pad = tam * 0.55
+        redondeado(r, x0 - pad, cy - tam * 0.85, total + pad * 2, tam * 1.7, tam * 0.85, [8, 12, 10], 0.72)
+        caja = [entero(x0 - pad) - 2, entero(cy - tam * 0.85) - 2, entero(total + pad * 2) + 4, entero(tam * 1.7) + 4]
+    si icono == "moneda":
+        redondeado(r, x0 + tam * 0.4 - tam * 0.42, cy - tam * 0.42, tam * 0.84, tam * 0.84, tam * 0.42, [201, 143, 46], 1.0)
+        redondeado(r, x0 + tam * 0.4 - tam * 0.33, cy - tam * 0.33, tam * 0.66, tam * 0.66, tam * 0.33, [242, 196, 109], 1.0)
+    sino si icono == "vida":
+        redondeado(r, x0 + tam * 0.4 - tam * 0.42, cy - tam * 0.42, tam * 0.84, tam * 0.84, tam * 0.42, [240, 122, 122], 1.0)
+    sino si icono == "estrella":
+        redondeado(r, x0 + tam * 0.4 - tam * 0.42, cy - tam * 0.42, tam * 0.84, tam * 0.84, tam * 0.42, [79, 209, 197], 1.0)
+    agregar(r.cajas, caja)
+    r.limites[h] = [decimal(caja[0]), decimal(caja[1]), decimal(caja[2]), decimal(caja[3])]
+    # Las letras, teñidas con su color, encima.
+    tenir(r, w, a, entero(redondear(x0 + ancho_icono)), entero(redondear(cy - a / 2)), color_bytes(l3_texto(h, "color", "#E7EDE9")))
+
+# Un botón, como en el editor: rectángulo redondeado de su color (más claro con el ratón encima) y el texto centrado.
+func dibujar_boton(r: Rotulos, h: entero, x: decimal, y_: decimal):
+    k = r.escala
+    w = l3_numero(h, "ancho", 200.0) * k
+    al = l3_numero(h, "alto", 52.0) * k
+    rgb = color_bytes(l3_texto(h, "color", "#3DDC84"))
+    si r.hover == h:
+        para c en rango(3):
+            rgb[c] = rgb[c] + (255 - rgb[c]) * 15 // 100
+    redondeado(r, x, y_, w, al, minimo(14.0 * k, al / 2), rgb, 1.0)
+    medida = rasterizar(r, l3_texto(h, "texto", ""), minimo(22.0 * k, al * 0.38))
+    tenir(r, medida[0], medida[1], entero(redondear(x + w / 2 - medida[0] / 2)), entero(redondear(y_ + al / 2 - medida[1] / 2 + 1.0)), color_bytes(l3_texto(h, "color_texto", "#04140B")))
+    agregar(r.cajas, [entero(x) - 2, entero(y_) - 2, entero(w) + 4, entero(al) + 4])
+    r.limites[h] = [x, y_, w, al]
+
+# Un panel: un rectángulo redondeado de su color y su opacidad, detrás de lo que tenga dentro.
+func dibujar_panel(r: Rotulos, h: entero, x: decimal, y_: decimal):
+    k = r.escala
+    w = l3_numero(h, "ancho", 240.0) * k
+    al = l3_numero(h, "alto", 120.0) * k
+    redondeado(r, x, y_, w, al, l3_numero(h, "radio", 12.0) * k, color_bytes(l3_texto(h, "color", "#0E1210")), limitar(l3_numero(h, "opacidad", 0.85), 0.0, 1.0))
+    agregar(r.cajas, [entero(x) - 2, entero(y_) - 2, entero(w) + 4, entero(al) + 4])
+    r.limites[h] = [x, y_, w, al]
+
+# El nodo de interfaz que hay en (x, y) (en píxeles de la imagen), de arriba abajo; con `solo_botones`, solo un Boton
+# o algo con script (lo que responde a un clic). 0 si nada.
+func ui_bajo(r: Rotulos, x: decimal, y_: decimal, solo_botones: booleano) -> entero:
+    i = largo(r.etiquetas) - 1
+    mientras i >= 0:
+        h = r.etiquetas[i]
+        i -= 1
+        si no tiene(r.limites, h) o no se_ve_en_pantalla(h):
+            continuar
+        l = r.limites[h]
+        si x >= l[0] y x <= l[0] + l[2] y y_ >= l[1] y y_ <= l[1] + l[3]:
+            si no solo_botones o logica.tipo[h] == "Boton" o largo(logica.script_clase[h]) > 0:
+                devolver h
+    devolver 0
+
+# Escribe `t` (letra de tamaño `tam`) en la imagen de GDI, en blanco sobre negro. Devuelve [ancho, alto] en píxeles.
+func rasterizar(r: Rotulos, t: texto, tam: decimal) -> lista[entero]:
+    si t == "":
+        devolver [0, 0]
+    SelectObject(r.dc, fuente_de(r, entero(redondear(tam))))
+    ancho_t = bufer(2 * largo(bytes(t)) + 4)
+    n = (poner_texto_ancho(ancho_t, 0, t) - 2) // 2
+    medida = bufer(8)
+    GetTextExtentPoint32W(r.dc, direccion(ancho_t, 0), n, direccion(medida, 0))
+    w = minimo(leer_i32(medida, 0), LIENZO_ANCHO)
+    a = minimo(leer_i32(medida, 4), LIENZO_ALTO)
+    # BLACKNESS
+    PatBlt(r.dc, 0, 0, w, a, 66)
+    TextOutW(r.dc, 0, 0, direccion(ancho_t, 0), n)
+    GdiFlush()
+    soltar_bufer(ancho_t)
+    soltar_bufer(medida)
+    devolver [w, a]
+
+# Pone en la capa lo último rasterizado (w × a), teñido de `rgb`, con su esquina de arriba a la izquierda ahí.
+func tenir(r: Rotulos, w: entero, a: entero, izquierda: entero, arriba: entero, rgb: lista[entero]):
+    para fy en rango(a):
+        sy = arriba + fy
+        si sy < 0 o sy >= r.alto:
+            continuar
+        para fx en rango(w):
+            sx = izquierda + fx
+            si sx < 0 o sx >= r.ancho:
+                continuar
+            c = leer_u8(r.pixeles, 4 * (fy * LIENZO_ANCHO + fx))
+            si c > 0:
+                mezclar(r, sx, sy, rgb, c)
+
+# Un texto centrado en (x, cy).
+func texto_centrado(r: Rotulos, t: texto, tam: decimal, x: decimal, cy: decimal, rgb: lista[entero]):
+    medida = rasterizar(r, t, tam)
+    tenir(r, medida[0], medida[1], entero(redondear(x - medida[0] / 2)), entero(redondear(cy - medida[1] / 2)), rgb)
+
+# La pantalla del final, como `mostrarFinal` de src/juego/juego.js: la escena se oscurece y sale una tarjeta con el
+# resultado, los puntos y cómo volver a jugar.
+func dibujar_final(r: Rotulos, gana: booleano, puntos: entero):
+    # Un velo oscuro en toda la pantalla (tapa también los rótulos): RGBA premultiplicado (2, 5, 4, 150) de una vez por
+    # píxel; mezclar uno a uno los 921 600 píxeles tardaba más de un segundo.
+    velo = 2 + 5 * 256 + 4 * 65536 + 150 * 16777216 - 4294967296
+    para i en rango(r.ancho * r.alto):
+        poner_i32(r.capa, 4 * i, velo)
+    cajas: lista[lista[entero]] = []
+    r.cajas = cajas
+    cx = r.ancho / 2
+    cy = r.alto / 2
+    k = r.escala
+    redondeado(r, cx - 260.0 * k, cy - 110.0 * k, 520.0 * k, 220.0 * k, 18.0 * k, [18, 26, 22], 0.97)
+    titulo = "Fin de la partida"
+    color_titulo = [240, 122, 122]
+    subtitulo = "Inténtalo otra vez"
+    si gana:
+        titulo = "¡Has ganado!"
+        color_titulo = [61, 220, 132]
+        subtitulo = "Nivel completado"
+    si puntos > 0:
+        subtitulo = subtitulo + " · {puntos} puntos"
+    texto_centrado(r, titulo, 44.0 * k, cx, cy - 46.0 * k, color_titulo)
+    texto_centrado(r, subtitulo, 20.0 * k, cx, cy + 8.0 * k, [169, 181, 174])
+    redondeado(r, cx - 130.0 * k, cy + 40.0 * k, 260.0 * k, 46.0 * k, 12.0 * k, [61, 220, 132], 1.0)
+    texto_centrado(r, "Intro: jugar otra vez", 18.0 * k, cx, cy + 63.0 * k, [4, 20, 11])
+
+# Un rectángulo con las esquinas redondeadas (un círculo si el radio es la mitad del lado), con los bordes suavizados.
+func redondeado(r: Rotulos, x: decimal, y_: decimal, w: decimal, h: decimal, radio: decimal, rgb: lista[entero], opacidad: decimal):
+    cx = x + w / 2
+    cy = y_ + h / 2
+    para py en rango(maximo(entero(y_) - 1, 0), minimo(entero(y_ + h) + 2, r.alto)):
+        para px en rango(maximo(entero(x) - 1, 0), minimo(entero(x + w) + 2, r.ancho)):
+            qx = abs(decimal(px) + 0.5 - cx) - (w / 2 - radio)
+            qy = abs(decimal(py) + 0.5 - cy) - (h / 2 - radio)
+            fuera = raiz(maximo(qx, 0.0) * maximo(qx, 0.0) + maximo(qy, 0.0) * maximo(qy, 0.0)) + minimo(maximo(qx, qy), 0.0) - radio
+            cobertura = minimo(maximo(0.5 - fuera, 0.0), 1.0) * opacidad
+            si cobertura > 0.0:
+                mezclar(r, px, py, rgb, entero(redondear(cobertura * 255)))
+
+# Pone un color con cobertura `a` (0 a 255) encima de lo que hay (todo premultiplicado).
+func mezclar(r: Rotulos, x: entero, y_: entero, rgb: lista[entero], a: entero):
+    i = 4 * (y_ * r.ancho + x)
+    k = 255 - a
+    para canal en rango(3):
+        poner_u8(r.capa, i + canal, (rgb[canal] * a + leer_u8(r.capa, i + canal) * k) // 255)
+    poner_u8(r.capa, i + 3, a + leer_u8(r.capa, i + 3) * k // 255)
+
+func limpiar_caja(r: Rotulos, c: lista[entero]):
+    para y_ en rango(maximo(c[1], 0), minimo(c[1] + c[3], r.alto)):
+        para x en rango(maximo(c[0], 0), minimo(c[0] + c[2], r.ancho)):
+            poner_i32(r.capa, 4 * (y_ * r.ancho + x), 0)
+
+func cifra_hex(c: entero) -> entero:
+    si c >= 48 y c <= 57:
+        devolver c - 48
+    si c >= 97 y c <= 102:
+        devolver c - 87
+    si c >= 65 y c <= 70:
+        devolver c - 55
+    devolver 0
+
+# «#RRGGBB» → [r, g, b] de 0 a 255 (en sRGB, como en el editor).
+func color_bytes(t: texto) -> lista[entero]:
+    b = bytes(t)
+    si largo(b) < 7 o b[0] != 35:
+        devolver [231, 237, 233]
+    devolver [cifra_hex(b[1]) * 16 + cifra_hex(b[2]), cifra_hex(b[3]) * 16 + cifra_hex(b[4]), cifra_hex(b[5]) * 16 + cifra_hex(b[6])]

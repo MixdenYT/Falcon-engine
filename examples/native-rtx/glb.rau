@@ -1,0 +1,205 @@
+# glb.rau · los modelos .glb (glTF 2.0 binario) de un proyecto, leídos en Rau para el juego nativo.
+#
+# Recorre la escena del modelo (los nodos con su matriz o con traslación, giro y escala) y deja cada primitiva de
+# triángulos como una `ParteModelo`: sus triángulos ya colocados en el espacio del modelo (nueve números por
+# triángulo, como las formas de formas.rau) y su material PBR (color, rugosidad, metal y emisión por factores).
+# También da la caja que envuelve el modelo, para los choques.
+#
+# shortcut: sin texturas (un modelo que solo tiene color por textura sale con el tinte de su factor, a menudo blanco),
+# sin pieles ni animaciones, y sin .gltf de texto ni Draco. Añadirlos cuando el visor dibuje texturas.
+importar nativo.bufer
+importar json
+
+estructura ParteModelo:
+    triangulos: lista[decimal]
+    # El nombre de su material en el glTF (las «ranuras» de un .malla le ponen un .mat por ese nombre).
+    material: texto
+    color: lista[decimal]
+    rugosidad: decimal
+    metal: decimal
+    emision: lista[decimal]
+
+estructura Modelo:
+    partes: lista[ParteModelo]
+    # La caja que lo envuelve: [x0, y0, z0, x1, y1, z1].
+    caja: lista[decimal]
+    # Por qué no se ha podido leer ("" si se ha leído).
+    error: texto
+
+func modelo_vacio(error: texto) -> Modelo:
+    partes: lista[ParteModelo] = []
+    devolver Modelo(partes, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], error)
+
+func u32_de(b: lista[entero], i: entero) -> entero:
+    devolver b[i] + b[i + 1] * 256 + b[i + 2] * 65536 + b[i + 3] * 16777216
+
+# La matriz (3 filas de 4) de un nodo de glTF: `matrix` (por columnas) o traslación, giro (cuaternión) y escala.
+func matriz_nodo(j: Json, n: entero) -> lista[decimal]:
+    m = campo(j, n, "matrix")
+    si m >= 0:
+        v: lista[decimal] = []
+        para h en hijos(j, m):
+            agregar(v, j.num[h])
+        si largo(v) == 16:
+            devolver [v[0], v[4], v[8], v[12], v[1], v[5], v[9], v[13], v[2], v[6], v[10], v[14]]
+    t = vector_en(j, n, "translation", 0.0)
+    s = vector_en(j, n, "scale", 1.0)
+    q = [0.0, 0.0, 0.0, 1.0]
+    k = 0
+    para h en hijos(j, campo(j, n, "rotation")):
+        si k < 4:
+            q[k] = j.num[h]
+        k += 1
+    x = q[0]
+    y_ = q[1]
+    z = q[2]
+    w = q[3]
+    devolver [
+        (1.0 - 2.0 * (y_ * y_ + z * z)) * s[0], 2.0 * (x * y_ - z * w) * s[1], 2.0 * (x * z + y_ * w) * s[2], t[0],
+        2.0 * (x * y_ + z * w) * s[0], (1.0 - 2.0 * (x * x + z * z)) * s[1], 2.0 * (y_ * z - x * w) * s[2], t[1],
+        2.0 * (x * z - y_ * w) * s[0], 2.0 * (y_ * z + x * w) * s[1], (1.0 - 2.0 * (x * x + y_ * y_)) * s[2], t[2]
+    ]
+
+func multiplicar(a: lista[decimal], b: lista[decimal]) -> lista[decimal]:
+    r: lista[decimal] = []
+    para f en rango(3):
+        para c en rango(4):
+            v = a[4 * f] * b[c] + a[4 * f + 1] * b[4 + c] + a[4 * f + 2] * b[8 + c]
+            si c == 3:
+                v += a[4 * f + 3]
+            agregar(r, v)
+    devolver r
+
+# Los valores de un accessor, seguidos (tres por elemento si es VEC3…), como decimales.
+func leer_accesor(j: Json, datos: Bufer, a: entero) -> lista[decimal]:
+    r: lista[decimal] = []
+    accesores = hijos(j, campo(j, 0, "accessors"))
+    si a < 0 o a >= largo(accesores):
+        devolver r
+    acc = accesores[a]
+    vistas = hijos(j, campo(j, 0, "bufferViews"))
+    v = entero(numero_en(j, acc, "bufferView", -1.0))
+    si v < 0 o v >= largo(vistas):
+        devolver r
+    tipo = texto_en(j, acc, "type", "SCALAR")
+    partes = 1
+    si tipo == "VEC2":
+        partes = 2
+    sino si tipo == "VEC3":
+        partes = 3
+    sino si tipo == "VEC4":
+        partes = 4
+    componente = entero(numero_en(j, acc, "componentType", 5126.0))
+    tam = 4
+    si componente == 5123 o componente == 5122:
+        tam = 2
+    sino si componente == 5121 o componente == 5120:
+        tam = 1
+    paso = entero(numero_en(j, vistas[v], "byteStride", 0.0))
+    si paso == 0:
+        paso = partes * tam
+    inicio = entero(numero_en(j, vistas[v], "byteOffset", 0.0)) + entero(numero_en(j, acc, "byteOffset", 0.0))
+    cuantos = entero(numero_en(j, acc, "count", 0.0))
+    si inicio + (cuantos - 1) * paso + partes * tam > datos.largo:
+        devolver r
+    para i en rango(cuantos):
+        para c en rango(partes):
+            p = inicio + i * paso + c * tam
+            si componente == 5126:
+                agregar(r, leer_f32(datos, p))
+            sino si componente == 5125:
+                agregar(r, decimal(leer_i32(datos, p)))
+            sino si tam == 2:
+                agregar(r, decimal(leer_u16(datos, p)))
+            sino:
+                agregar(r, decimal(leer_u8(datos, p)))
+    devolver r
+
+func parte_de(j: Json, datos: Bufer, primitiva: entero, m: lista[decimal], caja: lista[decimal]) -> ParteModelo:
+    triangulos: lista[decimal] = []
+    pos = leer_accesor(j, datos, entero(numero_en(j, campo(j, primitiva, "attributes"), "POSITION", -1.0)))
+    n = largo(pos) // 3
+    indices: lista[entero] = []
+    si campo(j, primitiva, "indices") >= 0:
+        para v en leer_accesor(j, datos, entero(numero_en(j, primitiva, "indices", -1.0))):
+            agregar(indices, entero(v))
+    sino:
+        para i en rango(n):
+            agregar(indices, i)
+    # Solo triángulos (modo 4, el de por defecto).
+    si entero(numero_en(j, primitiva, "mode", 4.0)) == 4:
+        para k en rango(largo(indices) // 3 * 3):
+            i = indices[k]
+            si i < n:
+                para f en rango(3):
+                    v = m[4 * f] * pos[3 * i] + m[4 * f + 1] * pos[3 * i + 1] + m[4 * f + 2] * pos[3 * i + 2] + m[4 * f + 3]
+                    agregar(triangulos, v)
+                    caja[f] = minimo(caja[f], v)
+                    caja[3 + f] = maximo(caja[3 + f], v)
+    # El material: los factores PBR (el color ya viene en lineal, como lo quiere el shader).
+    color = [1.0, 1.0, 1.0]
+    rugosidad = 1.0
+    metal = 1.0
+    emision = [0.0, 0.0, 0.0]
+    nombre = ""
+    materiales = hijos(j, campo(j, 0, "materials"))
+    k = entero(numero_en(j, primitiva, "material", -1.0))
+    si k >= 0 y k < largo(materiales):
+        nombre = texto_en(j, materiales[k], "name", "")
+        pbr = campo(j, materiales[k], "pbrMetallicRoughness")
+        i = 0
+        para h en hijos(j, campo(j, pbr, "baseColorFactor")):
+            si i < 3:
+                color[i] = j.num[h]
+            i += 1
+        rugosidad = numero_en(j, pbr, "roughnessFactor", 1.0)
+        metal = numero_en(j, pbr, "metallicFactor", 1.0)
+        emision = vector_en(j, materiales[k], "emissiveFactor", 0.0)
+    devolver ParteModelo(triangulos, nombre, color, rugosidad, metal, emision)
+
+func visitar_nodo(j: Json, datos: Bufer, n: entero, padre: lista[decimal], md: Modelo, profundidad: entero):
+    nodos = hijos(j, campo(j, 0, "nodes"))
+    si n < 0 o n >= largo(nodos) o profundidad > 64:
+        devolver
+    nodo = nodos[n]
+    m = multiplicar(padre, matriz_nodo(j, nodo))
+    k = entero(numero_en(j, nodo, "mesh", -1.0))
+    mallas = hijos(j, campo(j, 0, "meshes"))
+    si k >= 0 y k < largo(mallas):
+        para primitiva en hijos(j, campo(j, mallas[k], "primitives")):
+            parte = parte_de(j, datos, primitiva, m, md.caja)
+            si largo(parte.triangulos) > 0:
+                agregar(md.partes, parte)
+    para h en hijos(j, campo(j, nodo, "children")):
+        visitar_nodo(j, datos, entero(j.num[h]), m, md, profundidad + 1)
+
+# Lee un .glb. Si no se puede, el modelo no tiene partes y `error` dice por qué.
+func leer_glb(ruta: texto) -> Modelo:
+    si no existe_archivo(ruta):
+        devolver modelo_vacio("no existe")
+    b = leer_bytes(ruta)
+    # «glTF», versión 2, y el primer trozo es el JSON.
+    si largo(b) < 20 o u32_de(b, 0) != 1179937895 o u32_de(b, 16) != 1313821514:
+        devolver modelo_vacio("no es un .glb de glTF 2.0")
+    n = u32_de(b, 12)
+    j = leer_json(texto_de_bytes(b, 20, 20 + n))
+    # El trozo binario (BIN), si lo hay, a la memoria de la máquina para leer sus números.
+    inicio = 20 + n + 8
+    largo_bin = 0
+    si largo(b) >= inicio:
+        largo_bin = minimo(u32_de(b, 20 + n), largo(b) - inicio)
+    datos = bufer(largo_bin)
+    para i en rango(largo_bin):
+        poner_u8(datos, i, b[inicio + i])
+    md = modelo_vacio("")
+    md.caja = [1.0e30, 1.0e30, 1.0e30, -1.0e30, -1.0e30, -1.0e30]
+    escenas = hijos(j, campo(j, 0, "scenes"))
+    e = entero(numero_en(j, 0, "scene", 0.0))
+    si e >= 0 y e < largo(escenas):
+        para h en hijos(j, campo(j, escenas[e], "nodes")):
+            visitar_nodo(j, datos, entero(j.num[h]), [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], md, 0)
+    soltar_bufer(datos)
+    si largo(md.partes) == 0:
+        md.error = "no tiene triángulos"
+        md.caja = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    devolver md

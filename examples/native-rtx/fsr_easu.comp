@@ -1,0 +1,41 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// FSR 1, paso 1 (EASU, de AMD): escala la imagen trazada (a resolución interna) a la de la ventana, con bordes nítidos.
+// El algoritmo es el del FidelityFX SDK (ffx/fsr1/ffx_fsr1.h), sin tocar; aquí solo se le da de dónde leer.
+#define FFX_GPU 1
+#define FFX_GLSL 1
+#define FFX_FSR_EASU_FLOAT 1
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform readonly image2D entrada;
+layout(binding = 1, rgba8) uniform writeonly image2D salida;
+// tam: ancho y alto de la entrada, ancho y alto de la salida · extra: sin uso aquí (la nitidez es de RCAS)
+layout(push_constant) uniform Datos { vec4 tam; vec4 extra; } d;
+
+#include "ffx/ffx_core.h"
+
+// Lo que haría textureGather en el punto `p` (coordenadas normalizadas, entre cuatro téxeles) para un canal, con
+// imageLoad: el orden de gather es (0,1), (1,1), (1,0), (0,0).
+vec4 reunir(vec2 p, int canal) {
+    ivec2 lim = ivec2(d.tam.xy) - 1;
+    ivec2 i = ivec2(floor(p * d.tam.xy - 0.5));
+    vec4 a = imageLoad(entrada, clamp(i + ivec2(0, 1), ivec2(0), lim));
+    vec4 b = imageLoad(entrada, clamp(i + ivec2(1, 1), ivec2(0), lim));
+    vec4 c = imageLoad(entrada, clamp(i + ivec2(1, 0), ivec2(0), lim));
+    vec4 e = imageLoad(entrada, clamp(i, ivec2(0), lim));
+    return vec4(a[canal], b[canal], c[canal], e[canal]);
+}
+FfxFloat32x4 FsrEasuRF(FfxFloat32x2 p) { return reunir(p, 0); }
+FfxFloat32x4 FsrEasuGF(FfxFloat32x2 p) { return reunir(p, 1); }
+FfxFloat32x4 FsrEasuBF(FfxFloat32x2 p) { return reunir(p, 2); }
+
+#include "ffx/fsr1/ffx_fsr1.h"
+
+void main() {
+    uvec2 ip = gl_GlobalInvocationID.xy;
+    if (ip.x >= uint(d.tam.z) || ip.y >= uint(d.tam.w)) return;
+    uvec4 c0, c1, c2, c3;
+    ffxFsrPopulateEasuConstants(c0, c1, c2, c3, d.tam.x, d.tam.y, d.tam.x, d.tam.y, d.tam.z, d.tam.w);
+    vec3 pix;
+    ffxFsrEasuFloat(pix, ip, c0, c1, c2, c3);
+    imageStore(salida, ivec2(ip), vec4(pix, 1.0));
+}

@@ -1,0 +1,5 @@
+{
+ "formato": "falcon-proyecto",
+ "nombre": "Escena de prueba de Falcon nativo RTX",
+ "escena_principal": "escenas/prueba.fscn"
+}

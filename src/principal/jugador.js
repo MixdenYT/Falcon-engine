@@ -76,6 +76,7 @@ ipcMain.on('ventana:cerrar', (e) => BrowserWindow.fromWebContents(e.sender)?.clo
 ipcMain.on('ventana:minimizar', (e) => BrowserWindow.fromWebContents(e.sender)?.minimize());
 ipcMain.on('ventana:maximizar', (e) => { const v = BrowserWindow.fromWebContents(e.sender); if (v) v.isMaximized() ? v.unmaximize() : v.maximize(); });
 ipcMain.on('juego:de', () => {});
+require('./rtx.js').registrarRTX({ ipcMain, raiz: RAIZ, proyectoDe: () => JUEGO });
 ipcMain.handle('juego:captura', async (e) => {
   const v = BrowserWindow.fromWebContents(e.sender);
   const img = await v.webContents.capturePage();

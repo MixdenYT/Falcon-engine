@@ -376,7 +376,7 @@ export async function crearDisposicionRecursos(contenedor) {
 
   function nombreTipo(rel) {
     const t = tipoRecurso(rel);
-    return { imagen: 'Imagen · Textura 2D', modelo: 'Modelo 3D (glTF)', sonido: /^m[uú]sica\//i.test(rel) ? 'Música' : 'Sonido', fuente: 'Fuente', escena: 'Escena', blueprint: 'Blueprint', script: 'Script de Águila', material: 'Material', malla: 'Malla' }[t] || 'Archivo';
+    return { imagen: 'Imagen · Textura 2D', modelo: 'Modelo 3D (glTF)', sonido: /^m[uú]sica\//i.test(rel) ? 'Música' : 'Sonido', fuente: 'Fuente', escena: 'Escena', blueprint: 'Blueprint', script: /\.agl$/i.test(rel) ? 'Script de Águila' : 'Script de Rau', material: 'Material', malla: 'Malla' }[t] || 'Archivo';
   }
 
   function pintarAjustes(c, a, t, aj) {
@@ -397,7 +397,7 @@ export async function crearDisposicionRecursos(contenedor) {
         <div class="prop"><label>Uso</label><div class="valor"><select class="campo" data-k="uso"><option value="sprite" ${!aj.uso || aj.uso === 'sprite' ? 'selected' : ''}>Sprite</option><option value="mosaico" ${aj.uso === 'mosaico' ? 'selected' : ''}>Mosaico (paleta)</option><option value="fondo" ${aj.uso === 'fondo' ? 'selected' : ''}>Fondo (paralaje)</option></select></div></div>`;
       $$('[data-f]', c).forEach(b => b.onclick = () => guardarAj({ filtro: b.dataset.f }).then(pintarDetalle));
     } else if (t === 'sonido') {
-      c.innerHTML = `<div class="titulo-seccion">Ajustes de importación</div><div class="prop"><label>En bucle</label><div class="valor">${interruptor(!!aj.bucle || /^m[uú]sica\//i.test(a.rel), 'Para música de fondo', 'bucle')}</div></div><div class="prop"><label>Uso en Águila</label><div class="valor mono" style="font-size:12px;color:var(--aviso)">${/^m[uú]sica\//i.test(a.rel) || aj.bucle ? `musica("${esc(a.nombre)}")` : `sonar("${esc(a.nombre)}")`}</div></div>`;
+      c.innerHTML = `<div class="titulo-seccion">Ajustes de importación</div><div class="prop"><label>En bucle</label><div class="valor">${interruptor(!!aj.bucle || /^m[uú]sica\//i.test(a.rel), 'Para música de fondo', 'bucle')}</div></div><div class="prop"><label>Uso en Rau</label><div class="valor mono" style="font-size:12px;color:var(--aviso)">${/^m[uú]sica\//i.test(a.rel) || aj.bucle ? `musica("${esc(a.nombre)}")` : `sonar("${esc(a.nombre)}")`}</div></div>`;
     } else if (t === 'modelo') {
       c.innerHTML = `<div class="titulo-seccion">Modelo 3D</div><p style="font-size:13px;color:var(--texto-2);margin:0 0 10px">Crea una malla de Falcon para darle materiales, colisión y física.</p><button class="btn secundario ancho" data-a="malla">${icono('malla', '', 15)}Crear malla (.malla)</button>`;
       $('[data-a=malla]', c).onclick = async () => {

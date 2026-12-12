@@ -14,6 +14,8 @@ const PLATAFORMAS = {
   'win32-arm64': { platform: 'win32', arch: 'arm64', nombre: 'Windows arm64' },
   'linux-x64': { platform: 'linux', arch: 'x64', nombre: 'Linux x86_64' },
   'linux-arm64': { platform: 'linux', arch: 'arm64', nombre: 'Linux arm64' },
+  // El juego entero en Rau, sin Electron: un .exe nativo con trazado de rayos por Vulkan (examples/native-rtx).
+  'win32-x64-rau': { platform: 'win32', arch: 'x64', nombre: 'Windows x86_64 · 100 % Rau', nativo: true },
 };
 
 // Archivos de la aplicación que necesita el reproductor.
@@ -21,7 +23,7 @@ const ARCHIVOS_APP = [
   'src/package.json', 'src/aguila', 'src/motor', 'src/juego',
   // Rau: los scripts van ya compilados (.falcon/rau.wasm), así que el juego no lleva el compilador (rau_web.wasm).
   'src/rau/puente.js', 'src/rau/api.js', 'src/rau/api-motor.js', 'src/rau/rau.mjs', 'src/rau/compilador.mjs', 'src/rau/motor.rau', 'src/rau/rau_runtime.wasm', 'src/ui/base.css', 'src/ui/iconos.js', 'src/ui/componentes.js',
-  'src/principal/package.json', 'src/principal/jugador.js', 'src/principal/preload-juego.js', 'src/principal/rutas.js',
+  'src/principal/package.json', 'src/principal/jugador.js', 'src/principal/rtx.js', 'src/principal/preload-juego.js', 'src/principal/rutas.js',
   'recursos/icono.png',
   'node_modules/three/build/three.module.js', 'node_modules/three/build/three.core.js', 'node_modules/three/examples/jsm',
   'node_modules/three/examples/jsm/utils/BufferGeometryUtils.js', 'node_modules/three/examples/jsm/utils/SkeletonUtils.js',
@@ -188,6 +190,10 @@ async function exportarSinAsar(op) {
   for (const clave of op.plataformas) {
     const plat = PLATAFORMAS[clave];
     if (!plat) throw new Error('Plataforma desconocida: ' + clave);
+    if (plat.nativo) {
+      salidas.push(await exportarNativoRau(op, { clave, datos, nombre, version, proyectoDir, carpeta: path.join(op.destino, `${nombre}-${clave}`) }));
+      continue;
+    }
     const motor = await motorEjecucion(clave, op);
     const carpeta = path.join(op.destino, `${nombre}-${clave}`);
     op.progreso({ plataforma: clave, fase: 'copia', texto: 'Copiando el motor de ejecución…', porcentaje: 45 });
@@ -218,6 +224,9 @@ async function exportarSinAsar(op) {
       const de = path.join(op.raizApp, rel);
       if (fs.existsSync(de)) await copiar(de, path.join(app, rel));
     }
+    // Falcon RTX (visor nativo con trazado de rayos, DLSS y FSR): va con el juego en Windows x64 si está compilado.
+    const rtx = path.join(op.raizApp, 'falcon-rtx', 'bin');
+    if (clave === 'win32-x64' && fs.existsSync(path.join(rtx, 'falcon-rtx.exe'))) await copiar(rtx, path.join(app, 'falcon-rtx', 'bin'));
     for (const f of FUENTES) {
       const base = path.join(op.raizApp, 'node_modules', '@fontsource', f);
       for (const n of await fsp.readdir(base)) if (/^latin(-ext)?-\d+\.css$/.test(n)) await copiar(path.join(base, n), path.join(app, 'node_modules', '@fontsource', f, n));
@@ -229,14 +238,7 @@ async function exportarSinAsar(op) {
 
     // Archivos del proyecto.
     op.progreso({ plataforma: clave, fase: 'proyecto', texto: 'Copiando el proyecto…', porcentaje: 70 });
-    await copiar(proyectoDir, path.join(app, 'juego'), (s, n) => {
-      const rel = path.relative(proyectoDir, s).split(path.sep).join('/');
-      if (OMITIR_PROYECTO.has(rel)) return false;
-      if (rel.startsWith('.falcon/') && rel !== '.falcon/importacion.json') return false;
-      if (n.endsWith('.tmp-falcon')) return false;
-      if (path.resolve(s) === path.resolve(op.destino)) return false;
-      return true;
-    });
+    await copiar(proyectoDir, path.join(app, 'juego'), filtroProyecto(proyectoDir, op));
     const pj = path.join(app, 'juego', 'proyecto.falcon');
     if (!fs.existsSync(pj) && fs.existsSync(path.join(app, 'juego', 'proyecto.talon'))) await fsp.copyFile(path.join(app, 'juego', 'proyecto.talon'), pj);
     if (rau) {
@@ -276,6 +278,73 @@ async function exportarSinAsar(op) {
     op.progreso({ plataforma: clave, fase: 'hecho', texto: `${plat.nombre}: listo`, porcentaje: 100 });
   }
   return salidas;
+}
+
+// Lo del proyecto que va en el juego exportado.
+function filtroProyecto(proyectoDir, op) {
+  return (s, n) => {
+    const rel = path.relative(proyectoDir, s).split(path.sep).join('/');
+    if (OMITIR_PROYECTO.has(rel)) return false;
+    if (rel.startsWith('.falcon/') && rel !== '.falcon/importacion.json') return false;
+    if (n.endsWith('.tmp-falcon')) return false;
+    if (path.resolve(s) === path.resolve(op.destino)) return false;
+    return true;
+  };
+}
+
+/**
+ * Compila el juego 3D nativo (herramientas/rtx-nativo.mjs) en otro proceso: la herramienta carga un DOM de mentira
+ * para los Blueprints, que no debe tocar el proceso principal. Lanza un Error legible si no compila.
+ */
+async function compilarNativo({ raizApp, proyecto, escena, salida, build, alAviso = () => {} }) {
+  const herramienta = path.join(raizApp, 'herramientas', 'rtx-nativo.mjs');
+  if (!fs.existsSync(herramienta)) throw new Error('Esta copia de Falcon no trae las herramientas del juego nativo en Rau: úsalo desde el código fuente del motor.');
+  const args = [herramienta, `--proyecto=${proyecto}`, `--salida=${salida}`, `--build=${build}`];
+  if (escena) args.push(`--escena=${escena}`);
+  const { spawn } = require('node:child_process');
+  const r = await new Promise((ok, mal) => {
+    const h = spawn(process.execPath, args, { cwd: raizApp, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true });
+    let texto = '';
+    h.stdout.on('data', (d) => { texto += d; });
+    h.stderr.on('data', (d) => { texto += d; });
+    h.on('error', mal);
+    h.on('close', (codigo) => ok({ codigo, texto }));
+  });
+  for (const linea of r.texto.split(/\r?\n/)) if (linea.startsWith('aviso: ')) alAviso(linea.slice(7));
+  if (r.codigo !== 0) throw new Error('El juego no compila en Rau: ' + (r.texto.trim().split(/\r?\n/).filter(l => !l.startsWith('aviso: ')).slice(-6).join(' · ') || `código ${r.codigo}`));
+}
+
+/**
+ * El juego 100 % en Rau: herramientas/rtx-nativo.mjs compila el visor nativo con la lógica del proyecto (sus scripts
+ * de Rau y sus Blueprints) a un .exe, y el proyecto va al lado, en `juego/`, que es donde lo busca el .exe.
+ */
+async function exportarNativoRau(op, { clave, datos, nombre, version, proyectoDir, carpeta }) {
+  const avance = (fase, texto, porcentaje) => op.progreso({ plataforma: clave, fase, texto, porcentaje });
+  let tipo = datos.tipo;
+  try { tipo = JSON.parse(await fsp.readFile(path.join(proyectoDir, datos.escena_principal || ''), 'utf8')).tipo; } catch {}
+  if (tipo !== '3D') throw new Error('El juego 100 % Rau exporta, de momento, juegos 3D. Para un juego 2D elige «Windows x86_64».');
+  await borrar(carpeta);
+  await fsp.mkdir(carpeta, { recursive: true });
+  const exe = path.join(carpeta, `${nombre}.exe`);
+  const build = await fsp.mkdtemp(path.join(os.tmpdir(), 'falcon-nativo-'));
+  avance('rau', 'Compilando el juego a código máquina con Rau…', 10);
+  try { await compilarNativo({ raizApp: op.raizApp, proyecto: proyectoDir, salida: exe, build, alAviso: (a) => avance('aviso', a, 50) }); }
+  finally { await borrar(build); }
+
+  avance('proyecto', 'Copiando el proyecto…', 70);
+  await copiar(proyectoDir, path.join(carpeta, 'juego'), filtroProyecto(proyectoDir, op));
+  const pj = path.join(carpeta, 'juego', 'proyecto.falcon');
+  if (!fs.existsSync(pj) && fs.existsSync(path.join(carpeta, 'juego', 'proyecto.talon'))) await fsp.copyFile(path.join(carpeta, 'juego', 'proyecto.talon'), pj);
+  // shortcut: la versión de prueba se marca en el título de la ventana (lo lee el .exe), no con marca de agua; ponerla
+  // en la imagen con rotulos.rau si hace falta que se vea en capturas y vídeos.
+  await fsp.writeFile(path.join(carpeta, 'juego', '.exportado.json'), JSON.stringify({ pantalla_completa: !!op.pantallaCompleta, fecha: Date.now(), prueba: !op.licenciaPublicacion }));
+
+  avance('icono', 'Poniendo nombre e icono al ejecutable…', 85);
+  try { await editarExeWindows(exe, { nombre, version, icono: op.icono }); }
+  catch (e) { avance('aviso', 'No se pudo cambiar el icono del .exe: ' + e.message, 87); }
+  await fsp.writeFile(path.join(carpeta, 'LÉEME.txt'), `${nombre} ${version}\r\n\r\nAbre «${nombre}.exe» para jugar.\r\nEste juego está hecho entero en Rau, sin Electron: se dibuja con trazado de rayos por hardware (Vulkan).\r\nNecesita Windows 10 u 11 de 64 bits y una tarjeta gráfica con trazado de rayos (NVIDIA RTX, AMD Radeon RX 6000 o posterior, Intel Arc).\r\nControles: WASD para moverse, Espacio salta, Mayús corre, E es la acción; clic atrapa el ratón y Esc lo suelta.\r\nHecho con Falcon Engine.\r\n`);
+  avance('hecho', `${PLATAFORMAS[clave].nombre}: listo`, 100);
+  return { plataforma: clave, ruta: carpeta, ejecutable: exe };
 }
 
 // Cambia icono y datos de versión del .exe (resedit es JavaScript puro, funciona en cualquier sistema).
@@ -368,4 +437,4 @@ async function crearTarGz(dir, salida, raizEnTar, modoDe, alProgreso, enlaces = 
   await new Promise((ok) => { out.on('finish', ok); gz.end(); });
 }
 
-module.exports = { exportarJuego, PLATAFORMAS, crearTarGz, compilarRau };
+module.exports = { exportarJuego, PLATAFORMAS, crearTarGz, compilarRau, compilarNativo };

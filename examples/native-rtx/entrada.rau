@@ -1,0 +1,55 @@
+# entrada.rau · las acciones de un proyecto de Falcon en el juego nativo: teclas y mando, como src/motor/entrada.js.
+# Sin funciones de Windows: el visor (rayos.rau) lee el teclado y XInput y aquí se traducen. Prueba:
+# pruebas/rau/prueba_entrada_nativa.rau.
+
+# Como src/motor/entrada.js: cada acción tiene teclas (los códigos de KeyboardEvent.code) y botones o ejes del mando
+# (`b0` es A, `eje1-` el stick izquierdo hacia arriba: la distribución estándar de la Gamepad API).
+
+# El código de tecla de Windows (virtual key) de un KeyboardEvent.code; 0 si no se conoce.
+func vk_de_codigo(c: texto) -> entero:
+    b = bytes(c)
+    si largo(b) == 4 y texto_de_bytes(b, 0, 3) == "Key":
+        devolver b[3]
+    si largo(b) == 6 y texto_de_bytes(b, 0, 5) == "Digit":
+        devolver b[5]
+    si largo(b) == 7 y texto_de_bytes(b, 0, 6) == "Numpad" y b[6] >= 48 y b[6] <= 57:
+        devolver 96 + b[6] - 48
+    si largo(b) >= 2 y b[0] == 70 y b[1] >= 49 y b[1] <= 57:
+        # F1 … F12
+        devolver 111 + entero(texto_de_bytes(b, 1, largo(b)))
+    nombres = ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Space", "Enter", "Escape", "Tab", "Backspace", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight", "Raton0", "Raton1", "Raton2"]
+    codigos = [37, 38, 39, 40, 32, 13, 27, 9, 8, 160, 161, 162, 163, 164, 165, 1, 4, 2]
+    para i en rango(largo(nombres)):
+        si nombres[i] == c:
+            devolver codigos[i]
+    devolver 0
+
+# Los botones de XInput en el orden estándar (b0 A, b1 B, b2 X, b3 Y, b4 LB, b5 RB, b6 LT, b7 RT, b8 Atrás, b9 Inicio,
+# b10 y b11 los sticks, b12 a b15 la cruceta).
+func boton_mando(i: entero, botones: entero, lt: entero, rt: entero) -> booleano:
+    si i == 6:
+        devolver lt > 30
+    si i == 7:
+        devolver rt > 30
+    bits = [4096, 8192, 16384, 32768, 256, 512, 0, 0, 32, 16, 64, 128, 1, 2, 4, 8]
+    si i < 0 o i >= 16:
+        devolver falso
+    devolver (botones // bits[i]) % 2 == 1
+
+# Lo pulsado (0 a 1) de un botón («b3») o un eje («eje1-») del mando, como valorAccion.
+func valor_mando(b: texto, botones: entero, lt: entero, rt: entero, ejes: lista[decimal]) -> decimal:
+    t = bytes(b)
+    si largo(t) >= 2 y t[0] == 98:
+        si boton_mando(entero(texto_de_bytes(t, 1, largo(t))), botones, lt, rt):
+            devolver 1.0
+        devolver 0.0
+    si largo(t) == 5 y texto_de_bytes(t, 0, 3) == "eje":
+        e_i = t[3] - 48
+        si e_i < 0 o e_i > 3:
+            devolver 0.0
+        x = ejes[e_i]
+        si t[4] == 45:
+            x = -x
+        si x > 0.25:
+            devolver minimo(1.0, (x - 0.25) / 0.6)
+    devolver 0.0

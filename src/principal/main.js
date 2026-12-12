@@ -6,7 +6,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
-const { exportarJuego } = require('./exportar.js');
+const { exportarJuego, compilarNativo } = require('./exportar.js');
 const { crearActualizaciones } = require('./actualizaciones.js');
 const { rutaDeUrl, rutaReal, permitida, puedeBorrar, paginaDe, urlExterna, permisoWeb, datosSaneados } = require('./rutas.js');
 
@@ -300,7 +300,7 @@ ipcMain.handle('fs:copiar', async (e, origen, destino) => {
   return true;
 });
 // Archivo soltado en la ventana: el preload saca la ruta de un File real, que la página no puede inventar.
-ipcMain.on('fs:soltado', (e, ruta) => { if (de(e, 'editor') && typeof ruta === 'string' && ruta) conceder(e.sender, ruta, false); });
+ipcMain.on('fs:soltado', (e, ruta) => { if (de(e, 'editor', 'gestor') && typeof ruta === 'string' && ruta) conceder(e.sender, ruta, false); });
 ipcMain.handle('fs:info', async (e, ruta) => {
   const r = de(e, ...TODAS) && rutaPermitida(e, ruta);
   if (!r) return { existe: false };
@@ -393,6 +393,8 @@ ipcMain.on('sistema:mostrar-en-carpeta', (e, ruta) => {
 });
 ipcMain.on('sistema:abrir-url', (e, url) => { if (de(e, 'gestor', 'editor') && urlExterna(url)) shell.openExternal(url); });
 
+require('./rtx.js').registrarRTX({ ipcMain, raiz: RAIZ_APP, proyectoDe: (e) => de(e, 'juego') && permisos.get(e.sender.id)?.proyecto });
+
 // ---- Prueba del juego en otra ventana ----
 // Se prueba el proyecto abierto en el editor (no el que diga la página), con un preload reducido y solo lectura.
 ipcMain.handle('juego:probar', async (e, op = {}) => {
@@ -419,6 +421,39 @@ ipcMain.handle('juego:probar', async (e, op = {}) => {
     }
   });
   return true;
+});
+// ---- Probar el juego 100 % en Rau ----
+// El proyecto abierto en el editor se compila al .exe nativo (trazado de rayos por Vulkan, ver herramientas/rtx-nativo.mjs)
+// en los datos de la app, y se abre. Solo la escena puede venir de la página, y solo como ruta relativa a un .fscn.
+let procesoNativo = null;
+ipcMain.handle('juego:probar-nativo', async (e, op = {}) => {
+  const proyecto = de(e, 'editor') && permisos.get(e.sender.id)?.proyecto;
+  if (!proyecto) return { ok: false, error: 'No permitido.' };
+  if (process.platform !== 'win32' || process.arch !== 'x64') return { ok: false, error: 'El juego 100 % Rau, de momento, solo corre en Windows x64.' };
+  const rel = typeof op.escena === 'string' ? op.escena : '';
+  const escena = /\.fscn$/i.test(rel) && !path.isAbsolute(rel) && !rel.split(/[\\/]/).includes('..') ? rel : undefined;
+  // El anterior se cierra antes de compilar: Windows no deja sobrescribir un .exe abierto.
+  if (procesoNativo && procesoNativo.exitCode === null) {
+    const anterior = procesoNativo;
+    await new Promise((ok) => { anterior.once('close', ok); setTimeout(ok, 3000); anterior.kill(); });
+  }
+  const base = path.join(app.getPath('userData'), 'juego-nativo');
+  const salida = path.join(base, 'juego.exe');
+  try {
+    await fsp.mkdir(path.join(base, 'build'), { recursive: true });
+    const avisos = [];
+    await compilarNativo({ raizApp: RAIZ_APP, proyecto, escena, salida, build: path.join(base, 'build'), alAviso: (a) => avisos.push(a) });
+    const editor = e.sender;
+    const proceso = require('node:child_process').spawn(salida, escena ? [proyecto, escena] : [proyecto], { cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
+    procesoNativo = proceso;
+    let texto = '';
+    proceso.stdout.on('data', (d) => { texto += d; });
+    proceso.stderr.on('data', (d) => { texto += d; });
+    proceso.on('close', (codigo) => { if (!editor.isDestroyed()) editor.send('juego:de', { tipo: 'nativo-cerrado', codigo, texto: texto.slice(-2000) }); });
+    return { ok: true, avisos };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
 });
 ipcMain.on('juego:a', (e, msg) => {
   if (!de(e, 'editor') || !msg) return;

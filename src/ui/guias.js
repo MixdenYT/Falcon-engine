@@ -110,8 +110,29 @@ cuando toca(otro):
 <tr><td><b>Windows arm64</b></td><td>Igual, para portátiles Windows ARM (Snapdragon).</td></tr>
 <tr><td><b>Linux x86_64</b></td><td>Archivo <code>.tar.gz</code> con el ejecutable ya marcado para abrirse.</td></tr>
 <tr><td><b>Linux arm64</b></td><td>Para equipos ARM como consolas portátiles o Raspberry Pi 4/5.</td></tr>
+<tr><td><b>Windows x86_64 · 100 % Rau</b> (beta)</td><td>Solo juegos 3D, exportando desde Windows. Tu juego entero, también tus scripts y Blueprints, se compila a código máquina con Rau: un <code>.exe</code> de unos 2 MB, sin Electron, que se dibuja con trazado de rayos. El jugador necesita una gráfica con RTX. Dibuja tus modelos <code>.glb</code>, tus texturas, tus textos, menús y botones, y suenan tus efectos y tu música (WAV o MP3); todavía no tiene animaciones ni partículas. Más en la guía «Tu juego 100 % Rau».</td></tr>
 </table>
 <p>La primera vez que exportas para otra plataforma, Falcon descarga su motor de ejecución (unos 100 MB) y lo guarda para las siguientes veces.</p>`,
+  },
+  {
+    id: 'nativo', icono: 'rayos', titulo: 'Tu juego 100 % Rau (beta)',
+    resumen: 'Tu juego 3D, scripts incluidos, como un .exe de 2 MB hecho solo con Rau y con trazado de rayos.',
+    html: `
+<p>Además del juego normal, Falcon puede convertir un juego <b>3D</b> en un <code>.exe</code> de Windows hecho <b>entero en Rau</b>: sin Electron ni JavaScript, de unos 2 MB, y dibujado con <b>trazado de rayos</b> por la tarjeta gráfica. Tus scripts de Rau y tus Blueprints van dentro, compilados a código máquina.</p>
+<h3>Probarlo</h3>
+<p>En un proyecto 3D, pulsa <b>Mayús F5</b> o el botón del rayo junto a <b>Probar</b>. Tarda unos segundos en compilar y se abre en su propia ventana. Se juega con las mismas teclas y el mismo <b>mando</b> que en el editor (las acciones de tu proyecto); un clic atrapa el ratón para mirar y <b>Esc</b> lo suelta. Si algo de tus scripts no funciona aún en el juego nativo, el <b>Depurador</b> te lo dice antes de abrirlo.</p>
+<h3>Compartirlo</h3>
+<p>En <b>Proyecto › Exportar juego…</b> elige <b>Windows x86_64 · 100 % Rau</b>. Sale una carpeta con <code>TuJuego.exe</code> y la carpeta <code>juego</code>: compártelas juntas. Quien lo juegue necesita Windows 10 u 11 y una gráfica con trazado de rayos (NVIDIA RTX, AMD Radeon RX 6000 o posterior, Intel Arc).</p>
+<h3>Qué ya funciona</h3>
+<table>
+<tr><td><b>Escena</b></td><td>Formas básicas, modelos <code>.glb</code> y <code>.malla</code>, materiales con textura, luces, sol, cielo, sombras, reflejos y objetos que brillan.</td></tr>
+<tr><td><b>Jugar</b></td><td>El personaje con sus controles, saltos, escalones y objetos que se empujan; enemigos que te ven (<code>ve_a</code>, las paredes tapan) y te persiguen (<code>perseguir</code>, <code>mover</code>, <code>saltar</code>) chocando con las paredes como tú.</td></tr>
+<tr><td><b>Scripts</b></td><td><code>empieza</code>, <code>se_actualiza</code>, <code>se_pulsa</code>, <code>toca</code>, <code>recibe</code>, <code>hace_clic</code>, <code>esperar</code>, <code>crear</code> (copias de un nodo), puntos, ganar y perder, guardar y cargar, sonidos y música (WAV o MP3), cambiar de escena.</td></tr>
+<tr><td><b>Pantalla</b></td><td>Etiquetas (marcadores, avisos), paneles y botones, y la pantalla de «¡Has ganado!».</td></tr>
+<tr><td><b>Gráficos</b></td><td>FSR 1 de AMD: con el reescalado del proyecto en «FSR» o desde un script con <code>reescalado("fsr", "rendimiento")</code>.</td></tr>
+</table>
+<h3>Qué todavía no</h3>
+<p>Crear objetos a partir de otra escena (<code>crear</code> sí copia un nodo de la escena: ten uno escondido como plantilla), animaciones de modelos, partículas, mosaicos, el combate táctico de los shooters y DLSS. Tu juego compila igual, pero esas líneas no hacen nada. La plantilla <b>Recolector 3D</b> usa solo lo que ya funciona: es un buen punto de partida.</p>`,
   },
   {
     id: 'lumbre', icono: 'sol', titulo: 'Iluminación global · Lumbre',

@@ -6,6 +6,7 @@ import { comprobarRau, errorDeCompilacion } from '../rau/puente.js';
 import { ErrorAguila } from '../aguila/index.js';
 import { TIPOS } from '../motor/tipos.js';
 import { esScriptRau } from '../motor/proyecto.js';
+import { sugerirRau } from './sugerencias-rau.js';
 
 export const esRau = esScriptRau; // también los `.ara` de cuando Rau se llamaba Ara
 
@@ -100,8 +101,13 @@ export async function analizarRau(texto, rel, proyecto) {
   try { lista = await comprobarRau(textos); }
   catch (e) { lista = [{ archivo: rel, linea: 0, columna: 1, linea_fin: 0, columna_fin: 1, mensaje: `no se pudo cargar el compilador de Rau: ${e.message || e}`, nota: null }]; }
   for (const e of lista) {
-    if (e.archivo === rel) errores.push(errorDeCompilacion(e));
-    else {
+    if (e.archivo === rel) {
+      const err = errorDeCompilacion(e);
+      // «¿Quisiste decir…?» y el botón «Arreglar» para los nombres mal escritos.
+      const s = sugerirRau(e, texto, simbolos);
+      if (s) { err.explicacion = s.explicacion; err.arreglo = s.arreglo; }
+      errores.push(err);
+    } else {
       avisos.push(new ErrorAguila(`hay un error en ${e.archivo || 'otro script'}${e.linea ? ` (línea ${e.linea})` : ''}: ${e.mensaje}`, {
         tipo: 'aviso', archivo: rel, linea: 0,
         explicacion: 'Todos los scripts de Rau del proyecto se compilan juntos: mientras uno tenga errores, ninguno se puede ejecutar.',

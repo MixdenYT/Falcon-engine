@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import './dom.js';
 import { nucleoRau } from '../src/motor/nucleo-rau.js';
 import { nivelPlataformas } from '../src/motor/plantillas.js';
+import { HAY_JSPI } from '../src/rau/puente.js';
 import { rutasRau, compilarNativo2d, mundoFalcon, estadoFalcon, leerEstadoNativo, GUION, expandirGuion } from '../herramientas/escena-nativa-2d.mjs';
 
 const rutas = rutasRau();
@@ -40,7 +41,8 @@ async function comparar(exe, guion, pasos, nivel) {
   return estados;
 }
 
-test('juego 2D nativo (.exe) = Falcon con los scripts y Blueprints de la plantilla, en cada paso', { skip: motivo, timeout: 300000 }, async () => {
+// Los pinchos usan `esperar`: sin JSPI, el Falcon de la comparación no esperaría ni reiniciaría el nivel.
+test('juego 2D nativo (.exe) = Falcon con los scripts y Blueprints de la plantilla, en cada paso', { skip: motivo || (!HAY_JSPI && 'este Node no tiene JSPI (hace falta Node 25 o Electron)'), timeout: 300000 }, async () => {
   const carpeta = mkdtempSync(join(tmpdir(), 'falcon-nativo-2d-'));
   try {
     const exe = await compilarNativo2d(rutas, join(carpeta, 'falcon-2d.exe'));

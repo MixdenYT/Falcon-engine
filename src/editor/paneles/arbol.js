@@ -24,8 +24,8 @@ export function crearArbol(contenedor) {
   let filtro = '';
   let renombrando = null;
   const raiz = el(`<section class="panel" style="flex:1.2">
-    <div class="cab-panel"><div class="pestanas"><button data-p="escena" class="activo">Escena</button><button data-p="importar">Importar</button></div><button class="btn-mas" data-ayuda="Añadir nodo">${icono('mas', '', 16)}</button></div>
-    <div class="filtro"><div class="buscador">${icono('buscar', '', 15)}<input class="campo" placeholder="Filtrar nodos"></div></div>
+    <div class="cab-panel"><div class="pestanas"><button data-p="escena" class="activo">Escena</button><button data-p="importar" data-ayuda="Escenas, imágenes, modelos y sonidos del proyecto que puedes meter en esta escena con un clic">Biblioteca</button></div><button class="btn-mas" data-ayuda="Añadir un nodo a la escena" aria-label="Añadir un nodo a la escena">${icono('mas', '', 16)}</button></div>
+    <div class="filtro"><div class="buscador">${icono('buscar', '', 15)}<input class="campo" placeholder="Buscar en la escena" aria-label="Buscar nodos en la escena"></div></div>
     <div class="desplazable"><div class="arbol" tabindex="0"></div></div></section>`);
   contenedor.append(raiz);
   const arbol = $('.arbol', raiz);
@@ -104,7 +104,7 @@ export function crearArbol(contenedor) {
     }, 'imagen');
     if (doc.dim === '3D') grupo('Modelos → Malla3D', [...archivosDeTipo('modelo'), ...archivosDeTipo('malla')], (rel) => anadirNodo(doc, 'Malla3D', { nombre: sinExtension(rel).replace(/^./, c => c.toUpperCase()), props: { malla: rel } }), 'cubo');
     grupo('Sonidos → Sonido', archivosDeTipo('sonido'), (rel) => anadirNodo(doc, 'Sonido', { nombre: sinExtension(rel).replace(/^./, c => c.toUpperCase()), props: { sonido: rel } }), 'altavoz');
-    if (!cont.children.length) cont.append(el('<div class="vacio-texto">No hay recursos que añadir. Impórtalos desde el modo Recursos.</div>'));
+    if (!cont.children.length) cont.append(el('<div class="vacio-texto">Aún no hay nada que añadir. Arrastra imágenes, modelos o sonidos desde tu escritorio a la ventana, o usa «Importar» en el panel Archivos.</div>'));
     arbol.append(cont);
   }
 

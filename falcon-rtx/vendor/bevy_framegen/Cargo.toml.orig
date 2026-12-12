@@ -1,0 +1,93 @@
+[package]
+name = "bevy_framegen"
+version = "0.1.1"
+edition = "2024"
+# Bevy 0.20 needs it.
+rust-version = "1.97.1"
+license = "MIT"
+description = "Frame generation and temporal upscaling for Bevy: NVIDIA DLSS and AMD FSR 3 on Vulkan and DirectX 12"
+repository = "https://git.connected-rails.org/Connected-Rails/bevy_framegen"
+documentation = "https://docs.rs/bevy_framegen"
+readme = "README.md"
+build = "build.rs"
+keywords = ["bevy", "dlss", "fsr", "upscaling", "frame-generation"]
+categories = ["game-development", "graphics", "rendering"]
+exclude = ["/.forgejo", "/.cargo", "/.config", "/rust-toolchain.toml", "/renovate.json5", "/release-plz.toml"]
+
+[features]
+default = ["fsr", "ui"]
+# AMD FSR 3.1: upscaling and frame generation in WGSL, on any GPU.
+fsr = ["dep:naga", "dep:sp-fidelity", "dep:wgpu-naga-bridge"]
+# NVIDIA DLSS Super Resolution and Frame Generation, on RTX GPUs. Links NVIDIA's DLSS SDK: needs
+# `auto-install` or the `DLSS_SDK` environment variable. Only x86_64 Windows and Linux.
+dlss = ["dep:ash", "dep:windows", "bevy/raw_vulkan_init", "wgpu/dx12", "wgpu/vulkan"]
+# Let the build script download the DLSS SDK (≈66 MB, cached), under NVIDIA's licence.
+auto-install = ["dep:sha2"]
+# Orders the copy of the picture without its user interface before Bevy UI.
+ui = ["bevy/bevy_ui_render"]
+
+[lints.clippy]
+# Bevy queries.
+type_complexity = "allow"
+
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = [
+    "std",
+    "bevy_log",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_camera",
+    "bevy_window",
+] }
+# The Vulkan handles NGX takes, in the version wgpu uses.
+ash = { version = "0.38", default-features = false, features = ["std"], optional = true }
+bytemuck = "1"
+# The wgpu Bevy renders with. `std` is what makes its error scopes thread-local; without it they are
+# shared by every thread, and the FSR backend's get mixed up with those of Bevy's pipeline cache.
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
+# Exactly: src/fsr/backend.rs and its shader corrections are made for this version.
+sp-fidelity = { version = "=0.3.3", features = ["frame-generation"], optional = true }
+# Reflects the bindings of its shaders.
+naga = { version = "30", default-features = false, features = ["wgsl-in"], optional = true }
+wgpu-naga-bridge = { version = "30", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# The DirectX 12 interfaces NGX takes, in the version wgpu uses.
+windows = { version = "0.62", default-features = false, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Security",
+    "Win32_System_Threading",
+], optional = true }
+
+[build-dependencies]
+# Checks what `auto-install` downloads.
+sha2 = { version = "0.10", optional = true }
+
+[dev-dependencies]
+bevy = { version = "0.20", default-features = false, features = [
+    "std",
+    "bevy_log",
+    "bevy_window",
+    "bevy_winit",
+    "bevy_asset",
+    "bevy_mesh",
+    "bevy_light",
+    "bevy_pbr",
+    "bevy_post_process",
+    "bevy_ui",
+    "bevy_ui_render",
+    "default_font",
+    "multi_threaded",
+    "tonemapping_luts",
+    "zstd_rust",
+    "wayland",
+    "x11",
+] }
+pollster = "0.4"
+wgpu = { version = "30", default-features = false, features = ["wgsl", "vulkan", "dx12"] }
+half = { version = "2", features = ["bytemuck"] }
+
+[package.metadata.docs.rs]
+features = ["fsr", "dlss"]
+rustdoc-args = ["--cfg", "docsrs"]

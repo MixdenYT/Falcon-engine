@@ -11,7 +11,7 @@
 }
 .lateral .marca-grande { display: flex; align-items: center; gap: 12px; padding: 4px 10px 26px; }
 .lateral .marca-grande b { display: block; font-size: 18px; font-weight: 800; line-height: 1.1; }
-.lateral .marca-grande span { display: block; font-size: 11px; letter-spacing: .22em; color: var(--texto-2); font-weight: 700; margin-top: 3px; }
+.lateral .marca-grande span { display: block; font-size: 12px; letter-spacing: .22em; color: var(--texto-2); font-weight: 700; margin-top: 3px; }
 .nav button {
   width: 100%; height: 42px; display: flex; align-items: center; gap: 14px; padding: 0 13px; border: 0; border-radius: 10px;
   background: none; color: var(--texto); font-size: 15px; font-weight: 600; cursor: pointer; margin-bottom: 4px;
@@ -60,7 +60,7 @@
 .proyecto .miniatura { height: 128px; position: relative; overflow: hidden; background: #0C110E; }
 .proyecto .miniatura img, .proyecto .miniatura svg { width: 100%; height: 100%; object-fit: cover; display: block; }
 .proyecto .dim {
-  position: absolute; top: 10px; left: 10px; height: 22px; padding: 0 7px; border-radius: 6px; font-size: 11px; font-weight: 800;
+  position: absolute; top: 10px; left: 10px; height: 22px; padding: 0 7px; border-radius: 6px; font-size: 12px; font-weight: 800;
   background: rgba(14, 18, 16, .85); color: var(--texto); display: grid; place-items: center;
 }
 .proyecto .dim.d2 { color: var(--verde); }
@@ -86,7 +86,11 @@
 /* Plantillas */
 .plantillas { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
 .plantilla { border-radius: 14px; background: var(--panel); border: 1px solid var(--borde); overflow: hidden; display: flex; flex-direction: column; }
-.plantilla .miniatura { height: 150px; background: #0C110E; }
+.plantilla .miniatura { height: 150px; background: #0C110E; position: relative; }
+.nivel-plantilla { position: absolute; top: 10px; left: 10px; font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 999px; background: rgba(4, 8, 6, .78); border: 1px solid var(--borde); color: var(--texto); }
+.nivel-plantilla.empezar { color: var(--verde); border-color: var(--verde-borde); }
+.nivel-plantilla.avanzado { color: var(--aviso); }
+.filtro-plantillas { display: inline-flex; margin: -12px 0 22px; }
 .plantilla .miniatura svg { width: 100%; height: 100%; display: block; }
 .plantilla .info { padding: 16px; display: flex; flex-direction: column; flex: 1; }
 .plantilla .info b { font-size: 16px; font-weight: 800; }

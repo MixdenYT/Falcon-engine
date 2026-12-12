@@ -1,0 +1,474 @@
+{
+ "formato": "falcon-escena",
+ "version": 1,
+ "tipo": "3D",
+ "raiz": {
+  "id": "nEscena",
+  "nombre": "Escena",
+  "tipo": "Nodo3D",
+  "props": {
+   "posicion": [
+    0,
+    0,
+    0
+   ],
+   "rotacion": [
+    0,
+    0,
+    0
+   ],
+   "escala": [
+    1,
+    1,
+    1
+   ]
+  },
+  "hijos": [
+   {
+    "id": "nEntorno",
+    "nombre": "Entorno",
+    "tipo": "Entorno",
+    "props": {
+     "posicion": [
+      0,
+      0,
+      0
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      1,
+      1,
+      1
+     ],
+     "cielo": "#3F74C2",
+     "horizonte": "#C9DAEA",
+     "ambiente": 0.45
+    },
+    "hijos": []
+   },
+   {
+    "id": "nSol",
+    "nombre": "Sol",
+    "tipo": "Luz3D",
+    "props": {
+     "posicion": [
+      0,
+      0,
+      0
+     ],
+     "rotacion": [
+      -48,
+      35,
+      0
+     ],
+     "escala": [
+      1,
+      1,
+      1
+     ],
+     "tipo_luz": "sol",
+     "color": "#FFF1D6",
+     "intensidad": 3,
+     "sombras": true
+    },
+    "hijos": []
+   },
+   {
+    "id": "nSuelo",
+    "nombre": "Suelo",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      0,
+      0,
+      0
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      30,
+      1,
+      30
+     ],
+     "malla": "plano",
+     "color": "#9A8F7C",
+     "rugosidad": 0.9
+    },
+    "hijos": []
+   },
+   {
+    "id": "nCubo",
+    "nombre": "Cubo",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      -2.2,
+      0.5,
+      0
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      1,
+      1,
+      1
+     ],
+     "malla": "cubo",
+     "color": "#C8452E"
+    },
+    "hijos": []
+   },
+   {
+    "id": "nEsferadecromo",
+    "nombre": "Esfera de cromo",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      0,
+      0.75,
+      0
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      1.5,
+      1.5,
+      1.5
+     ],
+     "malla": "esfera",
+     "color": "#E0E4E7",
+     "rugosidad": 0.04,
+     "metalico": 1
+    },
+    "hijos": []
+   },
+   {
+    "id": "nColumna",
+    "nombre": "Columna",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      2.2,
+      1,
+      0
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      0.7,
+      2,
+      0.7
+     ],
+     "malla": "cilindro",
+     "color": "#B9B2A3"
+    },
+    "hijos": []
+   },
+   {
+    "id": "nCono",
+    "nombre": "Cono",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      1,
+      0.5,
+      2
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      1,
+      1,
+      1
+     ],
+     "malla": "cono",
+     "color": "#3DDC84"
+    },
+    "hijos": []
+   },
+   {
+    "id": "nEscalera",
+    "nombre": "Escalera",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      -1.5,
+      0.5,
+      -2.5
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      1,
+      1,
+      1
+     ],
+     "malla": "escalera",
+     "color": "#7C6A55"
+    },
+    "hijos": []
+   },
+   {
+    "id": "nFarol",
+    "nombre": "Farol",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      -0.8,
+      0.3,
+      1.8
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      0.3,
+      0.3,
+      0.3
+     ],
+     "malla": "esfera",
+     "color": "#FFFFFF",
+     "emision": "#FF8A2B",
+     "intensidad_emision": 6
+    },
+    "hijos": []
+   },
+   {
+    "id": "nBombilla",
+    "nombre": "Bombilla",
+    "tipo": "Luz3D",
+    "props": {
+     "posicion": [
+      3,
+      2.2,
+      2.5
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      1,
+      1,
+      1
+     ],
+     "tipo_luz": "puntual",
+     "color": "#7FB2FF",
+     "intensidad": 4,
+     "alcance": 8
+    },
+    "hijos": []
+   },
+   {
+    "id": "nJugador",
+    "nombre": "Jugador",
+    "tipo": "Personaje3D",
+    "props": {
+     "posicion": [
+      0.5,
+      0,
+      3.2
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      1,
+      1,
+      1
+     ],
+     "altura": 1.8,
+     "color": "#3DDC84",
+     "controles": "tercera"
+    },
+    "hijos": []
+   },
+   {
+    "id": "nOculto",
+    "nombre": "Oculto",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      0,
+      5,
+      0
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      1,
+      1,
+      1
+     ],
+     "malla": "cubo"
+    },
+    "hijos": [],
+    "visible": false
+   },
+   {
+    "id": "nCmara",
+    "nombre": "Cámara",
+    "tipo": "Camara3D",
+    "props": {
+     "posicion": [
+      0,
+      2.4,
+      7.5
+     ],
+     "rotacion": [
+      -14,
+      0,
+      0
+     ],
+     "escala": [
+      1,
+      1,
+      1
+     ],
+     "actual": true,
+     "fov": 65
+    },
+    "hijos": []
+   },
+   {
+    "id": "nCajasuelta1",
+    "nombre": "Caja suelta 1",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      3.6,
+      2.5,
+      -1.2
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      0.8,
+      0.8,
+      0.8
+     ],
+     "malla": "cubo",
+     "color": "#D9A441",
+     "empujable": true,
+     "peso": 8
+    },
+    "hijos": []
+   },
+   {
+    "id": "nCajasuelta2",
+    "nombre": "Caja suelta 2",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      3.75,
+      4.1,
+      -1.2
+     ],
+     "rotacion": [
+      0,
+      20,
+      12
+     ],
+     "escala": [
+      0.8,
+      0.8,
+      0.8
+     ],
+     "malla": "cubo",
+     "color": "#4F8FD9",
+     "empujable": true,
+     "peso": 8
+    },
+    "hijos": []
+   },
+   {
+    "id": "nCajasuelta3",
+    "nombre": "Caja suelta 3",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      3.9,
+      5.7,
+      -1.2
+     ],
+     "rotacion": [
+      0,
+      40,
+      24
+     ],
+     "escala": [
+      0.8,
+      0.8,
+      0.8
+     ],
+     "malla": "cubo",
+     "color": "#D95C8A",
+     "empujable": true,
+     "peso": 8
+    },
+    "hijos": []
+   },
+   {
+    "id": "nPelota",
+    "nombre": "Pelota",
+    "tipo": "Malla3D",
+    "props": {
+     "posicion": [
+      -3.2,
+      4,
+      1.5
+     ],
+     "rotacion": [
+      0,
+      0,
+      0
+     ],
+     "escala": [
+      0.7,
+      0.7,
+      0.7
+     ],
+     "malla": "esfera",
+     "color": "#F2F2F2",
+     "rugosidad": 0.25,
+     "empujable": true,
+     "peso": 3
+    },
+    "hijos": []
+   }
+  ]
+ }
+}

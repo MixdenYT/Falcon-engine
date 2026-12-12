@@ -1,0 +1,76 @@
+# Las formas básicas de Falcon (las de `geometriaPrimitiva` en src/motor/escena3d.js) como triángulos sueltos:
+# nueve números por triángulo. Con trazado de rayos, las curvas se suavizan en el shader (normal exacta de la
+# esfera, el cilindro y la cápsula), así que aquí bastan pocas caras.
+
+const F_CUBO = 0
+const F_ESFERA = 1
+const F_CILINDRO = 2
+const F_PLANO = 3
+const F_CONO = 4
+const F_CAPSULA = 5
+const GAJOS = 24
+
+func tri(v: lista[decimal], a: lista[decimal], b: lista[decimal], c: lista[decimal]):
+    para p en [a, b, c]:
+        para k en rango(3):
+            agregar(v, p[k])
+
+func cuadro(v: lista[decimal], a: lista[decimal], b: lista[decimal], c: lista[decimal], d: lista[decimal]):
+    tri(v, a, b, c)
+    tri(v, a, c, d)
+
+# Un punto de la esfera de radio `r` centrada en (0, cy, 0): `i` de 0 a GAJOS alrededor, `lat` de -90° a 90°.
+func en_esfera(r: decimal, cy: decimal, i: entero, lat: decimal) -> lista[decimal]:
+    a = 2 * PI * i / GAJOS
+    devolver [r * cos(lat) * cos(a), cy + r * sen(lat), r * cos(lat) * sen(a)]
+
+# Media esfera (o entera) entre dos latitudes, en `pasos` franjas.
+func casquete(v: lista[decimal], r: decimal, cy: decimal, desde: decimal, hasta: decimal, pasos: entero):
+    para f en rango(pasos):
+        l0 = desde + (hasta - desde) * f / pasos
+        l1 = desde + (hasta - desde) * (f + 1) / pasos
+        para i en rango(GAJOS):
+            cuadro(v, en_esfera(r, cy, i, l0), en_esfera(r, cy, i + 1, l0), en_esfera(r, cy, i + 1, l1), en_esfera(r, cy, i, l1))
+
+# El lado de un cilindro de radio `r` entre dos alturas, y una tapa.
+func lado(v: lista[decimal], r: decimal, y0: decimal, y1: decimal):
+    para i en rango(GAJOS):
+        a = 2 * PI * i / GAJOS
+        b = 2 * PI * (i + 1) / GAJOS
+        cuadro(v, [r * cos(a), y0, r * sen(a)], [r * cos(b), y0, r * sen(b)], [r * cos(b), y1, r * sen(b)], [r * cos(a), y1, r * sen(a)])
+
+func tapa(v: lista[decimal], r: decimal, y_: decimal):
+    para i en rango(GAJOS):
+        a = 2 * PI * i / GAJOS
+        b = 2 * PI * (i + 1) / GAJOS
+        tri(v, [0.0, y_, 0.0], [r * cos(a), y_, r * sen(a)], [r * cos(b), y_, r * sen(b)])
+
+# Los triángulos de una forma. `r` y `h` solo cuentan en la cápsula: radio y media altura del tramo recto.
+func malla_de(forma: entero, r: decimal, h: decimal) -> lista[decimal]:
+    v: lista[decimal] = []
+    si forma == F_ESFERA:
+        casquete(v, 0.5, 0.0, -PI / 2, PI / 2, 16)
+    sino si forma == F_CILINDRO:
+        lado(v, 0.5, -0.5, 0.5)
+        tapa(v, 0.5, -0.5)
+        tapa(v, 0.5, 0.5)
+    sino si forma == F_PLANO:
+        cuadro(v, [-0.5, 0.0, -0.5], [0.5, 0.0, -0.5], [0.5, 0.0, 0.5], [-0.5, 0.0, 0.5])
+    sino si forma == F_CONO:
+        tapa(v, 0.5, -0.5)
+        para i en rango(GAJOS):
+            a = 2 * PI * i / GAJOS
+            b = 2 * PI * (i + 1) / GAJOS
+            tri(v, [0.5 * cos(a), -0.5, 0.5 * sen(a)], [0.5 * cos(b), -0.5, 0.5 * sen(b)], [0.0, 0.5, 0.0])
+    sino si forma == F_CAPSULA:
+        lado(v, r, -h, h)
+        casquete(v, r, h, 0.0, PI / 2, 8)
+        casquete(v, r, -h, -PI / 2, 0.0, 8)
+    sino:
+        # El cubo: sus ocho esquinas (bit 0: x, bit 1: y, bit 2: z) y sus seis caras.
+        e: lista[lista[decimal]] = []
+        para i en rango(8):
+            agregar(e, [decimal(i % 2) - 0.5, decimal(i // 2 % 2) - 0.5, decimal(i // 4) - 0.5])
+        para c en [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]:
+            cuadro(v, e[c[0]], e[c[1]], e[c[2]], e[c[3]])
+    devolver v

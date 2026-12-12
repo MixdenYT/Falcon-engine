@@ -27,7 +27,7 @@ function modal(clase, nombre) {
 }
 const cerrarBoton = `<button class="btn-icono cerrar-modal" data-cerrar aria-label="Cerrar">${icono('cerrar')}</button>`;
 function cabeceraApoyo() {
-  return `<header class="apoyo-banner">${cerrarBoton}<div class="decoracion-bp izquierda" aria-hidden="true"><span>Al actualizar<small>cada fotograma　 ▸</small></span><i></i><span>Acción pulsada<small>“saltar”</small></span></div><div class="banner-marca">${logo(64)}<div><strong>Falcon</strong><small>ENGINE</small></div></div><p>Crea videojuegos <b>en español</b> · 2D, 3D, Blueprints y Águila</p><span class="firma-mixden">UN PROYECTO DE MIXDEN</span><div class="decoracion-bp derecha" aria-hidden="true"><span>Saltar<small>fuerza　 ●</small></span><code>cuando se_pulsa("saltar"):<br>　si en_el_suelo():<br>　　saltar(420)</code></div></header>`;
+  return `<header class="apoyo-banner">${cerrarBoton}<div class="decoracion-bp izquierda" aria-hidden="true"><span>Al actualizar<small>cada fotograma　 ▸</small></span><i></i><span>Acción pulsada<small>“saltar”</small></span></div><div class="banner-marca">${logo(64)}<div><strong>Falcon</strong><small>ENGINE</small></div></div><p>Crea videojuegos <b>en español</b> · 2D, 3D, Blueprints y Rau</p><span class="firma-mixden">UN PROYECTO DE MIXDEN</span><div class="decoracion-bp derecha" aria-hidden="true"><span>Saltar<small>fuerza　 ●</small></span><code>cuando se_pulsa("saltar"):<br>　si en_el_suelo():<br>　　saltar(420)</code></div></header>`;
 }
 function abrirApoyo() {
   if (document.querySelector('.modal-apoyo')) return;

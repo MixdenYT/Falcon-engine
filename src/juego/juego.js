@@ -1,4 +1,5 @@
 // Ventana de prueba del juego (y reproductor de los juegos exportados).
+import { MODOS_ESCALADO, CALIDADES_ESCALADO } from '../motor/rtx.js';
 import { icono, logo } from '../ui/iconos.js';
 import { el, esc, $, $$, controlesVentana, barraArrastrable, menuBajo, activarGlobos } from '../ui/componentes.js';
 import { Proyecto, sinExtension } from '../motor/proyecto.js';
@@ -10,6 +11,8 @@ import { CALIDADES, NOMBRES_OPCION } from '../motor/graficos.js';
 const claveCalidad = () => 'falcon-calidad:' + (proyecto?.datos?.nombre || 'juego');
 function calidadGuardada() { try { return localStorage.getItem(claveCalidad()); } catch { return null; } }
 function guardarCalidad(v) { try { localStorage.setItem(claveCalidad(), v); } catch {} }
+function preferencia(k) { try { return localStorage.getItem(`falcon-${k}:` + (proyecto?.datos?.nombre || 'juego')); } catch { return null; } }
+function guardarPreferencia(k, v) { try { localStorage.setItem(`falcon-${k}:` + (proyecto?.datos?.nombre || 'juego'), v); } catch {} }
 const claveLumbre = () => 'falcon-lumbre:' + (proyecto?.datos?.nombre || 'juego');
 function lumbreGuardada() { try { return localStorage.getItem(claveLumbre()) !== 'no'; } catch { return true; } }
 function guardarLumbre(si) { try { localStorage.setItem(claveLumbre(), si ? 'si' : 'no'); } catch {} }
@@ -47,6 +50,11 @@ async function iniciar() {
     alMostrar: () => {},
     calidad: calidadGuardada() || proyecto.datos.calidad_grafica || 'automatica',
     lumbre: lumbreGuardada(),
+    // Falcon RTX: lo que eligió el jugador la última vez (si no, lo que diga el proyecto).
+    trazado: { si: true, no: false }[preferencia('rtx')],
+    escalado: preferencia('escalado'),
+    calidadEscalado: preferencia('calidad-escalado'),
+    alGraficos: () => { guardarPreferencia('rtx', mundo.trazado ? 'si' : 'no'); guardarPreferencia('escalado', mundo.escalado.modo); guardarPreferencia('calidad-escalado', mundo.escalado.calidad); pintarCalidad(); },
     alCalidad: () => pintarCalidad(),
   });
   window.__falconJuego = mundo;   // para los guiones de verificación (--guion)
@@ -326,6 +334,20 @@ function menuGraficos() {
       b.onclick = () => { mundo.fijarLumbre(!on); guardarLumbre(!on); pintar(); pintarCalidad(); d.querySelector('p').textContent = mundo.d3.lumbre.descripcion(); mostrarMensaje(`Lumbre ${!on ? 'activada' : 'desactivada'}`); };
       lista.append(b);
     }
+    // Falcon RTX: trazado de rayos por hardware en el visor nativo, con DLSS o FSR.
+    const boton = (marcado, texto, accion) => {
+      const b = el(`<button class="btn ${marcado ? 'contorno' : 'secundario'}" style="justify-content:flex-start;height:42px">${marcado ? icono('check', '', 15) : '<span style="width:15px"></span>'}${esc(texto)}</button>`);
+      b.onclick = async () => { await accion(); pintar(); };
+      lista.append(b);
+    };
+    const siguiente = (lista, actual) => { const k = Object.keys(lista); return k[(k.indexOf(actual) + 1) % k.length]; };
+    boton(mundo.trazado, `Falcon RTX (trazado de rayos por hardware): ${mundo.trazado ? 'activado' : 'desactivado'}`, () => mundo.fijarTrazado(!mundo.trazado));
+    if (mundo.trazado) {
+      boton(mundo.escalado.modo !== 'apagado', `Reescalado: ${MODOS_ESCALADO[mundo.escalado.modo]}`, () => mundo.fijarEscalado(siguiente(MODOS_ESCALADO, mundo.escalado.modo)));
+      boton(false, `Calidad del reescalado: ${CALIDADES_ESCALADO[mundo.escalado.calidad]}`, () => mundo.fijarEscalado(mundo.escalado.modo, siguiente(CALIDADES_ESCALADO, mundo.escalado.calidad)));
+      d.querySelector('p').textContent = mundo.d3.rtx.descripcion();
+    }
+    lista.lastChild.style.marginBottom = '8px';
     for (const o of opcionesCalidad()) {
       const b = el(`<button class="btn ${o.marcado ? 'contorno' : 'secundario'}" style="justify-content:flex-start;height:42px">${o.marcado ? icono('check', '', 15) : '<span style="width:15px"></span>'}${esc(o.texto)}</button>`);
       b.onclick = () => { o.accion(); pintar(); d.querySelector('p').textContent = mundo.d3.lumbre.descripcion(); };

@@ -1,0 +1,193 @@
+# Un lector de JSON en Rau: deja el documento en un árbol plano (listas paralelas) que se recorre con `campo`,
+# `hijos`, `texto_en`, `numero_en` y `cierto_en`. Lo usan la escena (.fscn) y los materiales (.mat) del juego nativo.
+#
+#     j = leer_json(leer_archivo("escena.fscn"))
+#     raiz = campo(j, 0, "raiz")                   # el nodo 0 es el documento
+#     para h en hijos(j, campo(j, raiz, "hijos")):
+#         imprimir(texto_en(j, h, "nombre", "?"))
+
+const J_NADA = 0
+const J_BOOLEANO = 1
+const J_NUMERO = 2
+const J_TEXTO = 3
+const J_LISTA = 4
+const J_OBJETO = 5
+
+estructura Json:
+    # De cada valor: qué es, su número (o 0/1), su texto, su clave en el objeto que lo contiene, su primer hijo
+    # y su hermano siguiente (-1 si no hay).
+    tipo: lista[entero]
+    num: lista[decimal]
+    txt: lista[texto]
+    clave: lista[texto]
+    hijo: lista[entero]
+    sig: lista[entero]
+    b: lista[entero]
+    p: entero
+
+    func crear(este, documento: texto):
+        este.b = bytes(documento)
+
+func nuevo(j: Json, tipo: entero, clave: texto) -> entero:
+    agregar(j.tipo, tipo)
+    agregar(j.num, 0.0)
+    agregar(j.txt, "")
+    agregar(j.clave, clave)
+    agregar(j.hijo, -1)
+    agregar(j.sig, -1)
+    devolver largo(j.tipo) - 1
+
+func blancos(j: Json):
+    mientras j.p < largo(j.b) y (j.b[j.p] == 32 o j.b[j.p] == 10 o j.b[j.p] == 13 o j.b[j.p] == 9):
+        j.p += 1
+
+func hexadecimal(c: entero) -> entero:
+    si c >= 97:
+        devolver c - 87
+    si c >= 65:
+        devolver c - 55
+    devolver c - 48
+
+# El texto entre comillas que empieza en `p`, con sus escapes.
+func cadena(j: Json) -> texto:
+    r: lista[entero] = []
+    j.p += 1
+    mientras j.b[j.p] != 34:
+        c = j.b[j.p]
+        si c == 92:
+            j.p += 1
+            c = j.b[j.p]
+            si c == 110:
+                c = 10
+            sino si c == 116:
+                c = 9
+            sino si c == 114:
+                c = 13
+            sino si c == 117:
+                # \uXXXX, a UTF-8. shortcut: sin pares subrogados (emojis escritos como 😀); añadirlos si aparecen.
+                u = 0
+                para k en rango(4):
+                    u = u * 16 + hexadecimal(j.b[j.p + 1 + k])
+                j.p += 4
+                si u < 128:
+                    c = u
+                sino si u < 2048:
+                    agregar(r, 192 + u // 64)
+                    c = 128 + u % 64
+                sino:
+                    agregar(r, 224 + u // 4096)
+                    agregar(r, 128 + u // 64 % 64)
+                    c = 128 + u % 64
+        agregar(r, c)
+        j.p += 1
+    j.p += 1
+    devolver texto_de_bytes(r, 0, largo(r))
+
+# Lee el valor que empieza en `p` y devuelve su posición en el árbol.
+func valor(j: Json, clave: texto) -> entero:
+    blancos(j)
+    c = j.b[j.p]
+    si c == 123 o c == 91:
+        n = nuevo(j, J_LISTA, clave)
+        cierre = 93
+        si c == 123:
+            j.tipo[n] = J_OBJETO
+            cierre = 125
+        j.p += 1
+        ultimo = -1
+        mientras verdadero:
+            blancos(j)
+            si j.b[j.p] == cierre:
+                j.p += 1
+                romper
+            si j.b[j.p] == 44:
+                j.p += 1
+                continuar
+            k = ""
+            si c == 123:
+                k = cadena(j)
+                blancos(j)
+                j.p += 1
+            h = valor(j, k)
+            si ultimo < 0:
+                j.hijo[n] = h
+            sino:
+                j.sig[ultimo] = h
+            ultimo = h
+        devolver n
+    si c == 34:
+        t = cadena(j)
+        n = nuevo(j, J_TEXTO, clave)
+        j.txt[n] = t
+        devolver n
+    si c == 116 o c == 102:
+        n = nuevo(j, J_BOOLEANO, clave)
+        si c == 116:
+            j.num[n] = 1.0
+            j.p += 4
+        sino:
+            j.p += 5
+        devolver n
+    si c == 110:
+        j.p += 4
+        devolver nuevo(j, J_NADA, clave)
+    inicio = j.p
+    mientras j.p < largo(j.b) y (j.b[j.p] == 43 o j.b[j.p] == 45 o j.b[j.p] == 46 o j.b[j.p] == 69 o j.b[j.p] == 101 o (j.b[j.p] >= 48 y j.b[j.p] <= 57)):
+        j.p += 1
+    n = nuevo(j, J_NUMERO, clave)
+    j.num[n] = decimal(texto_de_bytes(j.b, inicio, j.p))
+    devolver n
+
+func leer_json(documento: texto) -> Json:
+    j = Json(documento)
+    valor(j, "")
+    devolver j
+
+# El valor de esa clave en el objeto `n`, o -1 si no está (o si `n` es -1).
+func campo(j: Json, n: entero, clave: texto) -> entero:
+    si n < 0:
+        devolver -1
+    h = j.hijo[n]
+    mientras h >= 0:
+        si j.clave[h] == clave:
+            devolver h
+        h = j.sig[h]
+    devolver -1
+
+func hijos(j: Json, n: entero) -> lista[entero]:
+    r: lista[entero] = []
+    si n < 0:
+        devolver r
+    h = j.hijo[n]
+    mientras h >= 0:
+        agregar(r, h)
+        h = j.sig[h]
+    devolver r
+
+func texto_en(j: Json, n: entero, clave: texto, defecto: texto) -> texto:
+    h = campo(j, n, clave)
+    si h < 0 o j.tipo[h] != J_TEXTO:
+        devolver defecto
+    devolver j.txt[h]
+
+func numero_en(j: Json, n: entero, clave: texto, defecto: decimal) -> decimal:
+    h = campo(j, n, clave)
+    si h < 0 o j.tipo[h] != J_NUMERO:
+        devolver defecto
+    devolver j.num[h]
+
+func cierto_en(j: Json, n: entero, clave: texto, defecto: booleano) -> booleano:
+    h = campo(j, n, clave)
+    si h < 0 o j.tipo[h] != J_BOOLEANO:
+        devolver defecto
+    devolver j.num[h] != 0.0
+
+# Los tres números de una lista como `"posicion": [1, 2, 3]`; si falta, los tres valen `defecto`.
+func vector_en(j: Json, n: entero, clave: texto, defecto: decimal) -> lista[decimal]:
+    r = [defecto, defecto, defecto]
+    k = 0
+    para h en hijos(j, campo(j, n, clave)):
+        si k < 3 y j.tipo[h] == J_NUMERO:
+            r[k] = j.num[h]
+        k += 1
+    devolver r

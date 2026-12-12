@@ -12,6 +12,7 @@ import { tipoRecurso, sinExtension } from '../../motor/proyecto.js';
 import { icono } from '../../ui/iconos.js';
 import { el, esc, $, $$, menuBajo, menu, avisar } from '../../ui/componentes.js';
 import { menuTipos } from '../paneles/arbol.js';
+import { importarSoltados } from '../soltar.js';
 
 const RAD = Math.PI / 180;
 
@@ -328,29 +329,44 @@ export async function crearVisor3D(contenedor, op = {}) {
   }
 
   // ---------- Soltar archivos ----------
-  lienzo.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/falcon-archivo')) { e.preventDefault(); } });
-  lienzo.addEventListener('drop', (e) => {
-    const rel = e.dataTransfer.getData('text/falcon-archivo');
+  // Desde el panel Archivos o Recursos, o desde el escritorio (se importan y se colocan donde se sueltan).
+  lienzo.dataset.soltar = 'escena';
+  lienzo.addEventListener('dragover', (e) => {
+    const t = e.dataTransfer.types;
+    if (t.includes('text/falcon-archivo') || t.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }
+  });
+  lienzo.addEventListener('drop', async (e) => {
     const d = doc();
-    if (!rel || !d) return;
+    if (!d) return;
+    const rel = e.dataTransfer.getData('text/falcon-archivo');
+    if (!rel && !e.dataTransfer.files.length) return;
     e.preventDefault();
     const r = lienzo.getBoundingClientRect();
-    raycaster.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camara);
+    const sx = e.clientX - r.left, sy = e.clientY - r.top;
+    raycaster.setFromCamera(new THREE.Vector2(sx / r.width * 2 - 1, -(sy / r.height) * 2 + 1), camara);
     const p = new THREE.Vector3();
     raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p);
+    const rels = rel ? [rel] : await importarSoltados(e.dataTransfer);
+    // Varios modelos a la vez: en fila, a un metro y medio uno de otro.
+    rels.forEach((x, i) => colocar(d, x, [Math.round((p.x + i * 1.5) * 2) / 2, 0, Math.round(p.z * 2) / 2], sx, sy));
+  });
+
+  function colocar(d, rel, pos, sx, sy) {
     const t = tipoRecurso(rel);
     const nombre = sinExtension(rel).replace(/^./, c => c.toUpperCase());
-    if (t === 'modelo' || t === 'malla') anadirNodo(d, 'Malla3D', { nombre, props: { malla: rel, posicion: [Math.round(p.x * 2) / 2, 0, Math.round(p.z * 2) / 2] }, padre: d.datos.raiz.id });
+    if (t === 'modelo' || t === 'malla') anadirNodo(d, 'Malla3D', { nombre, props: { malla: rel, posicion: pos }, padre: d.datos.raiz.id });
+    else if (t === 'sonido') anadirNodo(d, 'Sonido', { nombre, props: { sonido: rel }, padre: d.datos.raiz.id });
     else if (t === 'material') {
-      const id = elegir(e.clientX - r.left, e.clientY - r.top);
+      const id = elegir(sx, sy);
       const n = id && buscarNodo(d.datos.raiz, id);
       if (n && n.tipo === 'Malla3D') { cambiarNodo(d, id, x => { x.props.material = rel; }); avisar(`${rel} aplicado a ${n.nombre}`); }
       else avisar('Suelta el material encima de una malla.', 'aviso');
     } else if (t === 'blueprint' || t === 'script') {
-      const id = elegir(e.clientX - r.left, e.clientY - r.top);
+      const id = elegir(sx, sy);
       if (id) cambiarNodo(d, id, x => { if (t === 'script') x.script = rel; else x.blueprint = rel; });
-    } else avisar('Ese archivo no se puede soltar en una escena 3D.', 'aviso');
-  });
+      else avisar('Suelta el script encima de un objeto para asignárselo.', 'aviso');
+    } else avisar(`«${rel}» ya está en el proyecto, pero ese tipo de archivo no se puede poner en una escena 3D.`, 'aviso');
+  }
 
   // ---------- Iconos de luces y cámaras ----------
   function pintarIconos() {
@@ -437,7 +453,7 @@ export async function crearVisor3D(contenedor, op = {}) {
   // ---------- Barra ----------
   function fijarHerramienta(h) {
     herramienta = h; est._herramienta3d = h;
-    $$('[data-h]', raiz).forEach(b => b.classList.toggle('activo', b.dataset.h === h));
+    $$('[data-h]', raiz).forEach(b => { b.classList.toggle('activo', b.dataset.h === h); b.setAttribute('aria-pressed', String(b.dataset.h === h)); });
     vincularSeleccion();
   }
   $$('[data-h]', raiz).forEach(b => b.onclick = () => fijarHerramienta(b.dataset.h));

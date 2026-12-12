@@ -1,0 +1,1654 @@
+# El anfitrión 3D de Falcon Engine escrito en Rau: el mundo de un juego 3D para un ejecutable nativo, sin Electron ni
+# JavaScript. Implementa en Rau (`externa func ...:` con cuerpo) la parte de la API de src/rau/motor.rau que usan los
+# scripts y Blueprints de un juego 3D, sobre una tabla de nodos. Es el hermano del anfitrión 2D (anfitrion2d.rau) y
+# sigue sus mismas reglas, para que un script se comporte igual en el editor y en el ejecutable:
+#
+# - Los nodos son manejadores (`Nodo(h)`, `entero(nodo)`): índices de la tabla. El 0 es «ningún nodo».
+# - La escena la crea el módulo generado `logica3d.rau` (herramientas/rtx-nativo.mjs, desde el .fscn del proyecto):
+#   los nodos, sus propiedades y los objetos de sus scripts con `Clase(yo)`; y los avisa con `avisar`.
+# - `esperar` pausa un evento: cada evento corre en una fibra de Windows (CreateFiber / SwitchToFiber).
+# - Lo que dibuja el visor (examples/native-rtx/rayos.rau) lo lee de aquí en cada fotograma: matrices, colores,
+#   luces, entorno y textos. Lo que no está implementado no compila: `nativo` dice qué externa falta.
+importar motor
+importar logica3d
+importar nativo.bufer
+
+externa "kernel32.dll" func ConvertThreadToFiber(dato: entero) -> entero
+externa "kernel32.dll" func CreateFiber(pila: entero, inicio: entero, dato: entero) -> entero
+externa "kernel32.dll" func SwitchToFiber(fibra: entero)
+externa "kernel32.dll" func ExitProcess(codigo: u32)
+externa "winmm.dll" func mciSendStringW(orden: entero, respuesta: entero, largo_respuesta: u32, ventana: entero) -> u32
+
+const EV3_EMPIEZA = 0
+const EV3_ACTUALIZA = 1
+const EV3_TOCA = 2
+const EV3_DEJA = 3
+const EV3_PULSA = 4
+const EV3_SUELTA = 5
+const EV3_ELIMINA = 6
+const EV3_RECIBE = 7
+const EV3_CLIC = 8
+
+estructura Logica3D:
+    id: lista[texto]
+    nombre: lista[texto]
+    nombre_normal: lista[texto]
+    tipo: lista[texto]
+    padre: lista[entero]
+    hijos: lista[lista[entero]]
+    grupos: lista[lista[texto]]
+    eliminado: lista[booleano]
+    visible: lista[booleano]
+    # Posición, rotación (grados, orden YXZ como en three.js) y escala, en las medidas del padre.
+    px: lista[decimal]
+    py: lista[decimal]
+    pz: lista[decimal]
+    rx: lista[decimal]
+    ry: lista[decimal]
+    rz: lista[decimal]
+    sx: lista[decimal]
+    sy: lista[decimal]
+    sz: lista[decimal]
+    # Las demás propiedades de los nodos (color, intensidad, texto, cielo, ambiente…), con la clave «nodo|nombre»
+    # (Rau no tiene listas de diccionarios). Ver `l3_clave`.
+    numeros: diccionario[texto, decimal]
+    textos: diccionario[texto, texto]
+    booleanos: diccionario[texto, booleano]
+    # Sube cada vez que cambia algo del nodo que se dibuja: así el visor solo rehace lo que ha cambiado.
+    version: lista[entero]
+    script_clase: lista[lista[entero]]
+    script_objeto: lista[lista[entero]]
+    cola_eliminar: lista[entero]
+    raiz: entero
+    puntos: entero
+    estado: entero
+    trazado: booleano
+    escalado: texto
+    calidad: texto
+    ultimo_texto: texto
+
+    func crear(este):
+        este.trazado = verdadero
+        este.escalado = "auto"
+        este.calidad = "calidad"
+        este.nuevo("", "", "", 0)
+
+    func nuevo(este, id: texto, nombre: texto, tipo: texto, padre: entero) -> entero:
+        h = largo(este.nombre)
+        agregar(este.id, id)
+        agregar(este.nombre, nombre)
+        agregar(este.nombre_normal, l3_normal(nombre))
+        agregar(este.tipo, tipo)
+        agregar(este.padre, padre)
+        agregar(este.hijos, [])
+        agregar(este.grupos, [])
+        agregar(este.eliminado, falso)
+        agregar(este.visible, verdadero)
+        para l en [este.px, este.py, este.pz, este.rx, este.ry, este.rz]:
+            agregar(l, 0.0)
+        para l en [este.sx, este.sy, este.sz]:
+            agregar(l, 1.0)
+        agregar(este.version, 0)
+        agregar(este.script_clase, [])
+        agregar(este.script_objeto, [])
+        si h > 0 y padre > 0:
+            agregar(este.hijos[padre], h)
+        si h == 1:
+            este.raiz = 1
+        devolver h
+
+    func transformacion(este, h: entero, x: decimal, y_: decimal, z: decimal, rx: decimal, ry: decimal, rz: decimal, sx: decimal, sy: decimal, sz: decimal):
+        este.px[h] = x
+        este.py[h] = y_
+        este.pz[h] = z
+        este.rx[h] = rx
+        este.ry[h] = ry
+        este.rz[h] = rz
+        este.sx[h] = sx
+        este.sy[h] = sy
+        este.sz[h] = sz
+
+    func cambio(este, h: entero):
+        este.version[h] += 1
+        para k en este.hijos[h]:
+            este.cambio(k)
+
+global logica = Logica3D()
+
+# ---------- Ayudas ----------
+
+func l3_normal(s: texto) -> texto:
+    t = minusculas(s)
+    para par en [["á", "a"], ["é", "e"], ["í", "i"], ["ó", "o"], ["ú", "u"], ["ü", "u"], ["ñ", "n"], ["Á", "a"], ["É", "e"], ["Í", "i"], ["Ó", "o"], ["Ú", "u"], ["Ñ", "n"]]:
+        t = reemplazar(t, par[0], par[1])
+    devolver t
+
+func l3_vivo(h: entero, que: texto) -> entero:
+    si h <= 0 o h >= largo(logica.eliminado) o logica.eliminado[h]:
+        imprimir("error: no hay ningún nodo para usar «{que}» (puede que se haya eliminado o que «nodo(...)» no lo encontrara)")
+        ExitProcess(1)
+    devolver h
+
+func l3_recorrer(h: entero, salida: lista[entero]):
+    si logica.eliminado[h]:
+        devolver
+    agregar(salida, h)
+    para k en logica.hijos[h]:
+        l3_recorrer(k, salida)
+
+func l3_todos() -> lista[entero]:
+    r: lista[entero] = []
+    si logica.raiz > 0:
+        l3_recorrer(logica.raiz, r)
+    devolver r
+
+func l3_buscar(nombre: texto) -> entero:
+    n = l3_normal(nombre)
+    para h en l3_todos():
+        si logica.nombre_normal[h] == n:
+            devolver h
+    devolver 0
+
+# El manejador del nodo con ese id del .fscn (para el visor), o 0.
+func l3_por_id(id: texto) -> entero:
+    para h en rango(1, largo(logica.id)):
+        si logica.id[h] == id:
+            devolver h
+    devolver 0
+
+func l3_hijo_llamado(h: entero, n: texto) -> entero:
+    para k en logica.hijos[h]:
+        si no logica.eliminado[k] y logica.nombre_normal[k] == n:
+            devolver k
+    para k en logica.hijos[h]:
+        r = l3_hijo_llamado(k, n)
+        si r > 0:
+            devolver r
+    devolver 0
+
+# La matriz del nodo en sus propias medidas: 3 filas de 4 (la cuarta fila es 0 0 0 1).
+func l3_local(h: entero) -> lista[decimal]:
+    k = PI / 180.0
+    cx = cos(logica.rx[h] * k)
+    sx = sen(logica.rx[h] * k)
+    cy = cos(logica.ry[h] * k)
+    sy = sen(logica.ry[h] * k)
+    cz = cos(logica.rz[h] * k)
+    sz = sen(logica.rz[h] * k)
+    r = [cy * cz + sy * sx * sz, sy * sx * cz - cy * sz, sy * cx, cx * sz, cx * cz, -sx, cy * sx * sz - sy * cz, sy * sz + cy * sx * cz, cy * cx]
+    e = [logica.sx[h], logica.sy[h], logica.sz[h]]
+    devolver [r[0] * e[0], r[1] * e[1], r[2] * e[2], logica.px[h], r[3] * e[0], r[4] * e[1], r[5] * e[2], logica.py[h], r[6] * e[0], r[7] * e[1], r[8] * e[2], logica.pz[h]]
+
+func l3_por(a: lista[decimal], b: lista[decimal]) -> lista[decimal]:
+    r: lista[decimal] = []
+    para f en rango(3):
+        para c en rango(4):
+            s = a[4 * f] * b[c] + a[4 * f + 1] * b[4 + c] + a[4 * f + 2] * b[8 + c]
+            si c == 3:
+                s += a[4 * f + 3]
+            agregar(r, s)
+    devolver r
+
+# La matriz del nodo en el mundo: la de sus antepasados por la suya.
+func l3_matriz_mundo(h: entero) -> lista[decimal]:
+    m = l3_local(h)
+    p = logica.padre[h]
+    mientras p > 0:
+        m = l3_por(l3_local(p), m)
+        p = logica.padre[p]
+    devolver m
+
+# Si se ve: el nodo y todos sus antepasados visibles, y no eliminado.
+func l3_se_ve(h: entero) -> booleano:
+    p = h
+    mientras p > 0:
+        si logica.eliminado[p] o no logica.visible[p]:
+            devolver falso
+        p = logica.padre[p]
+    devolver verdadero
+
+func l3_clave(h: entero, k: texto) -> texto:
+    devolver texto(h) + "|" + k
+
+func l3_numero(h: entero, k: texto, defecto: decimal) -> decimal:
+    c = l3_clave(h, k)
+    si tiene(logica.numeros, c):
+        devolver logica.numeros[c]
+    devolver defecto
+
+func l3_texto(h: entero, k: texto, defecto: texto) -> texto:
+    c = l3_clave(h, k)
+    si tiene(logica.textos, c):
+        devolver logica.textos[c]
+    devolver defecto
+
+func l3_booleano(h: entero, k: texto, defecto: booleano) -> booleano:
+    c = l3_clave(h, k)
+    si tiene(logica.booleanos, c):
+        devolver logica.booleanos[c]
+    devolver defecto
+
+# Solo un valor distinto cuenta como cambio (la versión del nodo): un script que pone el mismo texto en cada fotograma
+# no obliga al visor a redibujar el rótulo ni a subir otra vez la pieza a la GPU.
+func l3_poner_numero(h: entero, k: texto, v: decimal):
+    c = l3_clave(h, k)
+    si tiene(logica.numeros, c) y logica.numeros[c] == v:
+        devolver
+    logica.numeros[c] = v
+    logica.version[h] += 1
+
+func l3_poner_texto(h: entero, k: texto, v: texto):
+    c = l3_clave(h, k)
+    si tiene(logica.textos, c) y logica.textos[c] == v:
+        devolver
+    logica.textos[c] = v
+    logica.version[h] += 1
+    si k == "texto":
+        logica.ultimo_texto = v
+
+func l3_poner_booleano(h: entero, k: texto, v: booleano):
+    c = l3_clave(h, k)
+    si tiene(logica.booleanos, c) y logica.booleanos[c] == v:
+        devolver
+    logica.booleanos[c] = v
+    logica.version[h] += 1
+
+# ---------- La API del motor (src/rau/motor.rau) ----------
+
+externa func Nodo.existe(este) -> booleano:
+    h = entero(este)
+    devolver h > 0 y h < largo(logica.eliminado) y no logica.eliminado[h]
+
+externa func Nodo.es(este, que: texto) -> booleano:
+    h = l3_vivo(entero(este), "es")
+    n = l3_normal(que)
+    si logica.nombre_normal[h] == n o l3_normal(logica.tipo[h]) == n:
+        devolver verdadero
+    para g en logica.grupos[h]:
+        si l3_normal(g) == n:
+            devolver verdadero
+    para c en logica.script_clase[h]:
+        si l3_normal(logica3d.nombre_clase(c)) == n:
+            devolver verdadero
+    devolver falso
+
+externa func Nodo.eliminar(este):
+    h = l3_vivo(entero(este), "eliminar")
+    l3_marcar_eliminado(h)
+    agregar(logica.cola_eliminar, h)
+
+func l3_marcar_eliminado(h: entero):
+    logica.eliminado[h] = verdadero
+    logica.version[h] += 1
+    para k en logica.hijos[h]:
+        l3_marcar_eliminado(k)
+
+externa func Nodo.hijo(este, nombre: texto) -> Nodo:
+    devolver Nodo(l3_hijo_llamado(l3_vivo(entero(este), "hijo"), l3_normal(nombre)))
+
+externa func Nodo.en_grupo(este, grupo: texto) -> booleano:
+    devolver contiene(logica.grupos[l3_vivo(entero(este), "en_grupo")], grupo)
+
+externa func Nodo.añadir_a_grupo(este, grupo: texto):
+    h = l3_vivo(entero(este), "añadir_a_grupo")
+    si no contiene(logica.grupos[h], grupo):
+        agregar(logica.grupos[h], grupo)
+
+externa func Nodo.nombre(este) -> texto:
+    devolver logica.nombre[l3_vivo(entero(este), "nombre")]
+
+externa func Nodo.tipo(este) -> texto:
+    devolver logica.tipo[l3_vivo(entero(este), "tipo")]
+
+externa func Nodo.visible(este) -> booleano:
+    devolver logica.visible[l3_vivo(entero(este), "visible")]
+
+externa func Nodo.visible(este, v: booleano):
+    h = l3_vivo(entero(este), "visible")
+    logica.visible[h] = v
+    logica.cambio(h)
+
+# La posición: en las medidas del padre, como `props.posicion` en el editor.
+externa func Nodo.x(este) -> decimal:
+    devolver logica.px[l3_vivo(entero(este), "x")]
+
+externa func Nodo.x(este, v: decimal):
+    h = l3_vivo(entero(este), "x")
+    logica.px[h] = v
+    logica.cambio(h)
+
+externa func Nodo.y(este) -> decimal:
+    devolver logica.py[l3_vivo(entero(este), "y")]
+
+externa func Nodo.y(este, v: decimal):
+    h = l3_vivo(entero(este), "y")
+    logica.py[h] = v
+    logica.cambio(h)
+
+externa func Nodo.z(este) -> decimal:
+    devolver logica.pz[l3_vivo(entero(este), "z")]
+
+externa func Nodo.z(este, v: decimal):
+    h = l3_vivo(entero(este), "z")
+    logica.pz[h] = v
+    logica.cambio(h)
+
+externa func Nodo.rotacion_x(este) -> decimal:
+    devolver logica.rx[l3_vivo(entero(este), "rotacion_x")]
+
+externa func Nodo.rotacion_x(este, v: decimal):
+    h = l3_vivo(entero(este), "rotacion_x")
+    logica.rx[h] = v
+    logica.cambio(h)
+
+externa func Nodo.rotacion_y(este) -> decimal:
+    devolver logica.ry[l3_vivo(entero(este), "rotacion_y")]
+
+externa func Nodo.rotacion_y(este, v: decimal):
+    h = l3_vivo(entero(este), "rotacion_y")
+    logica.ry[h] = v
+    logica.cambio(h)
+
+externa func Nodo.rotacion_z(este) -> decimal:
+    devolver logica.rz[l3_vivo(entero(este), "rotacion_z")]
+
+externa func Nodo.rotacion_z(este, v: decimal):
+    h = l3_vivo(entero(este), "rotacion_z")
+    logica.rz[h] = v
+    logica.cambio(h)
+
+externa func Nodo.escala_x(este) -> decimal:
+    devolver logica.sx[l3_vivo(entero(este), "escala_x")]
+
+externa func Nodo.escala_x(este, v: decimal):
+    h = l3_vivo(entero(este), "escala_x")
+    logica.sx[h] = v
+    logica.cambio(h)
+
+externa func Nodo.escala_y(este) -> decimal:
+    devolver logica.sy[l3_vivo(entero(este), "escala_y")]
+
+externa func Nodo.escala_y(este, v: decimal):
+    h = l3_vivo(entero(este), "escala_y")
+    logica.sy[h] = v
+    logica.cambio(h)
+
+externa func Nodo.escala_z(este) -> decimal:
+    devolver logica.sz[l3_vivo(entero(este), "escala_z")]
+
+externa func Nodo.escala_z(este, v: decimal):
+    h = l3_vivo(entero(este), "escala_z")
+    logica.sz[h] = v
+    logica.cambio(h)
+
+externa func Nodo.mover_a(este, x: decimal, y_: decimal, z: decimal):
+    h = l3_vivo(entero(este), "mover_a")
+    logica.px[h] = x
+    logica.py[h] = y_
+    logica.pz[h] = z
+    logica.cambio(h)
+
+externa func Nodo.desplazar(este, dx: decimal, dy: decimal, dz: decimal):
+    h = l3_vivo(entero(este), "desplazar")
+    logica.px[h] += dx
+    logica.py[h] += dy
+    logica.pz[h] += dz
+    logica.cambio(h)
+
+# En 3D, `girar` gira alrededor del eje vertical.
+externa func Nodo.girar(este, grados: decimal):
+    h = l3_vivo(entero(este), "girar")
+    logica.ry[h] += grados
+    logica.cambio(h)
+
+externa func Nodo.distancia_a(este, otro: Nodo) -> decimal:
+    a = l3_matriz_mundo(l3_vivo(entero(este), "distancia_a"))
+    b = l3_matriz_mundo(l3_vivo(entero(otro), "distancia_a"))
+    devolver raiz((a[3] - b[3]) * (a[3] - b[3]) + (a[7] - b[7]) * (a[7] - b[7]) + (a[11] - b[11]) * (a[11] - b[11]))
+
+# Gira el nodo (alrededor del eje vertical) para que su −Z mire al otro.
+externa func Nodo.mirar_a(este, otro: Nodo):
+    h = l3_vivo(entero(este), "mirar_a")
+    a = l3_matriz_mundo(h)
+    b = l3_matriz_mundo(l3_vivo(entero(otro), "mirar_a"))
+    logica.ry[h] = atan2(a[3] - b[3], a[11] - b[11]) * 180.0 / PI
+    logica.cambio(h)
+
+externa func Nodo.color(este) -> texto:
+    devolver l3_texto(l3_vivo(entero(este), "color"), "color", "#FFFFFF")
+
+externa func Nodo.color(este, v: texto):
+    l3_poner_texto(l3_vivo(entero(este), "color"), "color", v)
+
+externa func Nodo.intensidad(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "intensidad"), "intensidad", 1.0)
+
+externa func Nodo.intensidad(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "intensidad"), "intensidad", v)
+
+externa func Nodo.texto(este) -> texto:
+    devolver l3_texto(l3_vivo(entero(este), "texto"), "texto", "")
+
+externa func Nodo.texto(este, v: texto):
+    l3_poner_texto(l3_vivo(entero(este), "texto"), "texto", v)
+
+externa func Nodo.sombras(este) -> booleano:
+    devolver l3_booleano(l3_vivo(entero(este), "sombras"), "sombras", verdadero)
+
+externa func Nodo.sombras(este, v: booleano):
+    l3_poner_booleano(l3_vivo(entero(este), "sombras"), "sombras", v)
+
+externa func Nodo.emision(este) -> texto:
+    devolver l3_texto(l3_vivo(entero(este), "emision"), "emision", "#000000")
+
+externa func Nodo.emision(este, v: texto):
+    l3_poner_texto(l3_vivo(entero(este), "emision"), "emision", v)
+
+externa func Nodo.intensidad_emision(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "intensidad_emision"), "intensidad_emision", 1.4)
+
+externa func Nodo.intensidad_emision(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "intensidad_emision"), "intensidad_emision", v)
+
+externa func Nodo.velocidad(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "velocidad"), "velocidad", 5.0)
+
+externa func Nodo.velocidad(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "velocidad"), "velocidad", v)
+
+# Las propiedades del nodo por su nombre (en el editor, también los campos de sus scripts).
+# shortcut: aquí solo las propiedades del nodo; leer los campos de otro script por su nombre necesita un despacho por
+# clase en logica3d.rau.
+externa func Nodo.leer_numero(este, campo: texto) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "leer_numero"), campo, 0.0)
+
+externa func Nodo.leer_texto(este, campo: texto) -> texto:
+    devolver l3_texto(l3_vivo(entero(este), "leer_texto"), campo, "")
+
+externa func Nodo.leer_booleano(este, campo: texto) -> booleano:
+    devolver l3_booleano(l3_vivo(entero(este), "leer_booleano"), campo, falso)
+
+externa func Nodo.cambiar_numero(este, campo: texto, valor: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "cambiar_numero"), campo, valor)
+
+externa func Nodo.cambiar_texto(este, campo: texto, valor: texto):
+    l3_poner_texto(l3_vivo(entero(este), "cambiar_texto"), campo, valor)
+
+externa func Nodo.cambiar_booleano(este, campo: texto, valor: booleano):
+    l3_poner_booleano(l3_vivo(entero(este), "cambiar_booleano"), campo, valor)
+
+# ---------- Entrada ----------
+global acciones_antes: lista[texto] = []
+global acciones_ahora: lista[texto] = []
+
+externa func se_pulsa(accion: texto) -> booleano:
+    devolver contiene(acciones_ahora, accion) y no contiene(acciones_antes, accion)
+
+externa func se_mantiene(accion: texto) -> booleano:
+    devolver contiene(acciones_ahora, accion)
+
+externa func se_suelta(accion: texto) -> booleano:
+    devolver contiene(acciones_antes, accion) y no contiene(acciones_ahora, accion)
+
+externa func eje(negativa: texto, positiva: texto) -> decimal:
+    v = 0.0
+    si contiene(acciones_ahora, positiva):
+        v += 1.0
+    si contiene(acciones_ahora, negativa):
+        v -= 1.0
+    devolver v
+
+# ---------- Escena y juego ----------
+
+externa func nodo(nombre: texto) -> Nodo:
+    devolver Nodo(l3_buscar(nombre))
+
+externa func grupo(nombre: texto) -> lista[Nodo]:
+    r: lista[Nodo] = []
+    para h en l3_todos():
+        si contiene(logica.grupos[h], nombre):
+            agregar(r, Nodo(h))
+    devolver r
+
+externa func distancia(a: Nodo, b: Nodo) -> decimal:
+    devolver a.distancia_a(b)
+
+externa func distancia(x1: decimal, y1: decimal, x2: decimal, y2: decimal) -> decimal:
+    devolver raiz((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
+
+externa func ganar_partida():
+    logica.estado = 1
+    imprimir("¡Has ganado!")
+
+externa func perder_partida():
+    logica.estado = 2
+    imprimir("Has perdido")
+
+externa func ganar_puntos():
+    logica.puntos += 1
+
+externa func ganar_puntos(cantidad: entero):
+    logica.puntos += cantidad
+
+externa func puntos() -> entero:
+    devolver logica.puntos
+
+externa func poner_puntos(cantidad: entero):
+    logica.puntos = cantidad
+
+externa func tiempo() -> decimal:
+    devolver tiempo_logica
+
+# ---------- Sonido (MCI de Windows, winmm.dll) ----------
+# Cada efecto se abre con tres canales («fs<i>_<k>») que se turnan, así un sonido repetido no corta al anterior; la
+# música tiene el suyo («musica») y se repite. Los archivos se buscan como en src/motor/audio.js (`resolver`).
+# shortcut: MCI reproduce WAV y MP3, no OGG; y el volumen general y de efectos del jugador no existe aún en el nativo.
+global carpeta3 = ""
+global sonidos3: lista[texto] = []
+global sonidos3_turno: diccionario[texto, entero] = {}
+global musica3 = ""
+const CANALES3 = 3
+
+func l3_mci(orden: texto) -> entero:
+    b = bufer(2 * largo(bytes(orden)) + 4)
+    poner_texto_ancho(b, 0, orden)
+    r = entero(mciSendStringW(direccion(b, 0), 0, 0, 0))
+    soltar_bufer(b)
+    devolver r
+
+func l3_termina(t: texto, fin: texto) -> booleano:
+    a = bytes(t)
+    b = bytes(fin)
+    si largo(b) > largo(a):
+        devolver falso
+    para i en rango(largo(b)):
+        si a[largo(a) - largo(b) + i] != b[i]:
+            devolver falso
+    devolver verdadero
+
+func l3_sin_extension(ruta: texto) -> texto:
+    partes = dividir(ruta, "/")
+    puntos = dividir(partes[largo(partes) - 1], ".")
+    si largo(puntos) > 1:
+        sacar(puntos)
+    devolver unir(puntos, ".")
+
+# La ruta del sonido en el proyecto («salto.wav», «salto» o «sonidos/salto.wav»), o "" si no está.
+func l3_resolver_sonido(nombre: texto) -> texto:
+    n = reemplazar(nombre, "\\", "/")
+    si n == "":
+        devolver ""
+    si contiene(sonidos3, n):
+        devolver n
+    bajo = minusculas(n)
+    para a en sonidos3:
+        si minusculas(a) == bajo o l3_termina(minusculas(a), "/" + bajo):
+            devolver a
+    sin_ext = l3_sin_extension(bajo)
+    para a en sonidos3:
+        si l3_sin_extension(minusculas(a)) == sin_ext:
+            devolver a
+    devolver ""
+
+func l3_alias(rel: texto, k: entero) -> texto:
+    n = 0
+    para i en rango(largo(sonidos3)):
+        si sonidos3[i] == rel:
+            n = i
+    devolver "fs{n}_{k}"
+
+func l3_ruta_sonido(rel: texto) -> texto:
+    devolver reemplazar(carpeta3 + "/" + rel, "/", "\\")
+
+func l3_abrir_sonido(rel: texto):
+    si tiene(sonidos3_turno, rel):
+        devolver
+    sonidos3_turno[rel] = 0
+    ruta = l3_ruta_sonido(rel)
+    para k en rango(CANALES3):
+        l3_mci("open \"{ruta}\" type mpegvideo alias {l3_alias(rel, k)}")
+
+# La llama el visor al cargar: la carpeta del proyecto y los sonidos que hay (los .wav se abren ya, para que el primer
+# `sonar` no dé un tirón).
+func preparar_sonidos(carpeta: texto):
+    carpeta3 = carpeta
+    sonidos3 = logica3d.archivos_sonido()
+    para rel en sonidos3:
+        si l3_termina(minusculas(rel), ".wav"):
+            l3_abrir_sonido(rel)
+
+func l3_sonar(nombre: texto, volumen: decimal):
+    rel = l3_resolver_sonido(nombre)
+    si rel == "":
+        devolver
+    l3_abrir_sonido(rel)
+    k = sonidos3_turno[rel]
+    sonidos3_turno[rel] = (k + 1) % CANALES3
+    alias = l3_alias(rel, k)
+    l3_mci("setaudio {alias} volume to {entero(limitar(volumen, 0.0, 1.0) * 1000.0)}")
+    error = l3_mci("play {alias} from 0")
+    si error != 0:
+        # Sale por la consola (y en el Depurador del editor si el juego se cierra con error).
+        imprimir("sonido: no se puede reproducir {rel} (error {error} de MCI; usa WAV o MP3)")
+
+func l3_musica(nombre: texto, volumen: decimal):
+    rel = l3_resolver_sonido(nombre)
+    si rel == "" o rel == musica3:
+        devolver
+    l3_mci("close musica")
+    musica3 = rel
+    ruta = l3_ruta_sonido(rel)
+    l3_mci("open \"{ruta}\" type mpegvideo alias musica")
+    # Como en el editor: la música suena al 70 % del volumen que pide el script.
+    l3_mci("setaudio musica volume to {entero(limitar(volumen * 0.7, 0.0, 1.0) * 1000.0)}")
+    error = l3_mci("play musica repeat")
+    si error != 0:
+        imprimir("música: no se puede reproducir {rel} (error {error} de MCI; usa WAV o MP3)")
+
+externa func sonar(sonido: texto):
+    l3_sonar(sonido, 1.0)
+
+externa func sonar(sonido: texto, volumen: decimal):
+    l3_sonar(sonido, volumen)
+
+externa func musica(nombre: texto):
+    l3_musica(nombre, 1.0)
+
+externa func musica(nombre: texto, volumen: decimal):
+    l3_musica(nombre, volumen)
+
+externa func parar_musica():
+    l3_mci("close musica")
+    musica3 = ""
+
+# shortcut: sin temblor de cámara en el ejecutable nativo todavía; se acepta para que los juegos compilen.
+# El temblor de cámara, como en src/motor/mundo3d.js: se apaga poco a poco; el visor mueve el ojo de la cámara.
+global temblor3_fuerza = 0.0
+global temblor3_restante = 0.0
+global temblor3_duracion = 0.0
+
+externa func temblar_camara():
+    temblar_camara(8.0, 0.3)
+
+externa func temblar_camara(fuerza: decimal, segundos: decimal):
+    temblor3_fuerza = fuerza
+    temblor3_restante = maximo(segundos, 0.0)
+    temblor3_duracion = maximo(segundos, 0.0001)
+
+# Cuánto se mueve el ojo de la cámara en este fotograma (en metros, de lado a lado); 0 sin temblor.
+func temblor_ahora(dt: decimal) -> decimal:
+    si temblor3_restante <= 0.0:
+        devolver 0.0
+    t = temblor3_fuerza * 0.004 * (temblor3_restante / temblor3_duracion) * 60.0
+    temblor3_restante -= dt
+    devolver t
+
+externa func trazado_rayos() -> booleano:
+    devolver logica.trazado
+
+externa func trazado_rayos(activo: booleano) -> booleano:
+    logica.trazado = activo
+    devolver activo
+
+externa func reescalado() -> texto:
+    devolver logica.escalado
+
+externa func reescalado(modo: texto) -> texto:
+    logica.escalado = modo
+    devolver modo
+
+externa func reescalado(modo: texto, calidad: texto) -> texto:
+    logica.escalado = modo
+    logica.calidad = calidad
+    devolver modo
+
+externa func calidad_grafica() -> texto:
+    devolver "ultra"
+
+externa func calidad_grafica(nivel: texto) -> texto:
+    devolver "ultra"
+
+# ---------- Más de la API del motor ----------
+# Lo que el visor nativo hace de verdad: familia y grupos, posición, ratón, señales, escenas, guardar y pausa.
+
+externa func Nodo.padre(este) -> Nodo:
+    devolver Nodo(logica.padre[l3_vivo(entero(este), "padre")])
+
+externa func Nodo.padre(este, v: Nodo):
+    # shortcut: cambiar de padre no está en el nativo (los rótulos y las piezas guardan su sitio al cargar).
+    pasar
+
+externa func Nodo.hijos(este) -> lista[Nodo]:
+    r: lista[Nodo] = []
+    para k en logica.hijos[l3_vivo(entero(este), "hijos")]:
+        si no logica.eliminado[k]:
+            agregar(r, Nodo(k))
+    devolver r
+
+externa func Nodo.hijos(este, v: lista[Nodo]):
+    pasar
+
+externa func Nodo.grupos(este) -> lista[texto]:
+    r: lista[texto] = []
+    para g en logica.grupos[l3_vivo(entero(este), "grupos")]:
+        agregar(r, g)
+    devolver r
+
+externa func Nodo.grupos(este, v: lista[texto]):
+    h = l3_vivo(entero(este), "grupos")
+    r: lista[texto] = []
+    para g en v:
+        agregar(r, g)
+    logica.grupos[h] = r
+
+externa func Nodo.quitar_de_grupo(este, grupo: texto):
+    h = l3_vivo(entero(este), "quitar_de_grupo")
+    r: lista[texto] = []
+    para g en logica.grupos[h]:
+        si g != grupo:
+            agregar(r, g)
+    logica.grupos[h] = r
+
+externa func Nodo.posicion(este) -> lista[decimal]:
+    h = l3_vivo(entero(este), "posicion")
+    devolver [logica.px[h], logica.py[h], logica.pz[h]]
+
+externa func Nodo.posicion(este, v: lista[decimal]):
+    h = l3_vivo(entero(este), "posicion")
+    si largo(v) > 0:
+        logica.px[h] = v[0]
+    si largo(v) > 1:
+        logica.py[h] = v[1]
+    si largo(v) > 2:
+        logica.pz[h] = v[2]
+    logica.cambio(h)
+
+# El giro de un nodo 2D; en 3D, el de alrededor del eje Z.
+externa func Nodo.rotacion(este) -> decimal:
+    devolver logica.rz[l3_vivo(entero(este), "rotacion")]
+
+externa func Nodo.rotacion(este, v: decimal):
+    h = l3_vivo(entero(este), "rotacion")
+    logica.rz[h] = v
+    logica.cambio(h)
+
+externa func Nodo.leer_nodo(este, campo: texto) -> Nodo:
+    devolver Nodo(entero(l3_numero(l3_vivo(entero(este), "leer_nodo"), "nodo:" + campo, 0.0)))
+
+externa func Nodo.cambiar_nodo(este, campo: texto, valor: Nodo):
+    l3_poner_numero(l3_vivo(entero(este), "cambiar_nodo"), "nodo:" + campo, decimal(entero(valor)))
+
+# El ratón, en las medidas de diseño del proyecto (las de los rótulos). Lo pone el visor en cada fotograma.
+global raton3_x = 0.0
+global raton3_y = 0.0
+global raton3_pulsado = falso
+
+externa func raton_x() -> decimal:
+    devolver raton3_x
+
+externa func raton_y() -> decimal:
+    devolver raton3_y
+
+externa func raton_pulsado() -> booleano:
+    devolver raton3_pulsado
+
+# Señales: `emitir` avisa `recibe(senal, datos)` a todos los scripts (los que filtran por señal, solo con la suya).
+global senal3_datos = ""
+
+externa func emitir(senal: texto):
+    senal3_datos = ""
+    l3_a_todos(EV3_RECIBE, 0.0, senal)
+
+externa func emitir(senal: texto, datos: texto):
+    senal3_datos = datos
+    l3_a_todos(EV3_RECIBE, 0.0, senal)
+
+# Las escenas: el visor ve `escena3_siguiente` y se vuelve a lanzar con ella (con los puntos); para reiniciar, la misma
+# escena con los puntos con los que empezó.
+global escena3_siguiente = ""
+global escena3_reiniciar = falso
+
+func l3_resolver_escena(nombre: texto) -> texto:
+    n = reemplazar(nombre, "\\", "/")
+    escenas = logica3d.escenas_logica()
+    si contiene(escenas, n):
+        devolver n
+    bajo = l3_sin_extension(minusculas(n))
+    para a en escenas:
+        si l3_sin_extension(minusculas(a)) == bajo o minusculas(a) == minusculas(n) + ".fscn":
+            devolver a
+    devolver ""
+
+externa func cambiar_escena(nombre: texto):
+    rel = l3_resolver_escena(nombre)
+    si rel == "":
+        imprimir("error: no existe ninguna escena 3D llamada «{nombre}» (las escenas están en la carpeta escenas/)")
+        devolver
+    escena3_siguiente = rel
+
+externa func reiniciar_nivel():
+    escena3_reiniciar = verdadero
+
+# La gravedad del jugador: el visor la lee en cada fotograma.
+global gravedad3 = -1.0
+
+externa func gravedad_global() -> decimal:
+    devolver gravedad3
+
+externa func poner_gravedad_global(fuerza: decimal):
+    gravedad3 = fuerza
+
+# Pausa: el visor sigue dibujando, pero la lógica no avanza.
+global pausa3 = falso
+
+externa func pausar_juego():
+    pausa3 = verdadero
+
+externa func pausar_juego(pausado: booleano):
+    pausa3 = pausado
+
+# Guardar: «clave=valor» por línea en `.guardado` dentro de la carpeta del juego.
+# shortcut: si la carpeta del juego no se puede escribir (instalado en Archivos de programa), no se guarda; usar
+# %LOCALAPPDATA% cuando el juego nativo tenga instalador.
+global guardado3: diccionario[texto, texto] = {}
+global guardado3_leido = falso
+
+func l3_guardado():
+    si guardado3_leido:
+        devolver
+    guardado3_leido = verdadero
+    ruta = carpeta3 + "/.guardado"
+    si no existe_archivo(ruta):
+        devolver
+    para linea en dividir(leer_archivo(ruta), "\n"):
+        partes = dividir(linea, "=")
+        si largo(partes) >= 2:
+            clave = partes[0]
+            quitar_primero = verdadero
+            resto: lista[texto] = []
+            para p en partes:
+                si quitar_primero:
+                    quitar_primero = falso
+                sino:
+                    agregar(resto, p)
+            guardado3[reemplazar(clave, "\\n", "\n")] = reemplazar(unir(resto, "="), "\\n", "\n")
+
+func l3_escribir_guardado():
+    lineas: lista[texto] = []
+    para k en claves(guardado3):
+        agregar(lineas, reemplazar(reemplazar(k, "=", "-"), "\n", "\\n") + "=" + reemplazar(guardado3[k], "\n", "\\n"))
+    escribir_archivo(carpeta3 + "/.guardado", unir(lineas, "\n"))
+
+externa func guardar(clave: texto, valor: texto):
+    l3_guardado()
+    guardado3[clave] = valor
+    l3_escribir_guardado()
+
+externa func cargar(clave: texto, por_defecto: texto) -> texto:
+    l3_guardado()
+    si tiene(guardado3, clave):
+        devolver guardado3[clave]
+    devolver por_defecto
+
+externa func guardar_numero(clave: texto, valor: decimal):
+    l3_guardado()
+    guardado3[clave] = texto(valor)
+    l3_escribir_guardado()
+
+externa func cargar_numero(clave: texto, por_defecto: decimal) -> decimal:
+    l3_guardado()
+    si tiene(guardado3, clave):
+        devolver decimal(guardado3[clave])
+    devolver por_defecto
+
+# Un clic en un nodo de interfaz (lo llama el visor): `hace_clic` a sus scripts y, si es un botón con escena, a ella.
+func l3_clic(h: entero):
+    l3_avisar_nodo(EV3_CLIC, h, 0)
+    si logica.tipo[h] == "Boton" y l3_texto(h, "escena", "") != "":
+        rel = l3_resolver_escena(l3_texto(h, "escena", ""))
+        si rel != "":
+            escena3_siguiente = rel
+
+# ---------- Lo que el juego nativo todavía no hace ----------
+# Compila para que el juego se pueda exportar, pero no hace nada: el generador de la lógica (herramientas/logica-nativa-3d.mjs)
+# avisa de cada script que lo usa. shortcut: implementarlo según lo vayan necesitando los juegos.
+
+externa func Nodo.salto(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "salto"), "salto", 6.0)
+
+externa func Nodo.salto(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "salto"), "salto", v)
+
+externa func Nodo.velocidad_x(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "velocidad_x"), "velocidad_x", 0.0)
+
+externa func Nodo.velocidad_x(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "velocidad_x"), "velocidad_x", v)
+
+externa func Nodo.velocidad_y(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "velocidad_y"), "velocidad_y", 0.0)
+
+externa func Nodo.velocidad_y(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "velocidad_y"), "velocidad_y", v)
+
+externa func Nodo.velocidad_z(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "velocidad_z"), "velocidad_z", 0.0)
+
+externa func Nodo.velocidad_z(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "velocidad_z"), "velocidad_z", v)
+
+externa func Nodo.usa_gravedad(este) -> booleano:
+    devolver l3_booleano(l3_vivo(entero(este), "usa_gravedad"), "usa_gravedad", verdadero)
+
+externa func Nodo.usa_gravedad(este, v: booleano):
+    l3_poner_booleano(l3_vivo(entero(este), "usa_gravedad"), "usa_gravedad", v)
+
+externa func Nodo.gravedad(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "gravedad"), "gravedad", 18.0)
+
+externa func Nodo.gravedad(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "gravedad"), "gravedad", v)
+
+externa func Nodo.cuadro(este) -> entero:
+    devolver entero(l3_numero(l3_vivo(entero(este), "cuadro"), "cuadro", 0.0))
+
+externa func Nodo.cuadro(este, v: entero):
+    l3_poner_numero(l3_vivo(entero(este), "cuadro"), "cuadro", decimal(v))
+
+externa func Nodo.voltear_h(este) -> booleano:
+    devolver l3_booleano(l3_vivo(entero(este), "voltear_h"), "voltear_h", falso)
+
+externa func Nodo.voltear_h(este, v: booleano):
+    l3_poner_booleano(l3_vivo(entero(este), "voltear_h"), "voltear_h", v)
+
+externa func Nodo.opacidad(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "opacidad"), "opacidad", 1.0)
+
+externa func Nodo.opacidad(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "opacidad"), "opacidad", v)
+
+externa func Nodo.imagen(este) -> texto:
+    devolver l3_texto(l3_vivo(entero(este), "imagen"), "imagen", "")
+
+externa func Nodo.imagen(este, v: texto):
+    l3_poner_texto(l3_vivo(entero(este), "imagen"), "imagen", v)
+
+externa func Nodo.zoom(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "zoom"), "zoom", 1.0)
+
+externa func Nodo.zoom(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "zoom"), "zoom", v)
+
+externa func Nodo.emitiendo(este) -> booleano:
+    devolver l3_booleano(l3_vivo(entero(este), "emitiendo"), "emitiendo", verdadero)
+
+externa func Nodo.emitiendo(este, v: booleano):
+    l3_poner_booleano(l3_vivo(entero(este), "emitiendo"), "emitiendo", v)
+
+externa func Nodo.tam(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "tam"), "tam", 24.0)
+
+externa func Nodo.tam(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "tam"), "tam", v)
+
+externa func Nodo.fov(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "fov"), "fov", 70.0)
+
+externa func Nodo.fov(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "fov"), "fov", v)
+
+externa func Nodo.volumen(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "volumen"), "volumen", 1.0)
+
+externa func Nodo.volumen(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "volumen"), "volumen", v)
+
+externa func Nodo.restante(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "restante"), "restante", 0.0)
+
+externa func Nodo.restante(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "restante"), "restante", v)
+
+externa func Nodo.tiempo(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "tiempo"), "tiempo", 1.0)
+
+externa func Nodo.tiempo(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "tiempo"), "tiempo", v)
+
+externa func Nodo.llamar(este, funcion: texto):
+    pasar
+
+externa func Nodo.llamar(este, funcion: texto, a: decimal):
+    pasar
+
+externa func Nodo.llamar(este, funcion: texto, a: decimal, b: decimal):
+    pasar
+
+externa func Nodo.llamar(este, funcion: texto, a: decimal, b: decimal, c: decimal):
+    pasar
+
+externa func Nodo.consultar(este, funcion: texto) -> decimal:
+    devolver 0.0
+
+externa func Nodo.consultar(este, funcion: texto, a: decimal) -> decimal:
+    devolver 0.0
+
+externa func Nodo.consultar(este, funcion: texto, a: decimal, b: decimal) -> decimal:
+    devolver 0.0
+
+externa func Nodo.consultar(este, funcion: texto, a: decimal, b: decimal, c: decimal) -> decimal:
+    devolver 0.0
+
+# ---------- Personajes que mueve su script (enemigos, ayudantes) ----------
+# Como en src/motor/mundo.js: `perseguir` y `mover` dejan las ganas de moverse de este paso (mueve_x, mueve_z) y aquí se
+# aplican, con la gravedad y el salto; el jugador lo mueve el visor. `ve_a` mira si entre los ojos de los dos hay
+# alguna de las cajas sólidas de la escena (las da el visor al cargarla).
+# shortcut: los personajes del script no chocan con las paredes y su suelo es la altura a la que empiezan; darles el
+# solucionador del jugador (fisica3d.rau) cuando haga falta.
+global jugador3 = 0
+# El visor los mueve él (con su solucionador de choques) si lo pone a verdadero; si no, aquí, sin paredes.
+global personajes3_externos = falso
+global vision3: lista[lista[decimal]] = []
+
+func agregar_caja_vision(x0: decimal, y0: decimal, z0: decimal, x1: decimal, y1: decimal, z1: decimal):
+    agregar(vision3, [x0, y0, z0, x1, y1, z1])
+
+# ¿Va el segmento de `a` a `b` sin cruzar ninguna caja sólida? (prueba de las placas con cada caja)
+func l3_segmento_libre(a: lista[decimal], b: lista[decimal]) -> booleano:
+    d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+    para c en vision3:
+        tmin = 0.0
+        tmax = 1.0
+        corta = verdadero
+        para k en rango(3):
+            si abs(d[k]) < 0.000000001:
+                si a[k] < c[k] o a[k] > c[3 + k]:
+                    corta = falso
+            sino:
+                t1 = (c[k] - a[k]) / d[k]
+                t2 = (c[3 + k] - a[k]) / d[k]
+                si t1 > t2:
+                    t3 = t1
+                    t1 = t2
+                    t2 = t3
+                tmin = maximo(tmin, t1)
+                tmax = minimo(tmax, t2)
+                si tmin > tmax:
+                    corta = falso
+        si corta:
+            devolver falso
+    devolver verdadero
+
+func l3_posicion_mundo(h: entero) -> lista[decimal]:
+    m = l3_matriz_mundo(h)
+    devolver [m[3], m[7], m[11]]
+
+externa func Nodo.ve_a(este, otro: Nodo) -> booleano:
+    devolver este.ve_a(otro, 30.0)
+
+externa func Nodo.ve_a(este, otro: Nodo, alcance: decimal) -> booleano:
+    h = l3_vivo(entero(este), "ve_a")
+    otro_h = entero(otro)
+    si otro_h <= 0 o otro_h >= largo(logica.eliminado) o logica.eliminado[otro_h]:
+        devolver falso
+    a = l3_posicion_mundo(h)
+    b = l3_posicion_mundo(otro_h)
+    dx = b[0] - a[0]
+    dz = b[2] - a[2]
+    si raiz(dx * dx + dz * dz) > alcance:
+        devolver falso
+    # De los ojos de uno al pecho del otro.
+    devolver l3_segmento_libre([a[0], a[1] + 1.5, a[2]], [b[0], b[1] + 1.0, b[2]])
+
+externa func Nodo.perseguir(este, otro: Nodo):
+    este.perseguir(otro, 2.0)
+
+externa func Nodo.perseguir(este, otro: Nodo, velocidad: decimal):
+    h = l3_vivo(entero(este), "perseguir")
+    otro_h = entero(otro)
+    si otro_h <= 0 o otro_h >= largo(logica.eliminado) o logica.eliminado[otro_h]:
+        devolver
+    a = l3_posicion_mundo(h)
+    b = l3_posicion_mundo(otro_h)
+    dx = b[0] - a[0]
+    dz = b[2] - a[2]
+    largo_ = raiz(dx * dx + dz * dz)
+    v = limitar(velocidad, 0.0, 40.0)
+    si largo_ > 0.1:
+        logica.numeros[l3_clave(h, "mueve_x")] = dx / largo_ * v
+        logica.numeros[l3_clave(h, "mueve_z")] = dz / largo_ * v
+
+externa func Nodo.mover(este, velocidad_x: decimal):
+    este.mover(velocidad_x, 0.0)
+
+externa func Nodo.mover(este, velocidad_x: decimal, velocidad_y: decimal):
+    h = l3_vivo(entero(este), "mover")
+    logica.numeros[l3_clave(h, "mueve_x")] = velocidad_x
+    logica.numeros[l3_clave(h, "mueve_z")] = velocidad_y
+
+externa func Nodo.saltar(este):
+    h = l3_vivo(entero(este), "saltar")
+    este.saltar(l3_numero(h, "salto", 6.0))
+
+externa func Nodo.saltar(este, fuerza: decimal):
+    h = l3_vivo(entero(este), "saltar")
+    logica.numeros[l3_clave(h, "vy")] = fuerza
+
+externa func Nodo.en_el_suelo(este) -> booleano:
+    h = l3_vivo(entero(este), "en_el_suelo")
+    si tiene(logica.booleanos, l3_clave(h, "en_suelo")):
+        devolver logica.booleanos[l3_clave(h, "en_suelo")]
+    devolver logica.py[h] <= l3_numero(h, "suelo_y", logica.py[h]) + 0.001
+
+# Un paso de los personajes que mueve su script (no el jugador): lo que pidieron, la gravedad y el suelo.
+func l3_mover_personajes(dt: decimal):
+    si personajes3_externos:
+        devolver
+    g = gravedad3
+    si g < 0.0:
+        g = 18.0
+    para h en l3_todos():
+        si logica.tipo[h] != "Personaje3D" o h == jugador3:
+            continuar
+        ks = l3_clave(h, "suelo_y")
+        si no tiene(logica.numeros, ks):
+            logica.numeros[ks] = logica.py[h]
+        suelo = logica.numeros[ks]
+        mx = l3_numero(h, "mueve_x", 0.0)
+        mz = l3_numero(h, "mueve_z", 0.0)
+        vy = l3_numero(h, "vy", 0.0)
+        si mx != 0.0 o mz != 0.0 o vy != 0.0 o logica.py[h] > suelo:
+            logica.px[h] += mx * dt
+            logica.pz[h] += mz * dt
+            vy -= g * dt
+            logica.py[h] += vy * dt
+            si logica.py[h] <= suelo:
+                logica.py[h] = suelo
+                vy = 0.0
+            logica.numeros[l3_clave(h, "vy")] = vy
+            # Mira hacia donde anda.
+            si mx != 0.0 o mz != 0.0:
+                logica.ry[h] = atan2(-mx, -mz) * 180.0 / PI
+            logica.cambio(h)
+        # Las ganas de moverse son de un paso, como mueveX y mueveZ en el motor.
+        logica.numeros[l3_clave(h, "mueve_x")] = 0.0
+        logica.numeros[l3_clave(h, "mueve_z")] = 0.0
+
+externa func Nodo.en_pared(este) -> booleano:
+    devolver falso
+
+externa func Nodo.en_techo(este) -> booleano:
+    devolver falso
+
+externa func Nodo.empujar(este, x: decimal):
+    pasar
+
+externa func Nodo.empujar(este, x: decimal, y: decimal):
+    pasar
+
+externa func Nodo.empujar(este, x: decimal, y: decimal, z: decimal):
+    pasar
+
+externa func Nodo.animar(este, nombre: texto):
+    pasar
+
+externa func Nodo.parar_animacion(este):
+    pasar
+
+externa func Nodo.poner(este, columna: decimal, fila: decimal):
+    pasar
+
+externa func Nodo.poner(este, columna: decimal, fila: decimal, mosaico: entero):
+    pasar
+
+externa func Nodo.quitar(este, columna: decimal, fila: decimal):
+    pasar
+
+externa func Nodo.hay_mosaico(este, columna: decimal, fila: decimal) -> booleano:
+    devolver falso
+
+externa func Nodo.temblar(este):
+    pasar
+
+externa func Nodo.temblar(este, fuerza: decimal, segundos: decimal):
+    pasar
+
+externa func Nodo.estallar(este):
+    pasar
+
+externa func Nodo.estallar(este, cantidad: entero):
+    pasar
+
+externa func Nodo.reproducir(este):
+    pasar
+
+externa func Nodo.parar(este):
+    pasar
+
+externa func Nodo.iniciar(este):
+    pasar
+
+externa func Nodo.animar_3d(este, clip: texto):
+    pasar
+
+externa func Nodo.animar_3d(este, clip: texto, segundos: decimal):
+    pasar
+
+externa func Nodo.equipar_arma(este, indice: entero):
+    pasar
+
+externa func Nodo.arma_dato(este, campo: texto, indice: entero) -> decimal:
+    devolver 0.0
+
+externa func Nodo.arma_libre(este) -> booleano:
+    devolver falso
+
+externa func Nodo.disparar_arma(este, dano: decimal, alcance: decimal) -> booleano:
+    devolver falso
+
+externa func Nodo.interactuar(este):
+    pasar
+
+externa func Nodo.objetivo_interaccion(este) -> Nodo:
+    devolver Nodo(0)
+
+externa func Nodo.mover_puerta(este, abierta: booleano, delta: decimal) -> booleano:
+    devolver falso
+
+externa func Nodo.detectar(este, otro: Nodo, alcance: decimal, angulo: decimal) -> booleano:
+    devolver falso
+
+externa func Nodo.oir_disparo(este, otro: Nodo, alcance: decimal) -> booleano:
+    devolver falso
+
+externa func Nodo.recordar_objetivo(este, otro: Nodo):
+    pasar
+
+externa func Nodo.patrullar(este, velocidad: decimal):
+    pasar
+
+externa func Nodo.investigar(este, velocidad: decimal):
+    pasar
+
+externa func Nodo.buscar_cobertura(este, otro: Nodo, velocidad: decimal):
+    pasar
+
+externa func Nodo.apuntar_a(este, otro: Nodo):
+    pasar
+
+# ---------- crear: copiar un nodo de la escena ----------
+# Como `crear` de src/motor/mundo.js con un nombre de nodo: copia ese nodo (con sus hijos, sus propiedades, sus grupos
+# y sus scripts, con los valores que tengan sus campos exportados), visible, junto a él, en (x, y, z); y avisa
+# `empieza` a los scripts copiados. Lo normal es tener la plantilla escondida (visible = falso). El visor clona las
+# piezas de cada nodo copiado: lee la cola `copias3_de` → `copias3_a` y la vacía.
+# shortcut: no copia luces, no instancia escenas (.fscn) y las copias no son sólidas para el jugador; las propiedades se
+# copian recorriendo todas (lento con miles de copias).
+global copias3_de: lista[entero] = []
+global copias3_a: lista[entero] = []
+
+func l3_empieza_por(t: texto, p: texto) -> booleano:
+    a = bytes(t)
+    b = bytes(p)
+    si largo(b) > largo(a):
+        devolver falso
+    para i en rango(largo(b)):
+        si a[i] != b[i]:
+            devolver falso
+    devolver verdadero
+
+func l3_resto(t: texto, desde: entero) -> texto:
+    b = bytes(t)
+    devolver texto_de_bytes(b, desde, largo(b))
+
+func l3_copiar(k: entero, padre: entero) -> entero:
+    h = logica.nuevo(logica.id[k] + "#" + texto(largo(logica.id)), logica.nombre[k], logica.tipo[k], padre)
+    logica.px[h] = logica.px[k]
+    logica.py[h] = logica.py[k]
+    logica.pz[h] = logica.pz[k]
+    logica.rx[h] = logica.rx[k]
+    logica.ry[h] = logica.ry[k]
+    logica.rz[h] = logica.rz[k]
+    logica.sx[h] = logica.sx[k]
+    logica.sy[h] = logica.sy[k]
+    logica.sz[h] = logica.sz[k]
+    logica.visible[h] = logica.visible[k]
+    # Las propiedades «k|nombre» pasan a «h|nombre».
+    prefijo = texto(k) + "|"
+    largo_p = largo(bytes(prefijo))
+    nuevo_p = texto(h) + "|"
+    para c en claves(logica.numeros):
+        si l3_empieza_por(c, prefijo):
+            logica.numeros[nuevo_p + l3_resto(c, largo_p)] = logica.numeros[c]
+    para c en claves(logica.textos):
+        si l3_empieza_por(c, prefijo):
+            logica.textos[nuevo_p + l3_resto(c, largo_p)] = logica.textos[c]
+    para c en claves(logica.booleanos):
+        si l3_empieza_por(c, prefijo):
+            logica.booleanos[nuevo_p + l3_resto(c, largo_p)] = logica.booleanos[c]
+    para g en logica.grupos[k]:
+        agregar(logica.grupos[h], g)
+    para i en rango(largo(logica.script_clase[k])):
+        cl = logica.script_clase[k][i]
+        obj = logica3d.crear_script(cl, h)
+        logica3d.copiar_exportados(cl, logica.script_objeto[k][i], obj)
+        agregar(logica.script_clase[h], cl)
+        agregar(logica.script_objeto[h], obj)
+    agregar(copias3_de, k)
+    agregar(copias3_a, h)
+    para hijo en logica.hijos[k]:
+        si no logica.eliminado[hijo]:
+            l3_copiar(hijo, h)
+    devolver h
+
+func l3_crear(plantilla: texto, x: decimal, y_: decimal, z: decimal) -> Nodo:
+    origen = l3_buscar(plantilla)
+    si origen == 0:
+        imprimir("error: crear(«{plantilla}»): no hay ningún nodo con ese nombre para copiarlo (puede estar escondido, con visible = falso)")
+        devolver Nodo(0)
+    desde = largo(copias3_a)
+    h = l3_copiar(origen, logica.padre[origen])
+    logica.visible[h] = verdadero
+    # (x, y, z) es en el mundo: se quita lo que aporta el padre (que no suele estar ni girado ni escalado).
+    p = logica.padre[h]
+    ox = 0.0
+    oy = 0.0
+    oz = 0.0
+    si p > 0:
+        mp = l3_matriz_mundo(p)
+        ox = mp[3]
+        oy = mp[7]
+        oz = mp[11]
+    logica.px[h] = x - ox
+    logica.py[h] = y_ - oy
+    logica.pz[h] = z - oz
+    logica.cambio(h)
+    para i en rango(desde, largo(copias3_a)):
+        l3_avisar_nodo(EV3_EMPIEZA, copias3_a[i], 0)
+    devolver Nodo(h)
+
+externa func crear(plantilla: texto) -> Nodo:
+    devolver l3_crear(plantilla, 0.0, 0.0, 0.0)
+
+externa func crear(plantilla: texto, x: decimal, y_: decimal) -> Nodo:
+    devolver l3_crear(plantilla, x, y_, 0.0)
+
+externa func crear(plantilla: texto, x: decimal, y_: decimal, z: decimal) -> Nodo:
+    devolver l3_crear(plantilla, x, y_, z)
+
+externa func disparar_rayo() -> Nodo:
+    devolver Nodo(0)
+
+externa func disparar_rayo(alcance: decimal) -> Nodo:
+    devolver Nodo(0)
+
+# ---------- Matemáticas para juegos (las mismas que src/rau/puente.js) ----------
+
+externa func limitar(valor: decimal, minimo_: decimal, maximo_: decimal) -> decimal:
+    devolver maximo(minimo_, minimo(maximo_, valor))
+
+externa func texto_numero(numero: decimal) -> texto:
+    si numero == piso(numero) y abs(numero) < 1000000000000000.0:
+        devolver texto(entero(numero))
+    devolver texto(numero)
+
+externa func interpolar(a: decimal, b: decimal, t: decimal) -> decimal:
+    devolver a + (b - a) * t
+
+externa func signo(numero: decimal) -> decimal:
+    si numero > 0.0:
+        devolver 1.0
+    si numero < 0.0:
+        devolver -1.0
+    devolver 0.0
+
+externa func seno(grados: decimal) -> decimal:
+    devolver sen(grados * PI / 180.0)
+
+externa func coseno(grados: decimal) -> decimal:
+    devolver cos(grados * PI / 180.0)
+
+externa func angulo_hacia(x1: decimal, y1: decimal, x2: decimal, y2: decimal) -> decimal:
+    devolver atan2(y2 - y1, x2 - x1) * 180.0 / PI
+
+func l3_hex(c: entero) -> entero:
+    si c >= 97:
+        devolver c - 87
+    si c >= 65:
+        devolver c - 55
+    devolver c - 48
+
+func l3_canal(t: texto, i: entero) -> entero:
+    b = bytes(t)
+    si largo(b) != 7:
+        devolver 0
+    devolver l3_hex(b[1 + 2 * i]) * 16 + l3_hex(b[2 + 2 * i])
+
+func l3_dos_cifras(n: entero) -> texto:
+    cifras = "0123456789ABCDEF"
+    devolver texto_de_bytes(bytes(cifras), n // 16, n // 16 + 1) + texto_de_bytes(bytes(cifras), n % 16, n % 16 + 1)
+
+externa func mezclar_color(color_a: texto, color_b: texto, t: decimal) -> texto:
+    r = "#"
+    para i en rango(3):
+        a = l3_canal(color_a, i)
+        b = l3_canal(color_b, i)
+        r = r + l3_dos_cifras(maximo(0, minimo(255, redondear(a + (b - a) * t))))
+    devolver r
+
+# ---------- Eventos y esperas (como en anfitrion2d.rau) ----------
+
+global fibra3_principal = 0
+global fibra3_actual = 0
+global fibras3_libres: lista[entero] = []
+global fibra3_acabo = falso
+global tiempo_logica = 0.0
+global esperan3: lista[entero] = []
+global esperan3_fin: lista[decimal] = []
+global listas3: lista[entero] = []
+global ev3_que = 0
+global ev3_clase = 0
+global ev3_objeto = 0
+global ev3_decimal = 0.0
+global ev3_texto = ""
+global logica_empezada = falso
+
+externa func esperar(segundos: decimal):
+    si fibra3_actual == 0:
+        imprimir("error: `esperar` solo se puede usar dentro de un evento (`cuando`)")
+        ExitProcess(1)
+    agregar(esperan3, fibra3_actual)
+    agregar(esperan3_fin, tiempo_logica + maximo(0.0, segundos))
+    fibra3_acabo = falso
+    SwitchToFiber(fibra3_principal)
+
+func l3_trabajar(dato: entero):
+    mientras verdadero:
+        l3_avisar_a(ev3_que, ev3_clase, ev3_objeto, ev3_decimal, ev3_texto)
+        fibra3_acabo = verdadero
+        SwitchToFiber(fibra3_principal)
+
+func l3_avisar_a(que: entero, cl: entero, objeto: entero, d: decimal, t: texto):
+    si que == EV3_EMPIEZA:
+        logica3d.avisar_empieza(cl, objeto)
+    sino si que == EV3_ACTUALIZA:
+        logica3d.avisar_se_actualiza(cl, objeto, d)
+    sino si que == EV3_PULSA:
+        logica3d.avisar_se_pulsa(cl, objeto, t)
+    sino si que == EV3_SUELTA:
+        logica3d.avisar_se_suelta(cl, objeto, t)
+    sino si que == EV3_TOCA:
+        # El otro nodo viaja como su manejador en el decimal del evento.
+        logica3d.avisar_toca(cl, objeto, entero(d))
+    sino si que == EV3_DEJA:
+        logica3d.avisar_deja_de_tocar(cl, objeto, entero(d))
+    sino si que == EV3_RECIBE:
+        logica3d.avisar_recibe(cl, objeto, t, senal3_datos)
+    sino si que == EV3_CLIC:
+        logica3d.avisar_hace_clic(cl, objeto)
+    sino:
+        logica3d.avisar_se_elimina(cl, objeto)
+
+func l3_correr(que: entero, cl: entero, objeto: entero, d: decimal, t: texto):
+    si fibra3_actual != 0:
+        l3_avisar_a(que, cl, objeto, d, t)
+        devolver
+    si fibra3_principal == 0:
+        fibra3_principal = ConvertThreadToFiber(0)
+    fibra = 0
+    si largo(fibras3_libres) > 0:
+        fibra = sacar(fibras3_libres)
+    sino:
+        fibra = CreateFiber(0, retrollamada(l3_trabajar), 0)
+    ev3_que = que
+    ev3_clase = cl
+    ev3_objeto = objeto
+    ev3_decimal = d
+    ev3_texto = t
+    l3_seguir(fibra)
+
+func l3_seguir(fibra: entero):
+    fibra3_actual = fibra
+    SwitchToFiber(fibra)
+    fibra3_actual = 0
+    si fibra3_acabo:
+        agregar(fibras3_libres, fibra)
+
+func l3_a_todos(que: entero, d: decimal, t: texto):
+    para h en l3_todos():
+        para i en rango(largo(logica.script_clase[h])):
+            si no logica.eliminado[h]:
+                l3_correr(que, logica.script_clase[h][i], logica.script_objeto[h][i], d, t)
+
+# ---------- Choques: `toca` y `deja_de_tocar` ----------
+# Como `contactos` de src/motor/mundo3d.js: los Personaje3D (su caja, 6 cm más grande) y las Malla3D con script o con
+# `colision: area` (su caja en el mundo); solo cuentan las parejas con algún personaje. Cada pareja, con la clave
+# «menor|mayor», guarda sus dos nodos.
+global pares3_a: diccionario[texto, entero] = {}
+global pares3_b: diccionario[texto, entero] = {}
+
+# [x0, y0, z0, x1, y1, z1] del nodo `h`, o [] si no participa.
+func l3_caja_choque(h: entero) -> lista[decimal]:
+    m = l3_matriz_mundo(h)
+    si logica.tipo[h] == "Personaje3D":
+        r = 0.38
+        si l3_booleano(h, "tactico", falso):
+            r = 0.42
+        alto = l3_numero(h, "altura", 1.8)
+        devolver [m[3] - r - 0.06, m[7] - 0.06, m[11] - r - 0.06, m[3] + r + 0.06, m[7] + alto + 0.06, m[11] + r + 0.06]
+    si logica.tipo[h] == "Malla3D" y (largo(logica.script_clase[h]) > 0 o l3_texto(h, "colision", "") == "area"):
+        # La caja de la forma unidad (de −0,5 a 0,5) girada y escalada por su matriz; un plano no tiene grosor.
+        # shortcut: los modelos .glb y .malla cuentan como un cubo de 1 m; usar sus límites cuando el visor los cargue.
+        alto_forma = 0.5
+        si l3_texto(h, "malla", "cubo") == "plano":
+            alto_forma = 0.0
+        caja: lista[decimal] = []
+        para i en rango(3):
+            e = abs(m[4 * i]) * 0.5 + abs(m[4 * i + 1]) * alto_forma + abs(m[4 * i + 2]) * 0.5
+            agregar(caja, m[4 * i + 3] - e)
+        para i en rango(3):
+            e = abs(m[4 * i]) * 0.5 + abs(m[4 * i + 1]) * alto_forma + abs(m[4 * i + 2]) * 0.5
+            agregar(caja, m[4 * i + 3] + e)
+        devolver caja
+    vacia: lista[decimal] = []
+    devolver vacia
+
+func l3_avisar_nodo(que: entero, h: entero, otro: entero):
+    para i en rango(largo(logica.script_clase[h])):
+        si no logica.eliminado[h]:
+            l3_correr(que, logica.script_clase[h][i], logica.script_objeto[h][i], decimal(otro), "")
+
+func l3_contactos():
+    nodos: lista[entero] = []
+    cajas: lista[lista[decimal]] = []
+    para h en l3_todos():
+        c = l3_caja_choque(h)
+        si largo(c) == 6:
+            agregar(nodos, h)
+            agregar(cajas, c)
+    ahora_a: diccionario[texto, entero] = {}
+    ahora_b: diccionario[texto, entero] = {}
+    para i en rango(largo(nodos)):
+        para j en rango(i + 1, largo(nodos)):
+            a = nodos[i]
+            b = nodos[j]
+            si logica.tipo[a] != "Personaje3D" y logica.tipo[b] != "Personaje3D":
+                continuar
+            ca = cajas[i]
+            cb = cajas[j]
+            si ca[0] <= cb[3] y ca[3] >= cb[0] y ca[1] <= cb[4] y ca[4] >= cb[1] y ca[2] <= cb[5] y ca[5] >= cb[2]:
+                k = texto(minimo(a, b)) + "|" + texto(maximo(a, b))
+                ahora_a[k] = minimo(a, b)
+                ahora_b[k] = maximo(a, b)
+    antes_a = pares3_a
+    antes_b = pares3_b
+    pares3_a = ahora_a
+    pares3_b = ahora_b
+    para k en claves(ahora_a):
+        si no tiene(antes_a, k):
+            l3_avisar_nodo(EV3_TOCA, ahora_a[k], ahora_b[k])
+            l3_avisar_nodo(EV3_TOCA, ahora_b[k], ahora_a[k])
+    para k en claves(antes_a):
+        si no tiene(ahora_a, k):
+            l3_avisar_nodo(EV3_DEJA, antes_a[k], antes_b[k])
+            l3_avisar_nodo(EV3_DEJA, antes_b[k], antes_a[k])
+
+externa func Nodo.tocando(este) -> lista[Nodo]:
+    h = entero(este)
+    otros: lista[Nodo] = []
+    para k en claves(pares3_a):
+        si pares3_a[k] == h:
+            agregar(otros, Nodo(pares3_b[k]))
+        sino si pares3_b[k] == h:
+            agregar(otros, Nodo(pares3_a[k]))
+    devolver otros
+
+# Crea la escena (los nodos y los objetos de sus scripts). Llamar una vez antes de `paso_logica`.
+# `escena`: la ruta de la escena en el proyecto; "" es la principal.
+func cargar_logica(escena: texto):
+    logica3d.nodos_logica(logica, reemplazar(escena, "\\", "/"))
+
+# Un paso del juego: `acciones` son las acciones mantenidas ahora («adelante», «saltar», «accion»…).
+# El orden es el de `Mundo.paso`: empieza (la primera vez), se_pulsa y se_suelta, las esperas que acaban,
+# se_actualiza y los eliminados.
+func paso_logica(dt: decimal, acciones: lista[texto]):
+    acciones_antes = acciones_ahora
+    acciones_ahora = acciones
+    si no logica_empezada:
+        logica_empezada = verdadero
+        l3_a_todos(EV3_EMPIEZA, 0.0, "")
+    para a en acciones_ahora:
+        si no contiene(acciones_antes, a):
+            l3_a_todos(EV3_PULSA, 0.0, a)
+    para a en acciones_antes:
+        si no contiene(acciones_ahora, a):
+            l3_a_todos(EV3_SUELTA, 0.0, a)
+    # El tiempo avanza y siguen los eventos cuya espera ha acabado, por orden de hora.
+    tiempo_logica += dt
+    mientras verdadero:
+        k = -1
+        para i en rango(largo(esperan3)):
+            si esperan3_fin[i] <= tiempo_logica + 0.000000001 y (k < 0 o esperan3_fin[i] < esperan3_fin[k]):
+                k = i
+        si k < 0:
+            romper
+        fibra = esperan3[k]
+        nuevas: lista[entero] = []
+        nuevos_fin: lista[decimal] = []
+        para i en rango(largo(esperan3)):
+            si i != k:
+                agregar(nuevas, esperan3[i])
+                agregar(nuevos_fin, esperan3_fin[i])
+        esperan3 = nuevas
+        esperan3_fin = nuevos_fin
+        l3_seguir(fibra)
+    l3_a_todos(EV3_ACTUALIZA, dt, "")
+    l3_mover_personajes(dt)
+    l3_contactos()
+    mientras largo(logica.cola_eliminar) > 0:
+        h = logica.cola_eliminar[0]
+        resto: lista[entero] = []
+        para i en rango(1, largo(logica.cola_eliminar)):
+            agregar(resto, logica.cola_eliminar[i])
+        logica.cola_eliminar = resto
+        para i en rango(largo(logica.script_clase[h])):
+            l3_correr(EV3_ELIMINA, logica.script_clase[h][i], logica.script_objeto[h][i], 0.0, "")

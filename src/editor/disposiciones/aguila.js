@@ -11,6 +11,7 @@ import { icono } from '../../ui/iconos.js';
 import { el, esc, $, $$, debounce, avisar } from '../../ui/componentes.js';
 import { esRau, analizarRau, olvidarTextosRau, PALABRAS_RAU } from '../rau.js';
 import { formatearRau } from '../../rau/puente.js';
+import { recetasPara, anadirReceta } from '../recetas.js';
 
 const CLAVES_RAU = ['clase', 'extiende', 'exportar', 'cuando', 'func', 'devolver', 'si', 'sino', 'mientras', 'para', 'en', 'romper', 'continuar', 'pasar', 'verdadero', 'falso', 'no', 'segun', 'caso', 'const', 'global', 'estructura', 'enumeracion', 'importar'];
 const COLOR_TIPO = { decimal: 'var(--lima)', entero: 'var(--azul)', texto: 'var(--aviso)', 'sí/no': 'var(--error)', lista: 'var(--turquesa)', diccionario: 'var(--turquesa)', valor: 'var(--texto-2)', nulo: 'var(--texto-3)' };
@@ -46,7 +47,10 @@ export async function crearDisposicionAguila(contenedor) {
   };
   $('.btn-mas', panelScripts).onclick = async () => { const r = await nuevoScript(null); if (r) abrirArchivo(r); };
   pintarScripts();
-  $('.desplazable', panelDic).innerHTML = palabras.map(p => `<div class="entrada-dic" data-p="${esc(p.nombre)}"><b>${esc(p.titulo)}</b><span>${esc(p.descripcion)}</span></div>`).join('');
+  // Primero las recetas (lo que más se hace en un juego, listo para añadir), luego las palabras del lenguaje.
+  const recetas = rau ? recetasPara(est.proyecto?.datos.tipo === '3D' ? '3D' : '2D') : [];
+  $('.desplazable', panelDic).innerHTML = (recetas.length ? `<div class="titulo-seccion seccion-dic">Recetas para tu juego</div>${recetas.map(r => `<button class="entrada-dic receta" data-receta="${esc(r.id)}"><b>${esc(r.titulo)}</b><span>${esc(r.descripcion.split('. ')[0].replace(/\.$/, ''))}.</span></button>`).join('')}<div class="titulo-seccion seccion-dic">Palabras de Rau</div>` : '')
+    + palabras.map(p => `<div class="entrada-dic" data-p="${esc(p.nombre)}"><b>${esc(p.titulo)}</b><span>${esc(p.descripcion)}</span></div>`).join('');
 
   partes.push(crearPestanas(centro, { alNuevo: menuNuevo }));
 
@@ -55,7 +59,7 @@ export async function crearDisposicionAguila(contenedor) {
     v.querySelector('button').onclick = async () => { const r = await nuevoScript(est.activo?.nodoSel || null); if (r) abrirArchivo(r); };
     centro.append(v);
     der.append(el('<section class="panel" style="flex:1"><div class="vacio-insp">La ayuda de la función bajo el cursor aparecerá aquí.</div></section>'));
-    $$('.entrada-dic', panelDic).forEach(e => e.onclick = () => avisar('Abre un script para insertar ejemplos.', 'aviso'));
+    $$('.entrada-dic', panelDic).forEach(e => e.onclick = () => avisar(e.dataset.receta ? 'Abre o crea un script para añadirle recetas.' : 'Abre un script para insertar ejemplos.', 'aviso'));
     return { destruir: () => partes.forEach(p => p.destruir && p.destruir()) };
   }
 
@@ -180,7 +184,7 @@ export async function crearDisposicionAguila(contenedor) {
         insignia: () => analisis ? analisis.errores.length + analisis.avisos.length : 0,
         pintar: (c) => { contProblemas = el('<div class="desplazable"></div>'); c.append(contProblemas); pintarProblemas(); },
       },
-      aguila: { titulo: 'Consola Águila' },
+      aguila: { titulo: 'Consola' },
     },
   });
   partes.push(inferior);
@@ -270,9 +274,9 @@ export async function crearDisposicionAguila(contenedor) {
     }
     const a = ayudaActual;
     c.innerHTML = `<div class="ayuda-aguila">
-      ${a ? `<h4>${esc(a.firma && a.firma.includes('(') ? a.nombre + '()' : a.titulo || a.firma || a.nombre)}</h4><p>${esc(a.descripcion)}</p>
+      ${a ? `<h4${a.receta ? ' class="titulo-receta"' : ''}>${esc(a.receta ? a.titulo : a.firma && a.firma.includes('(') ? a.nombre + '()' : a.titulo || a.firma || a.nombre)}</h4><p>${esc(a.descripcion)}</p>
       ${a.ejemplo ? `<div class="titulo-seccion" style="margin-bottom:8px">Ejemplo</div><pre>${esc(a.ejemplo)}</pre>` : ''}
-      ${a.ejemplo && !doc.soloLectura ? `<button class="btn secundario ancho" data-a="insertar">Insertar ejemplo</button>` : ''}` : ''}
+      ${a.ejemplo && !doc.soloLectura ? (a.receta ? `<button class="btn principal ancho" data-a="receta">Añadir al script</button><p class="nota-receta">Se añade al final del script. Ctrl Z lo quita.</p>` : `<button class="btn secundario ancho" data-a="insertar">Insertar ejemplo</button>`) : ''}` : ''}
       <div class="separador"></div>
       <div class="titulo-seccion" style="margin-bottom:10px">Variables ${clase ? 'de ' + esc(clase) : 'del script'}</div>${listaVariables()}</div>
       <div class="tarjeta-bloques"><b>¿Prefieres bloques?</b><p>Puedes hacer lo mismo con un Blueprint.</p><button class="btn principal ancho" data-a="bp">Abrir Blueprints</button></div>`;
@@ -283,11 +287,20 @@ export async function crearDisposicionAguila(contenedor) {
       const texto = a.ejemplo.split('\n').map((l, i) => (i ? sangria : '') + l).join('\n');
       editor.insertar(texto);
     };
+    const rec = $('[data-a=receta]', c);
+    if (rec) rec.onclick = () => {
+      // Al final de la clase (sin el espacio en blanco del final), con execCommand: así Ctrl Z lo deshace.
+      const valor = editor.valor(), base = valor.replace(/\s+$/, ''), lineas = base.split('\n');
+      editor.irA(lineas.length, lineas[lineas.length - 1].length, false);
+      editor.insertar(anadirReceta(valor, a.receta).slice(base.length).replace(/\n$/, ''));
+      avisar(`Receta añadida: ${a.receta.titulo}`, 'ok');
+    };
     $('[data-a=bp]', c).onclick = () => window.__falconEditor.irAModo('blueprints');
   }
 
   $$('.entrada-dic', panelDic).forEach(e => e.onclick = () => {
-    const p = palabras.find(x => x.nombre === e.dataset.p);
+    const r = recetas.find(x => x.id === e.dataset.receta);
+    const p = r ? { nombre: r.id, titulo: r.titulo, descripcion: r.descripcion, ejemplo: r.codigo, receta: r } : palabras.find(x => x.nombre === e.dataset.p);
     ayudaActual = { ...p, firma: p.titulo };
     pestanaDer = 'ayuda';
     $$('.pestanas button', panelDer).forEach(x => x.classList.toggle('activo', x.dataset.p === 'ayuda'));

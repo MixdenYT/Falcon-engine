@@ -1,0 +1,2009 @@
+# Falcon nativo RTX: una escena 3D de Falcon (.fscn) dibujada con trazado de rayos por hardware desde un ejecutable
+# hecho solo con Rau: sin Electron, sin JavaScript y sin Rust.
+# El programa habla con Vulkan (vulkan-1.dll) por la FFI de Rau: crea el dispositivo con las extensiones de trazado
+# de rayos, construye las estructuras de aceleración (una BLAS por forma y una TLAS con una instancia por pieza) y,
+# en cada fotograma, un shader de cómputo (rayos.comp) traza la escena a una imagen que se presenta con una cadena de
+# intercambio. Solo como ejecutable de Windows x64 (ver README.md de esta carpeta y docs/NATIVO.md de Rau).
+#
+# Uso: falcon-rayos.exe <carpeta del proyecto> [escena.fscn] [--segundos=N] [--captura=archivo.bmp] [--sin-vsync]
+#
+# Si la escena tiene un personaje con controles, se juega: WASD para andar, Espacio para saltar, Mayús para correr y
+# el ratón (clic para atraparlo, Esc para soltarlo) o las flechas para mirar. Se mueve con la física del motor
+# (src/motor/rau/fisica3d.rau y movimiento3d.rau), y los objetos «empujables» son cuerpos rígidos (rigidos3d.rau).
+# Sin personaje, la cámara vuela: WASD, flechas, Espacio y Ctrl para subir y bajar.
+# La lógica del juego (los scripts de Rau y los Blueprints del proyecto) corre en el anfitrión 3D escrito en Rau
+# (src/motor/nativo/anfitrion3d.rau): WASD, Espacio, Mayús y E llegan como las acciones «adelante», «saltar»,
+# «correr» y «accion». Con --pulsar=accion:2.5 se pulsa una acción a esa hora (para pruebas).
+#
+# Con --coche se conduce un coche (vehiculo3d.rau) por la escena: W acelera, S frena y da marcha atrás, A y D giran
+# y Espacio es el freno de mano.
+importar nativo.bufer
+importar rayos_spv
+importar fsr_spv
+importar entrada
+importar escena
+importar fisica3d
+importar movimiento3d
+importar rigidos3d
+importar vehiculo3d
+importar anfitrion3d
+importar rotulos
+importar imagen
+
+# ---------- Windows ----------
+externa "kernel32.dll" func GetModuleHandleW(nombre: entero) -> entero
+externa "kernel32.dll" func QueryPerformanceCounter(salida: entero) -> booleano
+externa "kernel32.dll" func QueryPerformanceFrequency(salida: entero) -> booleano
+externa "kernel32.dll" func CreateFileW(nombre: entero, acceso: u32, compartir: u32, seguridad: entero, crear: u32, atributos: u32, plantilla: entero) -> entero
+externa "kernel32.dll" func WriteFile(archivo: entero, datos: entero, n: u32, escritos: entero, solapado: entero) -> booleano
+externa "kernel32.dll" func CloseHandle(manejador: entero) -> booleano
+externa "kernel32.dll" func GetModuleFileNameW(modulo: entero, ruta: entero, n: u32) -> u32
+externa "kernel32.dll" func GetCommandLineW() -> entero
+externa "kernel32.dll" func CreateProcessW(aplicacion: entero, linea: entero, seg_proceso: entero, seg_hilo: entero, heredar: booleano, opciones: u32, entorno: entero, carpeta: entero, inicio: entero, info: entero) -> booleano
+externa "user32.dll" func LoadCursorW(instancia: entero, cursor: entero) -> entero
+externa "user32.dll" func RegisterClassExW(descripcion: entero) -> u32
+externa "user32.dll" func CreateWindowExW(estilo_ext: u32, nombre_clase: entero, titulo: entero, estilo: u32, x: i32, y_: i32, ancho: i32, alto: i32, padre: entero, menu: entero, instancia: entero, datos: entero) -> entero
+externa "user32.dll" func DefWindowProcW(ventana: entero, mensaje: u32, w: entero, l: entero) -> entero
+externa "user32.dll" func DestroyWindow(ventana: entero) -> booleano
+externa "user32.dll" func PostQuitMessage(codigo: i32)
+externa "user32.dll" func PostMessageW(ventana: entero, mensaje: u32, w: entero, l: entero) -> booleano
+externa "user32.dll" func ValidateRect(ventana: entero, rect: entero) -> booleano
+externa "user32.dll" func PeekMessageW(mensaje: entero, ventana: entero, desde: u32, hasta: u32, quitar: u32) -> booleano
+externa "user32.dll" func TranslateMessage(mensaje: entero) -> booleano
+externa "user32.dll" func DispatchMessageW(mensaje: entero) -> entero
+externa "user32.dll" func SetWindowTextW(ventana: entero, titulo: entero) -> booleano
+externa "user32.dll" func AdjustWindowRectEx(rect: entero, estilo: u32, menu: booleano, estilo_ext: u32) -> booleano
+externa "user32.dll" func GetAsyncKeyState(tecla: i32) -> i32
+externa "user32.dll" func GetForegroundWindow() -> entero
+externa "user32.dll" func GetCursorPos(punto: entero) -> booleano
+externa "user32.dll" func SetCursorPos(x: i32, y_: i32) -> booleano
+externa "user32.dll" func GetWindowRect(ventana: entero, rect: entero) -> booleano
+externa "user32.dll" func ShowCursor(mostrar: booleano) -> i32
+externa "user32.dll" func GetSystemMetrics(que: i32) -> i32
+externa "xinput1_4.dll" func XInputGetState(indice: u32, estado: entero) -> u32
+externa "user32.dll" func SetProcessDPIAware() -> booleano
+externa "user32.dll" func ScreenToClient(ventana: entero, punto: entero) -> booleano
+externa "user32.dll" func GetClientRect(ventana: entero, rect: entero) -> booleano
+
+# ---------- Vulkan: lo que exporta vulkan-1.dll ----------
+externa "vulkan-1.dll" func vkCreateInstance(info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkEnumeratePhysicalDevices(instancia: entero, n: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkGetPhysicalDeviceProperties(fisico: entero, props: entero)
+externa "vulkan-1.dll" func vkGetPhysicalDeviceQueueFamilyProperties(fisico: entero, n: entero, props: entero)
+externa "vulkan-1.dll" func vkGetPhysicalDeviceMemoryProperties(fisico: entero, props: entero)
+externa "vulkan-1.dll" func vkCreateDevice(fisico: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkGetDeviceQueue(dispositivo: entero, familia: u32, indice: u32, salida: entero)
+externa "vulkan-1.dll" func vkGetDeviceProcAddr(dispositivo: entero, nombre: entero) -> entero
+externa "vulkan-1.dll" func vkCreateBuffer(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkGetBufferMemoryRequirements(dispositivo: entero, bufer_vk: entero, requisitos: entero)
+externa "vulkan-1.dll" func vkAllocateMemory(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkBindBufferMemory(dispositivo: entero, bufer_vk: entero, memoria: entero, desde: entero) -> i32
+externa "vulkan-1.dll" func vkMapMemory(dispositivo: entero, memoria: entero, desde: entero, n: entero, opciones: u32, salida: entero) -> i32
+externa "vulkan-1.dll" func vkGetBufferDeviceAddress(dispositivo: entero, info: entero) -> entero
+externa "vulkan-1.dll" func vkCreateCommandPool(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkAllocateCommandBuffers(dispositivo: entero, info: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkBeginCommandBuffer(ordenes: entero, info: entero) -> i32
+externa "vulkan-1.dll" func vkEndCommandBuffer(ordenes: entero) -> i32
+externa "vulkan-1.dll" func vkQueueSubmit(cola: entero, n: u32, info: entero, valla: entero) -> i32
+externa "vulkan-1.dll" func vkQueueWaitIdle(cola: entero) -> i32
+externa "vulkan-1.dll" func vkCreateShaderModule(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkCreateDescriptorSetLayout(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkCreatePipelineLayout(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkCreateComputePipelines(dispositivo: entero, cache: entero, n: u32, infos: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkCreateDescriptorPool(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkAllocateDescriptorSets(dispositivo: entero, info: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkUpdateDescriptorSets(dispositivo: entero, n: u32, escrituras: entero, copias: u32, lista_copias: entero)
+externa "vulkan-1.dll" func vkCmdBindPipeline(ordenes: entero, punto: u32, tuberia: entero)
+externa "vulkan-1.dll" func vkCmdBindDescriptorSets(ordenes: entero, punto: u32, disposicion: entero, primero: u32, n: u32, conjuntos: entero, dinamicos: u32, lista_dinamicos: entero)
+externa "vulkan-1.dll" func vkCmdPushConstants(ordenes: entero, disposicion: entero, etapas: u32, desde: u32, n: u32, valores: entero)
+externa "vulkan-1.dll" func vkCmdDispatch(ordenes: entero, x: u32, y_: u32, z: u32)
+externa "vulkan-1.dll" func vkCreateImage(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkGetImageMemoryRequirements(dispositivo: entero, imagen: entero, requisitos: entero)
+externa "vulkan-1.dll" func vkBindImageMemory(dispositivo: entero, imagen: entero, memoria: entero, desde: entero) -> i32
+externa "vulkan-1.dll" func vkCreateImageView(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkCreateSemaphore(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkCmdPipelineBarrier(ordenes: entero, etapa_de: u32, etapa_a: u32, dependencias: u32, n_memoria: u32, memoria: entero, n_bufers: u32, bufers: entero, n_imagenes: u32, imagenes: entero)
+externa "vulkan-1.dll" func vkCmdBlitImage(ordenes: entero, origen: entero, disposicion_origen: u32, destino: entero, disposicion_destino: u32, n: u32, regiones: entero, filtro: u32)
+externa "vulkan-1.dll" func vkCmdCopyImageToBuffer(ordenes: entero, imagen: entero, disposicion: u32, destino: entero, n: u32, regiones: entero)
+# La ventana y la cadena de intercambio.
+externa "vulkan-1.dll" func vkCreateWin32SurfaceKHR(instancia: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkGetPhysicalDeviceSurfaceSupportKHR(fisico: entero, familia: u32, superficie: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkGetPhysicalDeviceSurfaceCapabilitiesKHR(fisico: entero, superficie: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkGetPhysicalDeviceSurfaceFormatsKHR(fisico: entero, superficie: entero, n: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkGetPhysicalDeviceSurfacePresentModesKHR(fisico: entero, superficie: entero, n: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkCreateSwapchainKHR(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkDestroySwapchainKHR(dispositivo: entero, cadena_vk: entero, asignador: entero)
+externa "user32.dll" func ShowWindow(ventana: entero, como: i32) -> booleano
+externa "kernel32.dll" func Sleep(milisegundos: u32)
+externa "vulkan-1.dll" func vkGetSwapchainImagesKHR(dispositivo: entero, cadena_vk: entero, n: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkAcquireNextImageKHR(dispositivo: entero, cadena_vk: entero, espera: entero, semaforo: entero, valla: entero, salida: entero) -> i32
+externa "vulkan-1.dll" func vkQueuePresentKHR(cola: entero, info: entero) -> i32
+
+# Las de las extensiones de trazado de rayos no las exporta la DLL: su dirección la da vkGetDeviceProcAddr.
+externa "rau:indirecta" func vk_tamanos(f: entero, dispositivo: entero, tipo: u32, info: entero, cuantos: entero, tamanos: entero)
+externa "rau:indirecta" func vk_crear_ea(f: entero, dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
+externa "rau:indirecta" func vk_construir_ea(f: entero, ordenes: entero, n: u32, infos: entero, rangos: entero)
+externa "rau:indirecta" func vk_direccion_ea(f: entero, dispositivo: entero, info: entero) -> entero
+
+const WM_DESTROY = 2
+const WM_PAINT = 15
+const WM_CLOSE = 16
+const WS_OVERLAPPEDWINDOW_VISIBLE = 281673728
+const IDC_ARROW = 32512
+
+# Usos de un búfer de Vulkan.
+const USO_DESTINO = 2
+const USO_ALMACEN = 32
+const USO_DIRECCION = 131072
+const USO_ENTRADA_EA = 524288
+const USO_ALMACEN_EA = 1048576
+# Tipos de descriptor y de estructura que se repiten.
+const DESC_IMAGEN = 3
+const DESC_ALMACEN = 7
+const DESC_EA = 1000150000
+const ETAPA_COMPUTO = 32
+
+global cerrada = falso
+global fallos = 0
+
+func ventana_proc(ventana: entero, mensaje: entero, w: entero, l: entero) -> entero:
+    m = mensaje % 4294967296
+    si m == WM_PAINT:
+        ValidateRect(ventana, 0)
+        devolver 0
+    si m == WM_CLOSE:
+        DestroyWindow(ventana)
+        devolver 0
+    si m == WM_DESTROY:
+        cerrada = verdadero
+        PostQuitMessage(0)
+        devolver 0
+    devolver DefWindowProcW(ventana, m, w, l)
+
+# Vulkan devuelve 0 si todo va bien.
+func bien(resultado: entero, que: texto):
+    si resultado != 0:
+        fallos += 1
+        imprimir("Vulkan: {que} ha fallado ({resultado})")
+
+func texto_de_c(dir: entero) -> texto:
+    b = Bufer(dir, 256)
+    letras: lista[entero] = []
+    mientras largo(letras) < 255 y leer_u8(b, largo(letras)) != 0:
+        agregar(letras, leer_u8(b, largo(letras)))
+    devolver texto_de_bytes(letras, 0, largo(letras))
+
+# Un texto de C que dura todo el programa (nombres de extensiones y de funciones).
+func texto_c(t: texto) -> entero:
+    b = bufer(largo(bytes(t)) + 1)
+    poner_texto(b, 0, t)
+    devolver direccion(b, 0)
+
+# Un tipo de memoria de los `admitidos` (un bit por tipo): que el programa pueda leer y escribir (HOST_VISIBLE y
+# HOST_COHERENT) o, si no, la de la propia gráfica (DEVICE_LOCAL).
+func tipo_de_memoria(fisico: entero, admitidos: entero, visible: booleano) -> entero:
+    mem = bufer(520)
+    vkGetPhysicalDeviceMemoryProperties(fisico, direccion(mem, 0))
+    bits = admitidos % 4294967296
+    tipo = -1
+    bit = 1
+    para i en rango(leer_i32(mem, 0)):
+        props = leer_i32(mem, 4 + 8 * i)
+        vale = props % 2 == 1
+        si visible:
+            vale = props // 2 % 2 == 1 y props // 4 % 2 == 1
+        si tipo < 0 y bits // bit % 2 == 1 y vale:
+            tipo = i
+        bit = bit * 2
+    soltar_bufer(mem)
+    si tipo < 0:
+        fallos += 1
+        imprimir("Vulkan: no hay memoria del tipo pedido")
+    devolver tipo
+
+# Un búfer de Vulkan con su memoria, visible desde el programa.
+# shortcut: cada búfer reserva su propia memoria (las capas de validación lo señalan como mejorable, no como
+# error); repartir una reserva grande entre todos cuando haya cientos de búferes.
+estructura BuferVk:
+    manejador: entero
+    memoria: entero
+    datos: Bufer        # la memoria, vista desde el programa (vkMapMemory)
+    direccion_gpu: entero
+
+func crear_bufer_vk(dispositivo: entero, fisico: entero, n: entero, uso: entero) -> BuferVk:
+    s = bufer(8)
+    # VkBufferCreateInfo
+    info = bufer(56)
+    poner_i32(info, 0, 12)
+    poner_i64(info, 24, n)
+    poner_i32(info, 32, uso)
+    bien(vkCreateBuffer(dispositivo, direccion(info, 0), 0, direccion(s, 0)), "vkCreateBuffer")
+    manejador = leer_i64(s, 0)
+    req = bufer(24)
+    vkGetBufferMemoryRequirements(dispositivo, manejador, direccion(req, 0))
+    tipo = tipo_de_memoria(fisico, leer_i32(req, 16), verdadero)
+    # VkMemoryAllocateInfo, con VkMemoryAllocateFlagsInfo si el búfer necesita dirección en la GPU.
+    reserva = bufer(32)
+    poner_i32(reserva, 0, 5)
+    poner_i64(reserva, 16, leer_i64(req, 0))
+    poner_i32(reserva, 24, tipo)
+    con_direccion = uso // USO_DIRECCION % 2 == 1
+    si con_direccion:
+        opciones = bufer(24)
+        poner_i32(opciones, 0, 1000060000)
+        poner_i32(opciones, 16, 2)
+        poner_i64(reserva, 8, direccion(opciones, 0))
+    bien(vkAllocateMemory(dispositivo, direccion(reserva, 0), 0, direccion(s, 0)), "vkAllocateMemory")
+    memoria = leer_i64(s, 0)
+    bien(vkBindBufferMemory(dispositivo, manejador, memoria, 0), "vkBindBufferMemory")
+    bien(vkMapMemory(dispositivo, memoria, 0, n, 0, direccion(s, 0)), "vkMapMemory")
+    datos = Bufer(leer_i64(s, 0), n)
+    en_gpu = 0
+    si con_direccion:
+        # VkBufferDeviceAddressInfo
+        pide = bufer(24)
+        poner_i32(pide, 0, 1000244001)
+        poner_i64(pide, 16, manejador)
+        en_gpu = vkGetBufferDeviceAddress(dispositivo, direccion(pide, 0))
+    devolver BuferVk(manejador, memoria, datos, en_gpu)
+
+# Lo que hace falta para mandar órdenes a la GPU y esperar a que acaben.
+estructura Gpu:
+    fisico: entero
+    dispositivo: entero
+    cola: entero
+    ordenes: entero
+
+func empezar_ordenes(g: Gpu):
+    # VkCommandBufferBeginInfo, de un solo uso.
+    info = bufer(32)
+    poner_i32(info, 0, 42)
+    poner_i32(info, 16, 1)
+    bien(vkBeginCommandBuffer(g.ordenes, direccion(info, 0)), "vkBeginCommandBuffer")
+    soltar_bufer(info)
+
+func ejecutar_ordenes(g: Gpu):
+    bien(vkEndCommandBuffer(g.ordenes), "vkEndCommandBuffer")
+    # VkSubmitInfo
+    info = bufer(72 + 8)
+    poner_i64(info, 72, g.ordenes)
+    poner_i32(info, 0, 4)
+    poner_i32(info, 40, 1)
+    poner_i64(info, 48, direccion(info, 72))
+    bien(vkQueueSubmit(g.cola, 1, direccion(info, 0), 0), "vkQueueSubmit")
+    bien(vkQueueWaitIdle(g.cola), "vkQueueWaitIdle")
+    soltar_bufer(info)
+
+func funcion_vk(g: Gpu, nombre: texto) -> entero:
+    f = vkGetDeviceProcAddr(g.dispositivo, texto_c(nombre))
+    si f == 0:
+        fallos += 1
+        imprimir("Vulkan: el dispositivo no tiene `{nombre}`")
+    devolver f
+
+# Construye una estructura de aceleración con una geometría ya descrita en `geometria` (VkAccelerationStructureGeometryKHR)
+# y devuelve su manejador. `tipo`: 1 la de abajo (triángulos), 0 la de arriba (instancias).
+estructura Ea:
+    manejador: entero
+    info: Bufer      # VkAccelerationStructureBuildGeometryInfoKHR, para rehacerla
+    rangos: Bufer    # la lista de punteros a rangos está en 16
+
+func construir_ea(g: Gpu, geometria: Bufer, tipo: entero, primitivas: entero) -> Ea:
+    # VkAccelerationStructureBuildGeometryInfoKHR: construir, prefiriendo trazar rápido.
+    info = bufer(80)
+    poner_i32(info, 0, 1000150000)
+    poner_i32(info, 16, tipo)
+    poner_i32(info, 20, 4)
+    poner_i32(info, 48, 1)
+    poner_i64(info, 56, direccion(geometria, 0))
+    cuantas = bufer(4)
+    poner_i32(cuantas, 0, primitivas)
+    # VkAccelerationStructureBuildSizesInfoKHR
+    tam = bufer(40)
+    poner_i32(tam, 0, 1000150020)
+    vk_tamanos(funcion_vk(g, "vkGetAccelerationStructureBuildSizesKHR"), g.dispositivo, 1, direccion(info, 0), direccion(cuantas, 0), direccion(tam, 0))
+    almacen = crear_bufer_vk(g.dispositivo, g.fisico, leer_i64(tam, 16), USO_ALMACEN_EA + USO_DIRECCION)
+    borrador = crear_bufer_vk(g.dispositivo, g.fisico, leer_i64(tam, 32) + 256, USO_ALMACEN + USO_DIRECCION)
+    # VkAccelerationStructureCreateInfoKHR
+    crear = bufer(64)
+    poner_i32(crear, 0, 1000150017)
+    poner_i64(crear, 24, almacen.manejador)
+    poner_i64(crear, 40, leer_i64(tam, 16))
+    poner_i32(crear, 48, tipo)
+    s = bufer(8)
+    bien(vk_crear_ea(funcion_vk(g, "vkCreateAccelerationStructureKHR"), g.dispositivo, direccion(crear, 0), 0, direccion(s, 0)), "vkCreateAccelerationStructureKHR")
+    ea = leer_i64(s, 0)
+    poner_i64(info, 40, ea)
+    # El borrador, en una dirección múltiplo de 256 (lo que piden las gráficas como mucho).
+    poner_i64(info, 72, (borrador.direccion_gpu + 255) // 256 * 256)
+    # VkAccelerationStructureBuildRangeInfoKHR y la lista de punteros a rangos (uno).
+    rango_ea = bufer(16 + 8)
+    poner_i32(rango_ea, 0, primitivas)
+    poner_i64(rango_ea, 16, direccion(rango_ea, 0))
+    empezar_ordenes(g)
+    vk_construir_ea(funcion_vk(g, "vkCmdBuildAccelerationStructuresKHR"), g.ordenes, 1, direccion(info, 0), direccion(rango_ea, 16))
+    ejecutar_ordenes(g)
+    devolver Ea(ea, info, rango_ea)
+
+# De la matriz de una pieza (3 filas de 4): sus escalas y su giro como cuaternión [w, x, y, z].
+func escalas_de(m: lista[decimal]) -> lista[decimal]:
+    devolver [raiz(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]), raiz(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]), raiz(m[2] * m[2] + m[6] * m[6] + m[10] * m[10])]
+
+func giro_de(m: lista[decimal], s: lista[decimal]) -> lista[decimal]:
+    a = m[0] / s[0]
+    b = m[5] / s[1]
+    c = m[10] / s[2]
+    si a + b + c > 0.0:
+        k = raiz(a + b + c + 1.0) * 2
+        devolver [k / 4, (m[9] / s[1] - m[6] / s[2]) / k, (m[2] / s[2] - m[8] / s[0]) / k, (m[4] / s[0] - m[1] / s[1]) / k]
+    si a > b y a > c:
+        k = raiz(1.0 + a - b - c) * 2
+        devolver [(m[9] / s[1] - m[6] / s[2]) / k, k / 4, (m[1] / s[1] + m[4] / s[0]) / k, (m[2] / s[2] + m[8] / s[0]) / k]
+    si b > c:
+        k = raiz(1.0 + b - a - c) * 2
+        devolver [(m[2] / s[2] - m[8] / s[0]) / k, (m[1] / s[1] + m[4] / s[0]) / k, k / 4, (m[6] / s[2] + m[9] / s[1]) / k]
+    k = raiz(1.0 + c - a - b) * 2
+    devolver [(m[4] / s[0] - m[1] / s[1]) / k, (m[2] / s[2] + m[8] / s[0]) / k, (m[6] / s[2] + m[9] / s[1]) / k, k / 4]
+
+# La matriz de una pieza a partir de su cuerpo rígido y sus escalas.
+func matriz_de(f: Rigidos3D, i: entero, s: lista[decimal]) -> lista[decimal]:
+    k = 9 * i
+    devolver [f.r[k] * s[0], f.r[k + 1] * s[1], f.r[k + 2] * s[2], f.px[i], f.r[k + 3] * s[0], f.r[k + 4] * s[1], f.r[k + 5] * s[2], f.py[i], f.r[k + 6] * s[0], f.r[k + 7] * s[1], f.r[k + 8] * s[2], f.pz[i]]
+
+# El cuerpo rígido de una pieza: su forma, donde está y con su giro. Con masa 0 no se mueve.
+# shortcut: cilindros, conos y cápsulas chocan como su caja; darles su forma cuando rigidos3d.rau la tenga.
+func cuerpo_de(f: Rigidos3D, p: Pieza, masa: decimal) -> entero:
+    s = escalas_de(p.m)
+    c = 0
+    si p.forma == F_ESFERA y abs(s[0] - s[1]) < 0.001 y abs(s[0] - s[2]) < 0.001:
+        c = f.esfera(p.m[3], p.m[7], p.m[11], s[0] / 2, masa)
+    sino si p.forma == F_PLANO:
+        c = f.caja(p.m[3], p.m[7], p.m[11], s[0] / 2, 0.001, s[2] / 2, masa)
+    sino:
+        c = f.caja(p.m[3], p.m[7], p.m[11], s[0] / 2, s[1] / 2, s[2] / 2, masa)
+    q = giro_de(p.m, s)
+    f.orientar(c, q[0], q[1], q[2], q[3])
+    devolver c
+
+# Cambia la disposición de una imagen dentro de las órdenes (VkImageMemoryBarrier).
+func barrera(g: Gpu, imagen: entero, vieja: entero, nueva: entero, acceso_de: entero, acceso_a: entero, etapa_de: entero, etapa_a: entero):
+    b = bufer(72)
+    poner_i32(b, 0, 45)
+    poner_i32(b, 16, acceso_de)
+    poner_i32(b, 20, acceso_a)
+    poner_i32(b, 24, vieja)
+    poner_i32(b, 28, nueva)
+    poner_i32(b, 32, -1)
+    poner_i32(b, 36, -1)
+    poner_i64(b, 40, imagen)
+    poner_i32(b, 48, 1)
+    poner_i32(b, 56, 1)
+    poner_i32(b, 64, 1)
+    vkCmdPipelineBarrier(g.ordenes, etapa_de, etapa_a, 0, 0, 0, 0, 0, 1, direccion(b, 0))
+    soltar_bufer(b)
+
+func pulsada(tecla: entero) -> booleano:
+    devolver GetAsyncKeyState(tecla) % 65536 >= 32768
+
+func reloj(b: Bufer) -> decimal:
+    QueryPerformanceFrequency(direccion(b, 0))
+    QueryPerformanceCounter(direccion(b, 8))
+    devolver leer_i64(b, 8) / decimal(leer_i64(b, 0))
+
+func normalizado(a: lista[decimal]) -> lista[decimal]:
+    n = raiz(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+    devolver [a[0] / n, a[1] / n, a[2] / n]
+
+# Guarda la imagen (RGBA, de arriba abajo) en un BMP de 32 bits (que va en BGRA).
+func guardar_bmp(nombre: texto, imagen: Bufer, ancho: entero, alto: entero):
+    cab = bufer(54 + 8)
+    poner_u8(cab, 0, 66)
+    poner_u8(cab, 1, 77)
+    poner_i32(cab, 2, 54 + imagen.largo)
+    poner_i32(cab, 10, 54)
+    poner_i32(cab, 14, 40)
+    poner_i32(cab, 18, ancho)
+    poner_i32(cab, 22, -alto)
+    poner_u16(cab, 26, 1)
+    poner_u16(cab, 28, 32)
+    poner_i32(cab, 34, imagen.largo)
+    # De RGBA a BGRA: se cambian el rojo y el azul.
+    para i en rango(ancho * alto):
+        rojo = leer_u8(imagen, 4 * i)
+        poner_u8(imagen, 4 * i, leer_u8(imagen, 4 * i + 2))
+        poner_u8(imagen, 4 * i + 2, rojo)
+    ruta = bufer(2 * largo(bytes(nombre)) + 2)
+    poner_texto_ancho(ruta, 0, nombre)
+    # GENERIC_WRITE, CREATE_ALWAYS
+    archivo = CreateFileW(direccion(ruta, 0), 1073741824, 0, 0, 2, 128, 0)
+    WriteFile(archivo, direccion(cab, 0), 54, direccion(cab, 54), 0)
+    WriteFile(archivo, direccion(imagen, 0), imagen.largo, direccion(cab, 54), 0)
+    CloseHandle(archivo)
+
+# La carpeta donde está este .exe (en UTF-8, aunque tenga tildes): un juego exportado lleva su proyecto en «juego», al lado.
+func carpeta_del_programa() -> texto:
+    ancho = bufer(2 * 4096)
+    n = entero(GetModuleFileNameW(0, direccion(ancho, 0), 4096))
+    utf8: lista[entero] = []
+    barra = 0
+    i = 0
+    mientras i < n:
+        u = leer_u16(ancho, 2 * i)
+        i += 1
+        si u >= 55296 y u < 56320 y i < n:
+            # Un par sustituto de UTF-16: un carácter fuera del plano básico.
+            u = 65536 + (u - 55296) * 1024 + (leer_u16(ancho, 2 * i) - 56320)
+            i += 1
+        si u < 128:
+            si u == 92:
+                barra = largo(utf8)
+            agregar(utf8, u)
+        sino si u < 2048:
+            agregar(utf8, 192 + u // 64)
+            agregar(utf8, 128 + u % 64)
+        sino si u < 65536:
+            agregar(utf8, 224 + u // 4096)
+            agregar(utf8, 128 + (u // 64) % 64)
+            agregar(utf8, 128 + u % 64)
+        sino:
+            agregar(utf8, 240 + u // 262144)
+            agregar(utf8, 128 + (u // 4096) % 64)
+            agregar(utf8, 128 + (u // 64) % 64)
+            agregar(utf8, 128 + u % 64)
+    soltar_bufer(ancho)
+    devolver texto_de_bytes(utf8, 0, barra)
+
+# El programa tal como se lanzó (la primera palabra de la línea de órdenes, con comillas si las llevaba).
+func programa_lanzado() -> texto:
+    linea = GetCommandLineW()
+    n = 0
+    mientras leer_u16(Bufer(linea, 2 * n + 2), 2 * n) != 0:
+        n += 1
+    b = Bufer(linea, 2 * n + 2)
+    fin = 0
+    si n > 0 y leer_u16(b, 0) == 34:
+        fin = 1
+        mientras fin < n y leer_u16(b, 2 * fin) != 34:
+            fin += 1
+        fin += 1
+    sino:
+        mientras fin < n y leer_u16(b, 2 * fin) != 32:
+            fin += 1
+    copia = bufer(2 * fin + 2)
+    para i en rango(fin):
+        poner_u16(copia, 2 * i, leer_u16(b, 2 * i))
+    devolver texto_ancho(copia, fin)
+
+func texto_ancho(b: Bufer, n: entero) -> texto:
+    utf8: lista[entero] = []
+    i = 0
+    mientras i < n:
+        u = leer_u16(b, 2 * i)
+        i += 1
+        si u >= 55296 y u < 56320 y i < n:
+            u = 65536 + (u - 55296) * 1024 + (leer_u16(b, 2 * i) - 56320)
+            i += 1
+        si u < 128:
+            agregar(utf8, u)
+        sino si u < 2048:
+            agregar(utf8, 192 + u // 64)
+            agregar(utf8, 128 + u % 64)
+        sino si u < 65536:
+            agregar(utf8, 224 + u // 4096)
+            agregar(utf8, 128 + (u // 64) % 64)
+            agregar(utf8, 128 + u % 64)
+        sino:
+            agregar(utf8, 240 + u // 262144)
+            agregar(utf8, 128 + (u // 4096) % 64)
+            agregar(utf8, 128 + (u // 64) % 64)
+            agregar(utf8, 128 + u % 64)
+    devolver texto_de_bytes(utf8, 0, largo(utf8))
+
+# Lanza este .exe otra vez con estos argumentos (para ir a otra escena o reiniciar el nivel).
+func lanzar_con(argumentos: lista[texto]):
+    linea = programa_lanzado()
+    para a en argumentos:
+        linea = linea + " \"" + a + "\""
+    b = bufer(2 * largo(bytes(linea)) + 4)
+    poner_texto_ancho(b, 0, linea)
+    inicio = bufer(104)
+    poner_i32(inicio, 0, 104)
+    info = bufer(24)
+    CreateProcessW(0, direccion(b, 0), 0, 0, falso, 0, 0, 0, direccion(inicio, 0), direccion(info, 0))
+
+# Vuelve a lanzar este mismo .exe con los mismos argumentos (para «jugar otra vez» desde el principio).
+func lanzarse_otra_vez():
+    linea = GetCommandLineW()
+    n = 0
+    mientras leer_u16(Bufer(linea, 2 * n + 2), 2 * n) != 0:
+        n += 1
+    copia = bufer(2 * n + 2)
+    para i en rango(n):
+        poner_u16(copia, 2 * i, leer_u16(Bufer(linea, 2 * n + 2), 2 * i))
+    # STARTUPINFOW (104 bytes, cb al principio) y PROCESS_INFORMATION (24).
+    inicio = bufer(104)
+    poner_i32(inicio, 0, 104)
+    info = bufer(24)
+    CreateProcessW(0, direccion(copia, 0), 0, 0, falso, 0, 0, 0, direccion(inicio, 0), direccion(info, 0))
+
+# Una imagen RGBA de 8 bits en la GPU para leer y escribir desde los shaders (y copiar de ella): [imagen, vista].
+func imagen_almacen(dispositivo: entero, fisico: entero, ancho: entero, alto: entero) -> lista[entero]:
+    s = bufer(8)
+    ci = bufer(88)
+    poner_i32(ci, 0, 14)
+    poner_i32(ci, 20, 1)
+    poner_i32(ci, 24, 37)
+    poner_i32(ci, 28, ancho)
+    poner_i32(ci, 32, alto)
+    poner_i32(ci, 36, 1)
+    poner_i32(ci, 40, 1)
+    poner_i32(ci, 44, 1)
+    poner_i32(ci, 48, 1)
+    poner_i32(ci, 56, 9)
+    bien(vkCreateImage(dispositivo, direccion(ci, 0), 0, direccion(s, 0)), "vkCreateImage")
+    im = leer_i64(s, 0)
+    req = bufer(24)
+    vkGetImageMemoryRequirements(dispositivo, im, direccion(req, 0))
+    reserva = bufer(32)
+    poner_i32(reserva, 0, 5)
+    poner_i64(reserva, 16, leer_i64(req, 0))
+    poner_i32(reserva, 24, tipo_de_memoria(fisico, leer_i32(req, 16), falso))
+    bien(vkAllocateMemory(dispositivo, direccion(reserva, 0), 0, direccion(s, 0)), "vkAllocateMemory (imagen)")
+    bien(vkBindImageMemory(dispositivo, im, leer_i64(s, 0), 0), "vkBindImageMemory")
+    cv = bufer(80)
+    poner_i32(cv, 0, 15)
+    poner_i64(cv, 24, im)
+    poner_i32(cv, 32, 1)
+    poner_i32(cv, 36, 37)
+    poner_i32(cv, 56, 1)
+    poner_i32(cv, 64, 1)
+    poner_i32(cv, 72, 1)
+    bien(vkCreateImageView(dispositivo, direccion(cv, 0), 0, direccion(s, 0)), "vkCreateImageView")
+    devolver [im, leer_i64(s, 0)]
+
+# Una tubería de cómputo con su SPIR-V.
+func tuberia_de(dispositivo: entero, palabras: lista[entero], disposicion: entero) -> entero:
+    s = bufer(8)
+    spv = bufer(4 * largo(palabras))
+    para i en rango(largo(palabras)):
+        poner_i32(spv, 4 * i, palabras[i])
+    cm = bufer(40)
+    poner_i32(cm, 0, 16)
+    poner_i64(cm, 24, spv.largo)
+    poner_i64(cm, 32, direccion(spv, 0))
+    bien(vkCreateShaderModule(dispositivo, direccion(cm, 0), 0, direccion(s, 0)), "vkCreateShaderModule")
+    ct = bufer(96)
+    poner_i32(ct, 0, 29)
+    poner_i32(ct, 24, 18)
+    poner_i32(ct, 44, ETAPA_COMPUTO)
+    poner_i64(ct, 48, leer_i64(s, 0))
+    poner_i64(ct, 56, texto_c("main"))
+    poner_i64(ct, 72, disposicion)
+    bien(vkCreateComputePipelines(dispositivo, 0, 1, direccion(ct, 0), 0, direccion(s, 0)), "vkCreateComputePipelines")
+    devolver leer_i64(s, 0)
+
+# Cuánto de la resolución de la ventana se traza con FSR, por su calidad (las proporciones de AMD).
+func escala_fsr(calidad: texto) -> decimal:
+    si calidad == "nativa":
+        devolver 1.0
+    si calidad == "equilibrado":
+        devolver 1.0 / 1.7
+    si calidad == "rendimiento":
+        devolver 0.5
+    si calidad == "ultra_rendimiento":
+        devolver 1.0 / 3.0
+    devolver 1.0 / 1.5
+
+# El título de la ventana en `w` (desde el byte 160, en UTF-16): como mucho 1500 letras, que un texto largo de un
+# script no se salga del búfer.
+func poner_titulo(w: Bufer, t: texto):
+    p = 160
+    para c en codigos(t):
+        si p > 160 + 2 * 1500:
+            romper
+        si c >= 65536:
+            poner_u16(w, p, 55296 + (c - 65536) // 1024)
+            poner_u16(w, p + 2, 56320 + (c - 65536) % 1024)
+            p += 4
+        sino:
+            poner_u16(w, p, c)
+            p += 2
+    poner_u16(w, p, 0)
+
+# ---------- El programa ----------
+# Píxeles de verdad: sin esto, con la pantalla al 125 % Windows le dice al programa que el monitor es más pequeño y
+# estira la imagen.
+SetProcessDPIAware()
+proyecto = ""
+archivo_escena = ""
+segundos = 0.0
+captura = ""
+con_vsync = verdadero
+con_coche = falso
+piloto = falso
+pulsar_accion: lista[texto] = []
+pulsar_t: lista[decimal] = []
+fsr_opcion = ""
+puntos_inicio = -1
+relanzar = verdadero
+maximizar_t = -1.0
+clic_x: lista[decimal] = []
+clic_y: lista[decimal] = []
+clic_t: lista[decimal] = []
+tamano_opcion = ""
+pantalla_completa = falso
+para a en argumentos_del_programa():
+    partes = dividir(a, "=")
+    si partes[0] == "--segundos" y largo(partes) > 1:
+        segundos = decimal(partes[1])
+    sino si partes[0] == "--captura" y largo(partes) > 1:
+        captura = partes[1]
+    sino si a == "--sin-vsync":
+        con_vsync = falso
+    sino si a == "--coche":
+        con_coche = verdadero
+    sino si partes[0] == "--pulsar" y largo(partes) > 1:
+        trozos = dividir(partes[1], ":")
+        agregar(pulsar_accion, trozos[0])
+        agregar(pulsar_t, decimal(trozos[1]))
+    sino si partes[0] == "--tamano" y largo(partes) > 1:
+        tamano_opcion = partes[1]
+    sino si a == "--pantalla-completa":
+        pantalla_completa = verdadero
+    sino si partes[0] == "--clic" y largo(partes) > 1:
+        # Para pruebas: un clic en (x, y) de la imagen a esa hora, como si fuera el ratón.
+        trozos_clic = dividir(partes[1], ":")
+        xy = dividir(trozos_clic[0], ",")
+        agregar(clic_x, decimal(xy[0]))
+        agregar(clic_y, decimal(xy[1]))
+        agregar(clic_t, decimal(trozos_clic[1]))
+    sino si partes[0] == "--maximizar" y largo(partes) > 1:
+        # Para pruebas: maximiza la ventana a esa hora (la cadena de intercambio se tiene que rehacer).
+        maximizar_t = decimal(partes[1])
+    sino si a == "--no-relanzar":
+        # Para pruebas: al cambiar de escena, dice cuál y se cierra sin lanzarse otra vez.
+        relanzar = falso
+    sino si partes[0] == "--puntos" y largo(partes) > 1:
+        puntos_inicio = entero(partes[1])
+    sino si partes[0] == "--fsr" y largo(partes) > 1:
+        fsr_opcion = partes[1]
+    sino si a == "--piloto":
+        # Para pruebas y demostraciones: el coche se conduce solo (acelera 3 s y luego gira a la derecha).
+        con_coche = verdadero
+        piloto = verdadero
+    sino si proyecto == "":
+        proyecto = a
+    sino:
+        archivo_escena = a
+# Un juego exportado: sin argumentos, el proyecto es la carpeta «juego» junto al .exe.
+exportado = falso
+si proyecto == "" y existe_archivo(carpeta_del_programa() + "\\juego\\proyecto.falcon"):
+    proyecto = carpeta_del_programa() + "\\juego"
+    exportado = verdadero
+si proyecto == "":
+    imprimir("Uso: falcon-rayos.exe <carpeta del proyecto> [escena.fscn] [--segundos=N] [--captura=archivo.bmp] [--sin-vsync]")
+    salir(2)
+e = cargar_escena(proyecto, archivo_escena)
+# La ventana lleva el nombre del juego.
+titulo = "Falcon nativo RTX"
+si existe_archivo(proyecto + "/proyecto.falcon"):
+    datos_proyecto = leer_json(leer_archivo(proyecto + "/proyecto.falcon"))
+    titulo = texto_en(datos_proyecto, 0, "nombre", titulo)
+# Exportado sin la licencia de publicación: versión de prueba (lo escribe src/principal/exportar.js).
+si existe_archivo(proyecto + "/.exportado.json"):
+    datos_exportado = leer_json(leer_archivo(proyecto + "/.exportado.json"))
+    si cierto_en(datos_exportado, 0, "prueba", falso):
+        titulo = titulo + " · versión de prueba hecha con Falcon Engine"
+    si cierto_en(datos_exportado, 0, "pantalla_completa", falso):
+        pantalla_completa = verdadero
+# El tamaño de la imagen: la resolución del proyecto (la de diseño, en la que están colocados los rótulos), la pantalla
+# entera o --tamano=1920x1080.
+ANCHO = 1280
+ALTO = 720
+si existe_archivo(proyecto + "/proyecto.falcon"):
+    res = hijos(datos_proyecto, campo(datos_proyecto, 0, "resolucion"))
+    si largo(res) == 2:
+        ANCHO = entero(datos_proyecto.num[res[0]])
+        ALTO = entero(datos_proyecto.num[res[1]])
+alto_diseno = ALTO
+si pantalla_completa:
+    ANCHO = entero(GetSystemMetrics(0))
+    ALTO = entero(GetSystemMetrics(1))
+si tamano_opcion != "":
+    medidas = dividir(tamano_opcion, "x")
+    si largo(medidas) == 2:
+        ANCHO = entero(medidas[0])
+        ALTO = entero(medidas[1])
+ANCHO = minimo(maximo(ANCHO, 320), 7680)
+ALTO = minimo(maximo(ALTO, 180), 4320)
+escala_ui = decimal(ALTO) / decimal(maximo(alto_diseno, 1))
+si e.sin_dibujar > 0:
+    imprimir("{e.sin_dibujar} mallas (.gltf, .malla o .glb que no se pueden leer) no se dibujan")
+
+# El coche: una caja de chasis y cuatro ruedas (cilindros tumbados), delante de donde empieza el jugador o la cámara.
+pieza_coche = largo(e.piezas)
+# shortcut: sale donde está la cámara de la escena (que suele estar en un sitio despejado), mirando hacia −z;
+# darle un nodo propio en la escena cuando el editor tenga vehículos.
+coche_inicio = [e.camara[3], 1.0, e.camara[11]]
+si con_coche:
+    e.jugador = -1
+    pieza_nueva(e, Pieza(F_CUBO, identidad(), [0.55, 0.04, 0.03], 0.25, 0.6, [0.0, 0.0, 0.0]), "", identidad(), falso, verdadero)
+    para i en rango(4):
+        pieza_nueva(e, Pieza(F_CILINDRO, identidad(), [0.02, 0.02, 0.02], 0.9, 0.0, [0.0, 0.0, 0.0]), "", identidad(), falso, verdadero)
+
+# La lógica del juego: la escena del anfitrión (nodos y scripts) y, para cada pieza y luz que se dibuja, su nodo.
+cargar_logica(archivo_escena)
+preparar_sonidos(proyecto)
+# Las acciones del proyecto: nombre → teclas y → botones del mando. Sin ellas, las de siempre (WASD, Espacio, Mayús, E).
+acc_nombres: lista[texto] = []
+acc_teclas: lista[lista[entero]] = []
+acc_mando: lista[lista[texto]] = []
+si existe_archivo(proyecto + "/proyecto.falcon"):
+    jacc = leer_json(leer_archivo(proyecto + "/proyecto.falcon"))
+    mando_j = campo(jacc, 0, "mando")
+    para h_acc en hijos(jacc, campo(jacc, 0, "acciones")):
+        agregar(acc_nombres, jacc.clave[h_acc])
+        teclas_acc: lista[entero] = []
+        para h_t en hijos(jacc, h_acc):
+            agregar(teclas_acc, vk_de_codigo(jacc.txt[h_t]))
+        agregar(acc_teclas, teclas_acc)
+        botones_acc: lista[texto] = []
+        para h_b en hijos(jacc, campo(jacc, mando_j, jacc.clave[h_acc])):
+            agregar(botones_acc, jacc.txt[h_b])
+        agregar(acc_mando, botones_acc)
+si largo(acc_nombres) == 0:
+    acc_nombres = ["adelante", "atras", "izquierda", "derecha", "arriba", "abajo", "saltar", "correr", "accion"]
+    acc_teclas = [[87, 38], [83, 40], [65, 37], [68, 39], [87, 38], [83, 40], [32], [160, 161], [69, 13]]
+    acc_mando = [["eje1-"], ["eje1+"], ["eje0-"], ["eje0+"], ["eje1-"], ["eje1+"], ["b0"], ["b1"], ["b2"]]
+xi = bufer(16)
+# Los puntos con los que se llega a esta escena (desde la anterior) y la gravedad del jugador para los scripts.
+si puntos_inicio >= 0:
+    logica.puntos = puntos_inicio
+puntos_inicio = logica.puntos
+gravedad3 = e.jugador_gravedad
+# El reescalado: el del proyecto («auto», «fsr», «dlss» o «apagado»), lo que pida --fsr= y lo que cambien los scripts
+# con reescalado(modo, calidad). Con «fsr» (y con «dlss», que aún no está en el nativo) se usa FSR 1 con esa calidad;
+# «auto» y «apagado» trazan a la resolución de la ventana.
+si existe_archivo(proyecto + "/proyecto.falcon"):
+    logica.escalado = texto_en(leer_json(leer_archivo(proyecto + "/proyecto.falcon")), 0, "reescalado", "auto")
+si fsr_opcion == "no":
+    logica.escalado = "apagado"
+sino si fsr_opcion != "":
+    logica.escalado = "fsr"
+    logica.calidad = fsr_opcion
+pieza_h: lista[entero] = []
+pieza_v: lista[entero] = []
+para i en rango(largo(e.piezas)):
+    agregar(pieza_h, l3_por_id(e.pieza_id[i]))
+    agregar(pieza_v, -1)
+luz_h: lista[entero] = []
+luz_v: lista[entero] = []
+para i en rango(largo(e.luces)):
+    agregar(luz_h, l3_por_id(e.luz_id[i]))
+    agregar(luz_v, -1)
+sol_h = l3_por_id(e.sol_id)
+sol_v = -1
+entorno_h = l3_por_id(e.entorno_id)
+entorno_v = -1
+jugador_h = 0
+si e.jugador >= 0:
+    jugador_h = pieza_h[e.jugador]
+    jugador3 = jugador_h
+# Los demás personajes (los que mueven sus scripts) los mueve aquí el mismo solucionador que al jugador.
+personajes_npc: lista[entero] = []
+para h_npc en l3_todos():
+    si logica.tipo[h_npc] == "Personaje3D" y h_npc != jugador_h:
+        agregar(personajes_npc, h_npc)
+personajes3_externos = verdadero
+texto_logica = ""
+final_mostrado = falso
+
+s = bufer(64)
+
+# La ventana (WNDCLASSEXW, con la función de ventana en Rau), con el área de dibujo de ANCHO × ALTO.
+# shortcut: el título (desde el byte 160) cabe hasta unos 1900 caracteres; cortarlo si un script pone textos más largos.
+w = bufer(4096)
+poner_texto_ancho(w, 96, "FalconNativoRTX")
+poner_titulo(w, titulo)
+modulo = GetModuleHandleW(0)
+poner_i32(w, 0, 80)
+poner_i32(w, 4, 3)
+poner_i64(w, 8, retrollamada(ventana_proc))
+poner_i64(w, 24, modulo)
+poner_i64(w, 40, LoadCursorW(0, IDC_ARROW))
+poner_i64(w, 64, direccion(w, 96))
+RegisterClassExW(direccion(w, 0))
+poner_i32(w, 608, ANCHO)
+poner_i32(w, 612, ALTO)
+# A pantalla completa: una ventana sin bordes (WS_POPUP | WS_VISIBLE) que la tapa entera.
+estilo = WS_OVERLAPPEDWINDOW_VISIBLE
+ventana_x = 60
+ventana_y = 40
+si pantalla_completa:
+    estilo = 2415919104
+    ventana_x = 0
+    ventana_y = 0
+AdjustWindowRectEx(direccion(w, 600), estilo, falso, 0)
+ventana = CreateWindowExW(0, direccion(w, 96), direccion(w, 160), estilo, ventana_x, ventana_y, leer_i32(w, 608) - leer_i32(w, 600), leer_i32(w, 612) - leer_i32(w, 604), 0, 0, modulo, 0)
+
+# Instancia de Vulkan 1.3 (VkApplicationInfo y VkInstanceCreateInfo), con las extensiones para dibujar en una ventana.
+app = bufer(48)
+poner_i64(app, 16, texto_c("Falcon nativo RTX"))
+poner_i64(app, 32, texto_c("Falcon Engine (Rau)"))
+poner_i32(app, 44, 4206592)
+ext_inst = bufer(16)
+poner_i64(ext_inst, 0, texto_c("VK_KHR_surface"))
+poner_i64(ext_inst, 8, texto_c("VK_KHR_win32_surface"))
+crear_inst = bufer(64)
+poner_i32(crear_inst, 0, 1)
+poner_i64(crear_inst, 24, direccion(app, 0))
+poner_i32(crear_inst, 48, 2)
+poner_i64(crear_inst, 56, direccion(ext_inst, 0))
+bien(vkCreateInstance(direccion(crear_inst, 0), 0, direccion(s, 0)), "vkCreateInstance")
+instancia = leer_i64(s, 0)
+# VkWin32SurfaceCreateInfoKHR
+crear_sup = bufer(40)
+poner_i32(crear_sup, 0, 1000009000)
+poner_i64(crear_sup, 24, modulo)
+poner_i64(crear_sup, 32, ventana)
+bien(vkCreateWin32SurfaceKHR(instancia, direccion(crear_sup, 0), 0, direccion(s, 0)), "vkCreateWin32SurfaceKHR")
+superficie = leer_i64(s, 0)
+
+# La gráfica: la primera dedicada (tipo 2); si no hay, la primera que haya.
+cuenta = bufer(4)
+vkEnumeratePhysicalDevices(instancia, direccion(cuenta, 0), 0)
+fisicos = bufer(8 * maximo(leer_i32(cuenta, 0), 1))
+vkEnumeratePhysicalDevices(instancia, direccion(cuenta, 0), direccion(fisicos, 0))
+props = bufer(824)
+fisico = 0
+para i en rango(leer_i32(cuenta, 0)):
+    vkGetPhysicalDeviceProperties(leer_i64(fisicos, 8 * i), direccion(props, 0))
+    si fisico == 0 o leer_i32(props, 16) == 2:
+        fisico = leer_i64(fisicos, 8 * i)
+vkGetPhysicalDeviceProperties(fisico, direccion(props, 0))
+nombre_gpu = texto_de_c(direccion(props, 20))
+imprimir("Gráfica:", nombre_gpu)
+
+# Una familia de colas que haga cómputo (bit 2) y pueda presentar en la ventana.
+vkGetPhysicalDeviceQueueFamilyProperties(fisico, direccion(cuenta, 0), 0)
+familias = bufer(24 * maximo(leer_i32(cuenta, 0), 1))
+vkGetPhysicalDeviceQueueFamilyProperties(fisico, direccion(cuenta, 0), direccion(familias, 0))
+familia = -1
+para i en rango(leer_i32(cuenta, 0)):
+    vkGetPhysicalDeviceSurfaceSupportKHR(fisico, i, superficie, direccion(s, 0))
+    si familia < 0 y leer_i32(familias, 24 * i) // 2 % 2 == 1 y leer_i32(s, 0) != 0:
+        familia = i
+
+# El dispositivo, con las extensiones y las funciones de trazado de rayos encendidas.
+extensiones = bufer(32)
+poner_i64(extensiones, 0, texto_c("VK_KHR_acceleration_structure"))
+poner_i64(extensiones, 8, texto_c("VK_KHR_ray_query"))
+poner_i64(extensiones, 16, texto_c("VK_KHR_deferred_host_operations"))
+poner_i64(extensiones, 24, texto_c("VK_KHR_swapchain"))
+# VkPhysicalDeviceRayQueryFeaturesKHR → VkPhysicalDeviceAccelerationStructureFeaturesKHR → VkPhysicalDeviceBufferDeviceAddressFeatures
+f_rayos = bufer(24)
+poner_i32(f_rayos, 0, 1000348013)
+poner_i32(f_rayos, 16, 1)
+f_ea = bufer(40)
+poner_i32(f_ea, 0, 1000150013)
+poner_i64(f_ea, 8, direccion(f_rayos, 0))
+poner_i32(f_ea, 16, 1)
+f_dir = bufer(32)
+poner_i32(f_dir, 0, 1000257000)
+poner_i64(f_dir, 8, direccion(f_ea, 0))
+poner_i32(f_dir, 16, 1)
+# VkDeviceQueueCreateInfo
+prioridad = bufer(4)
+poner_f32(prioridad, 0, 1.0)
+colas = bufer(40)
+poner_i32(colas, 0, 2)
+poner_i32(colas, 20, familia)
+poner_i32(colas, 24, 1)
+poner_i64(colas, 32, direccion(prioridad, 0))
+# VkDeviceCreateInfo
+crear_disp = bufer(72)
+poner_i32(crear_disp, 0, 3)
+poner_i64(crear_disp, 8, direccion(f_dir, 0))
+poner_i32(crear_disp, 20, 1)
+poner_i64(crear_disp, 24, direccion(colas, 0))
+poner_i32(crear_disp, 48, 4)
+poner_i64(crear_disp, 56, direccion(extensiones, 0))
+bien(vkCreateDevice(fisico, direccion(crear_disp, 0), 0, direccion(s, 0)), "vkCreateDevice (¿la gráfica tiene trazado de rayos?)")
+si fallos != 0:
+    salir(1)
+dispositivo = leer_i64(s, 0)
+vkGetDeviceQueue(dispositivo, familia, 0, direccion(s, 0))
+cola = leer_i64(s, 0)
+
+# Las órdenes: VkCommandPoolCreateInfo (se pueden reutilizar) y VkCommandBufferAllocateInfo.
+reserva_ordenes = bufer(24)
+poner_i32(reserva_ordenes, 0, 39)
+poner_i32(reserva_ordenes, 16, 2)
+poner_i32(reserva_ordenes, 20, familia)
+bien(vkCreateCommandPool(dispositivo, direccion(reserva_ordenes, 0), 0, direccion(s, 0)), "vkCreateCommandPool")
+pide_ordenes = bufer(32)
+poner_i32(pide_ordenes, 0, 40)
+poner_i64(pide_ordenes, 16, leer_i64(s, 0))
+poner_i32(pide_ordenes, 28, 1)
+bien(vkAllocateCommandBuffers(dispositivo, direccion(pide_ordenes, 0), direccion(s, 0)), "vkAllocateCommandBuffers")
+g = Gpu(fisico, dispositivo, cola, leer_i64(s, 0))
+
+# Los triángulos de todas las formas, seguidos, en un búfer que la GPU lee al construir y el shader al sombrear.
+n_formas = 6 + largo(e.alturas) + largo(e.modelo_tris)
+mallas: lista[lista[decimal]] = []
+primero: lista[entero] = []
+total = 0
+para f en rango(n_formas):
+    agregar(mallas, malla_de_forma(e, f))
+    agregar(primero, total)
+    total += largo(mallas[f]) // 3
+vertices = crear_bufer_vk(dispositivo, fisico, 12 * total, USO_ENTRADA_EA + USO_DIRECCION + USO_ALMACEN)
+para f en rango(n_formas):
+    para i en rango(largo(mallas[f])):
+        poner_f32(vertices.datos, 12 * primero[f] + 4 * i, mallas[f][i])
+
+# Una BLAS por forma: VkAccelerationStructureGeometryKHR con triángulos (R32G32B32_SFLOAT, sin índices), opaca.
+pide_dir = bufer(24)
+poner_i32(pide_dir, 0, 1000150002)
+direccion_ea = funcion_vk(g, "vkGetAccelerationStructureDeviceAddressKHR")
+blas: lista[entero] = []
+para f en rango(n_formas):
+    geo = bufer(96)
+    poner_i32(geo, 0, 1000150006)
+    poner_i32(geo, 24, 1000150005)
+    poner_i32(geo, 40, 106)
+    poner_i64(geo, 48, vertices.direccion_gpu + 12 * primero[f])
+    poner_i64(geo, 56, 12)
+    poner_i32(geo, 64, largo(mallas[f]) // 3 - 1)
+    poner_i32(geo, 68, 1000165000)
+    poner_i32(geo, 88, 1)
+    poner_i64(pide_dir, 16, construir_ea(g, geo, 1, largo(mallas[f]) // 9).manejador)
+    agregar(blas, vk_direccion_ea(direccion_ea, dispositivo, direccion(pide_dir, 0)))
+
+# La TLAS: una instancia por pieza (VkAccelerationStructureInstanceKHR, 64 bytes), con su matriz y su número.
+n_piezas = largo(e.piezas)
+# Sitio para las piezas que creen los scripts (crear): instancias que no se trazan (máscara 0) hasta que se usan.
+# shortcut: 1024 de sobra; si se llenan, crear deja de dibujar las copias nuevas.
+capacidad = n_piezas + 1024
+instancias = crear_bufer_vk(dispositivo, fisico, 64 * capacidad, USO_ENTRADA_EA + USO_DIRECCION)
+# Las texturas, todas seguidas en un búfer (RGBA de 8 bits) que el shader lee (enlace 6): de cada una, dónde empieza y
+# su tamaño en píxeles.
+tex_inicio: lista[entero] = []
+tex_ancho: lista[entero] = []
+tex_alto: lista[entero] = []
+imagenes: lista[Imagen] = []
+total_texeles = 0
+para ruta_tex en e.texturas:
+    im = leer_imagen(proyecto + "/" + ruta_tex, 1024)
+    si im.ancho == 0:
+        imprimir("{ruta_tex}: no se puede leer la imagen")
+    agregar(imagenes, im)
+    agregar(tex_inicio, total_texeles)
+    agregar(tex_ancho, im.ancho)
+    agregar(tex_alto, im.alto)
+    total_texeles += im.ancho * im.alto
+texeles = crear_bufer_vk(dispositivo, fisico, 4 * maximo(total_texeles, 1), USO_ALMACEN)
+para t_i en rango(largo(imagenes)):
+    para k en rango(tex_ancho[t_i] * tex_alto[t_i]):
+        poner_i32(texeles.datos, 4 * (tex_inicio[t_i] + k), leer_i32(imagenes[t_i].pixeles, 4 * k))
+    soltar_bufer(imagenes[t_i].pixeles)
+# Lo que el shader sabe de cada pieza: color y rugosidad, emisión y metal, su forma y su textura (64 bytes).
+datos_piezas = crear_bufer_vk(dispositivo, fisico, 64 * capacidad, USO_ALMACEN)
+triangulos = 0
+para i en rango(n_piezas):
+    p = e.piezas[i]
+    para k en rango(12):
+        poner_f32(instancias.datos, 64 * i + 4 * k, p.m[k])
+    # Su número en los 24 bits bajos y la máscara 0xFF en el byte alto; sin descartar caras.
+    # Lo oculto no se traza: máscara 0.
+    poner_i32(instancias.datos, 64 * i + 48, i)
+    # En primera persona el cuerpo del jugador no se traza (la cámara está dentro).
+    si e.pieza_visible[i] y no (i == e.jugador y e.jugador_primera):
+        poner_i32(instancias.datos, 64 * i + 48, i + 4278190080)
+    poner_i32(instancias.datos, 64 * i + 52, 16777216)
+    poner_i64(instancias.datos, 64 * i + 56, blas[p.forma])
+    normal = normal_de_forma(e, p.forma)
+    fila = [p.color[0], p.color[1], p.color[2], p.rugosidad, p.emision[0], p.emision[1], p.emision[2], p.metal, normal[0], normal[1], normal[2], decimal(primero[p.forma]), -1.0, 0.0, 0.0, e.pieza_tam[i]]
+    t_i = e.pieza_textura[i]
+    si t_i >= 0 y tex_ancho[t_i] > 0:
+        fila[12] = decimal(tex_inicio[t_i])
+        fila[13] = decimal(tex_ancho[t_i])
+        fila[14] = decimal(tex_alto[t_i])
+    para k en rango(16):
+        poner_f32(datos_piezas.datos, 64 * i + 4 * k, fila[k])
+    triangulos += largo(mallas[p.forma]) // 9
+# Los huecos: matriz identidad, sin trazar, con una forma cualquiera (la TLAS los necesita válidos).
+para i en rango(n_piezas, capacidad):
+    para k en rango(12):
+        poner_f32(instancias.datos, 64 * i + 4 * k, identidad()[k])
+    poner_i32(instancias.datos, 64 * i + 48, i)
+    poner_i32(instancias.datos, 64 * i + 52, 16777216)
+    poner_i64(instancias.datos, 64 * i + 56, blas[0])
+geo_inst = bufer(96)
+poner_i32(geo_inst, 0, 1000150006)
+poner_i32(geo_inst, 16, 2)
+poner_i32(geo_inst, 24, 1000150004)
+poner_i64(geo_inst, 48, instancias.direccion_gpu)
+poner_i32(geo_inst, 88, 1)
+ea_escena = construir_ea(g, geo_inst, 0, capacidad)
+tlas = ea_escena.manejador
+rehacer_ea = funcion_vk(g, "vkCmdBuildAccelerationStructuresKHR")
+# VkMemoryBarrier: lo que se rehace de la escena en un fotograma tiene que estar antes de que el shader la lea.
+tras_rehacer = bufer(24)
+poner_i32(tras_rehacer, 0, 46)
+poner_i32(tras_rehacer, 16, 4194304)
+poner_i32(tras_rehacer, 20, 2097152)
+
+# La física. Los cuerpos rígidos: lo que choca sin moverse (masa 0) y lo empujable (con su peso).
+fis = Rigidos3D()
+cuerpos: lista[entero] = []
+escalas: lista[lista[decimal]] = []
+para i en e.solidas:
+    cuerpo_de(fis, e.piezas[i], 0.0)
+# Los modelos .glb chocan con su caja, que no se dibuja.
+para m_caja en e.cajas_solidas:
+    cuerpo_de(fis, Pieza(F_CUBO, m_caja, [0.0, 0.0, 0.0], 1.0, 0.0, [0.0, 0.0, 0.0]), 0.0)
+para k en rango(largo(e.empujables)):
+    agregar(cuerpos, cuerpo_de(fis, e.piezas[e.empujables[k]], e.pesos[k]))
+    agregar(escalas, escalas_de(e.piezas[e.empujables[k]].m))
+# El coche vive en el mismo mundo que los cuerpos rígidos (con la gravedad de la calle, que es para la que están
+# pensados sus muelles). Sin --coche se crea en un mundo aparte, vacío, y no se usa.
+mundo_coche = Rigidos3D()
+si con_coche:
+    mundo_coche = fis
+    fis.gravedad = -9.81
+coche = Vehiculo3D(mundo_coche, coche_inicio[0], coche_inicio[1], coche_inicio[2], 1200.0)
+vuelta_rueda = [0.0, 0.0, 0.0, 0.0]
+# El jugador se mueve con el solucionador del motor, que trabaja con cajas rectas: las de lo que no se mueve se
+# cargan una vez.
+sol = Solucionador3D()
+mov = ControladorMovimiento3D()
+sol.empezar()
+para i en e.solidas:
+    m = e.piezas[i].m
+    medias = [0.0, 0.0, 0.0]
+    para f en rango(3):
+        medias[f] = (abs(m[4 * f]) + abs(m[4 * f + 2])) / 2
+        si e.piezas[i].forma != F_PLANO:
+            medias[f] += abs(m[4 * f + 1]) / 2
+    sol.caja(m[3] - medias[0], m[7] - medias[1], m[11] - medias[2], m[3] + medias[0], m[7] + medias[1], m[11] + medias[2], i, falso, falso)
+    # Las mismas cajas tapan la vista de los personajes del script (ve_a).
+    agregar_caja_vision(m[3] - medias[0], m[7] - medias[1], m[11] - medias[2], m[3] + medias[0], m[7] + medias[1], m[11] + medias[2])
+para m_caja en e.cajas_solidas:
+    medias = [0.0, 0.0, 0.0]
+    para f en rango(3):
+        medias[f] = (abs(m_caja[4 * f]) + abs(m_caja[4 * f + 1]) + abs(m_caja[4 * f + 2])) / 2
+    sol.caja(m_caja[3] - medias[0], m_caja[7] - medias[1], m_caja[11] - medias[2], m_caja[3] + medias[0], m_caja[7] + medias[1], m_caja[11] + medias[2], -1, falso, falso)
+    agregar_caja_vision(m_caja[3] - medias[0], m_caja[7] - medias[1], m_caja[11] - medias[2], m_caja[3] + medias[0], m_caja[7] + medias[1], m_caja[11] + medias[2])
+sol.preparar()
+jp = [0.0, 0.0, 0.0]
+si e.jugador >= 0:
+    jp = e.jugador_pos
+jugador_inicio = [jp[0], jp[1], jp[2]]
+jvx = 0.0
+jvz = 0.0
+jvy = 0.0
+coyote = 0.0
+recordado = 0.0
+saltando = falso
+en_suelo = verdadero
+emp_x = 0.0
+emp_z = 0.0
+salto_antes = falso
+raton_atrapado = falso
+# Para el ratón: dos POINT y dos RECT (no en `w`, donde va el título, que puede ser largo).
+raton_bufer = bufer(64)
+recrear_cadena = falso
+boton_antes = falso
+
+# Las luces (32 bytes cada una): posición y alcance, color y radio.
+n_luces = minimo(largo(e.luces), 32)
+datos_luces = crear_bufer_vk(dispositivo, fisico, 32 * maximo(n_luces, 1), USO_ALMACEN)
+# El texto en pantalla (los nodos Etiqueta), que el shader pone encima: ver rotulos.rau.
+capa_rotulos = crear_bufer_vk(dispositivo, fisico, 4 * ANCHO * ALTO, USO_ALMACEN)
+rotulos = rotulos_nuevos(ANCHO, ALTO, capa_rotulos.datos, escala_ui)
+actualizar_rotulos(rotulos)
+para i en rango(n_luces):
+    l = e.luces[i]
+    fila = [l.pos[0], l.pos[1], l.pos[2], l.alcance, l.color[0], l.color[1], l.color[2], l.radio]
+    para k en rango(8):
+        poner_f32(datos_luces.datos, 32 * i + 4 * k, fila[k])
+
+# La imagen que escribe el shader (VkImageCreateInfo: RGBA de 8 bits, para escribir y para copiar de ella).
+crear_imagen = bufer(88)
+poner_i32(crear_imagen, 0, 14)
+poner_i32(crear_imagen, 20, 1)
+poner_i32(crear_imagen, 24, 37)
+poner_i32(crear_imagen, 28, ANCHO)
+poner_i32(crear_imagen, 32, ALTO)
+poner_i32(crear_imagen, 36, 1)
+poner_i32(crear_imagen, 40, 1)
+poner_i32(crear_imagen, 44, 1)
+poner_i32(crear_imagen, 48, 1)
+poner_i32(crear_imagen, 56, 9)
+bien(vkCreateImage(dispositivo, direccion(crear_imagen, 0), 0, direccion(s, 0)), "vkCreateImage")
+imagen = leer_i64(s, 0)
+req = bufer(24)
+vkGetImageMemoryRequirements(dispositivo, imagen, direccion(req, 0))
+reserva = bufer(32)
+poner_i32(reserva, 0, 5)
+poner_i64(reserva, 16, leer_i64(req, 0))
+poner_i32(reserva, 24, tipo_de_memoria(fisico, leer_i32(req, 16), falso))
+bien(vkAllocateMemory(dispositivo, direccion(reserva, 0), 0, direccion(s, 0)), "vkAllocateMemory (imagen)")
+bien(vkBindImageMemory(dispositivo, imagen, leer_i64(s, 0), 0), "vkBindImageMemory")
+# VkImageViewCreateInfo
+crear_vista = bufer(80)
+poner_i32(crear_vista, 0, 15)
+poner_i64(crear_vista, 24, imagen)
+poner_i32(crear_vista, 32, 1)
+poner_i32(crear_vista, 36, 37)
+poner_i32(crear_vista, 56, 1)
+poner_i32(crear_vista, 64, 1)
+poner_i32(crear_vista, 72, 1)
+bien(vkCreateImageView(dispositivo, direccion(crear_vista, 0), 0, direccion(s, 0)), "vkCreateImageView")
+vista = leer_i64(s, 0)
+# Para guardar una captura: la imagen se copia a un búfer que el programa puede leer.
+copia = crear_bufer_vk(dispositivo, fisico, 4 * ANCHO * ALTO, USO_DESTINO)
+
+# Los descriptores del shader: 0 la escena, 1 la imagen, 2 los vértices, 3 las piezas, 4 las luces, 5 los rótulos y
+# 6 las texturas.
+tipos_desc = [DESC_EA, DESC_IMAGEN, DESC_ALMACEN, DESC_ALMACEN, DESC_ALMACEN, DESC_ALMACEN, DESC_ALMACEN]
+enlaces = bufer(24 * 7)
+para i en rango(7):
+    poner_i32(enlaces, 24 * i, i)
+    poner_i32(enlaces, 24 * i + 4, tipos_desc[i])
+    poner_i32(enlaces, 24 * i + 8, 1)
+    poner_i32(enlaces, 24 * i + 12, ETAPA_COMPUTO)
+crear_disposicion = bufer(32)
+poner_i32(crear_disposicion, 0, 32)
+poner_i32(crear_disposicion, 20, 7)
+poner_i64(crear_disposicion, 24, direccion(enlaces, 0))
+bien(vkCreateDescriptorSetLayout(dispositivo, direccion(crear_disposicion, 0), 0, direccion(s, 0)), "vkCreateDescriptorSetLayout")
+disposicion_conjunto = leer_i64(s, 0)
+# VkPipelineLayoutCreateInfo, con 128 bytes de constantes (cámara, sol y cielo) para el shader.
+constantes = bufer(12)
+poner_i32(constantes, 0, ETAPA_COMPUTO)
+poner_i32(constantes, 8, 128)
+crear_dt = bufer(48 + 8)
+poner_i64(crear_dt, 48, disposicion_conjunto)
+poner_i32(crear_dt, 0, 30)
+poner_i32(crear_dt, 20, 1)
+poner_i64(crear_dt, 24, direccion(crear_dt, 48))
+poner_i32(crear_dt, 32, 1)
+poner_i64(crear_dt, 40, direccion(constantes, 0))
+bien(vkCreatePipelineLayout(dispositivo, direccion(crear_dt, 0), 0, direccion(s, 0)), "vkCreatePipelineLayout")
+disposicion = leer_i64(s, 0)
+
+# El shader (SPIR-V, generado desde rayos.comp) y la tubería de cómputo.
+palabras = rayos_spv.codigo()
+spv = bufer(4 * largo(palabras))
+para i en rango(largo(palabras)):
+    poner_i32(spv, 4 * i, palabras[i])
+crear_modulo = bufer(40)
+poner_i32(crear_modulo, 0, 16)
+poner_i64(crear_modulo, 24, spv.largo)
+poner_i64(crear_modulo, 32, direccion(spv, 0))
+bien(vkCreateShaderModule(dispositivo, direccion(crear_modulo, 0), 0, direccion(s, 0)), "vkCreateShaderModule")
+# VkComputePipelineCreateInfo, con su VkPipelineShaderStageCreateInfo dentro (en 24).
+crear_tuberia = bufer(96)
+poner_i32(crear_tuberia, 0, 29)
+poner_i32(crear_tuberia, 24, 18)
+poner_i32(crear_tuberia, 44, ETAPA_COMPUTO)
+poner_i64(crear_tuberia, 48, leer_i64(s, 0))
+poner_i64(crear_tuberia, 56, texto_c("main"))
+poner_i64(crear_tuberia, 72, disposicion)
+bien(vkCreateComputePipelines(dispositivo, 0, 1, direccion(crear_tuberia, 0), 0, direccion(s, 0)), "vkCreateComputePipelines")
+tuberia = leer_i64(s, 0)
+
+# El conjunto de descriptores: VkDescriptorPoolCreateInfo, VkDescriptorSetAllocateInfo y siete VkWriteDescriptorSet.
+tamanos_reserva = bufer(24)
+poner_i32(tamanos_reserva, 0, DESC_EA)
+poner_i32(tamanos_reserva, 4, 1)
+poner_i32(tamanos_reserva, 8, DESC_IMAGEN)
+poner_i32(tamanos_reserva, 12, 1)
+poner_i32(tamanos_reserva, 16, DESC_ALMACEN)
+poner_i32(tamanos_reserva, 20, 5)
+crear_reserva = bufer(40)
+poner_i32(crear_reserva, 0, 33)
+poner_i32(crear_reserva, 20, 1)
+poner_i32(crear_reserva, 24, 3)
+poner_i64(crear_reserva, 32, direccion(tamanos_reserva, 0))
+bien(vkCreateDescriptorPool(dispositivo, direccion(crear_reserva, 0), 0, direccion(s, 0)), "vkCreateDescriptorPool")
+pide_conjunto = bufer(40 + 8)
+poner_i64(pide_conjunto, 40, disposicion_conjunto)
+poner_i32(pide_conjunto, 0, 34)
+poner_i64(pide_conjunto, 16, leer_i64(s, 0))
+poner_i32(pide_conjunto, 24, 1)
+poner_i64(pide_conjunto, 32, direccion(pide_conjunto, 40))
+conjunto = bufer(8)
+bien(vkAllocateDescriptorSets(dispositivo, direccion(pide_conjunto, 0), direccion(conjunto, 0)), "vkAllocateDescriptorSets")
+# La escena va en una estructura aparte, colgada de su escritura (VkWriteDescriptorSetAccelerationStructureKHR).
+desc_escena = bufer(32 + 8)
+poner_i64(desc_escena, 32, tlas)
+poner_i32(desc_escena, 0, 1000150007)
+poner_i32(desc_escena, 16, 1)
+poner_i64(desc_escena, 24, direccion(desc_escena, 32))
+# VkDescriptorImageInfo de la imagen (disposición GENERAL) y VkDescriptorBufferInfo de los cinco búferes, enteros.
+desc_imagen = bufer(24)
+poner_i64(desc_imagen, 8, vista)
+poner_i32(desc_imagen, 16, 1)
+desc_bufers = bufer(120)
+poner_i64(desc_bufers, 0, vertices.manejador)
+poner_i64(desc_bufers, 16, -1)
+poner_i64(desc_bufers, 24, datos_piezas.manejador)
+poner_i64(desc_bufers, 40, -1)
+poner_i64(desc_bufers, 48, datos_luces.manejador)
+poner_i64(desc_bufers, 64, -1)
+poner_i64(desc_bufers, 72, capa_rotulos.manejador)
+poner_i64(desc_bufers, 88, -1)
+poner_i64(desc_bufers, 96, texeles.manejador)
+poner_i64(desc_bufers, 112, -1)
+escrituras = bufer(64 * 7)
+para i en rango(7):
+    poner_i32(escrituras, 64 * i, 35)
+    poner_i64(escrituras, 64 * i + 16, leer_i64(conjunto, 0))
+    poner_i32(escrituras, 64 * i + 24, i)
+    poner_i32(escrituras, 64 * i + 32, 1)
+    poner_i32(escrituras, 64 * i + 36, tipos_desc[i])
+    si i >= 2:
+        poner_i64(escrituras, 64 * i + 48, direccion(desc_bufers, 24 * (i - 2)))
+poner_i64(escrituras, 8, direccion(desc_escena, 0))
+poner_i64(escrituras, 64 + 40, direccion(desc_imagen, 0))
+vkUpdateDescriptorSets(dispositivo, 7, direccion(escrituras, 0), 0, 0)
+
+# ---------- FSR 1 (AMD) ----------
+# Con FSR, el trazado va a `interna` (de la que se usa solo la parte de la resolución interna), EASU la escala a
+# `escalada` y RCAS la afila a `imagen`, con los rótulos encima. Las dos imágenes son del tamaño de la ventana, así
+# la calidad puede cambiar en cualquier fotograma sin rehacer nada.
+interna = imagen_almacen(dispositivo, fisico, ANCHO, ALTO)
+escalada = imagen_almacen(dispositivo, fisico, ANCHO, ALTO)
+# Sus descriptores: 0 la imagen de entrada, 1 la de salida y 2 los rótulos; con 32 bytes de constantes.
+tipos_fsr = [DESC_IMAGEN, DESC_IMAGEN, DESC_ALMACEN]
+enlaces_fsr = bufer(24 * 3)
+para i en rango(3):
+    poner_i32(enlaces_fsr, 24 * i, i)
+    poner_i32(enlaces_fsr, 24 * i + 4, tipos_fsr[i])
+    poner_i32(enlaces_fsr, 24 * i + 8, 1)
+    poner_i32(enlaces_fsr, 24 * i + 12, ETAPA_COMPUTO)
+crear_disposicion_fsr = bufer(32)
+poner_i32(crear_disposicion_fsr, 0, 32)
+poner_i32(crear_disposicion_fsr, 20, 3)
+poner_i64(crear_disposicion_fsr, 24, direccion(enlaces_fsr, 0))
+bien(vkCreateDescriptorSetLayout(dispositivo, direccion(crear_disposicion_fsr, 0), 0, direccion(s, 0)), "vkCreateDescriptorSetLayout (FSR)")
+disposicion_conjunto_fsr = leer_i64(s, 0)
+constantes_fsr = bufer(12)
+poner_i32(constantes_fsr, 0, ETAPA_COMPUTO)
+poner_i32(constantes_fsr, 8, 32)
+crear_dt_fsr = bufer(48 + 8)
+poner_i64(crear_dt_fsr, 48, disposicion_conjunto_fsr)
+poner_i32(crear_dt_fsr, 0, 30)
+poner_i32(crear_dt_fsr, 20, 1)
+poner_i64(crear_dt_fsr, 24, direccion(crear_dt_fsr, 48))
+poner_i32(crear_dt_fsr, 32, 1)
+poner_i64(crear_dt_fsr, 40, direccion(constantes_fsr, 0))
+bien(vkCreatePipelineLayout(dispositivo, direccion(crear_dt_fsr, 0), 0, direccion(s, 0)), "vkCreatePipelineLayout (FSR)")
+disposicion_fsr = leer_i64(s, 0)
+tuberia_easu = tuberia_de(dispositivo, fsr_spv.easu(), disposicion_fsr)
+tuberia_rcas = tuberia_de(dispositivo, fsr_spv.rcas(), disposicion_fsr)
+# Tres conjuntos más: el del trazado que escribe en `interna`, el de EASU y el de RCAS.
+tamanos_fsr = bufer(24)
+poner_i32(tamanos_fsr, 0, DESC_EA)
+poner_i32(tamanos_fsr, 4, 1)
+poner_i32(tamanos_fsr, 8, DESC_IMAGEN)
+poner_i32(tamanos_fsr, 12, 5)
+poner_i32(tamanos_fsr, 16, DESC_ALMACEN)
+poner_i32(tamanos_fsr, 20, 7)
+crear_reserva_fsr = bufer(40)
+poner_i32(crear_reserva_fsr, 0, 33)
+poner_i32(crear_reserva_fsr, 20, 3)
+poner_i32(crear_reserva_fsr, 24, 3)
+poner_i64(crear_reserva_fsr, 32, direccion(tamanos_fsr, 0))
+bien(vkCreateDescriptorPool(dispositivo, direccion(crear_reserva_fsr, 0), 0, direccion(s, 0)), "vkCreateDescriptorPool (FSR)")
+reserva_fsr = leer_i64(s, 0)
+pide_fsr = bufer(64)
+poner_i32(pide_fsr, 0, 34)
+poner_i64(pide_fsr, 16, reserva_fsr)
+poner_i32(pide_fsr, 24, 3)
+poner_i64(pide_fsr, 32, direccion(pide_fsr, 40))
+poner_i64(pide_fsr, 40, disposicion_conjunto)
+poner_i64(pide_fsr, 48, disposicion_conjunto_fsr)
+poner_i64(pide_fsr, 56, disposicion_conjunto_fsr)
+conjuntos_fsr = bufer(24)
+bien(vkAllocateDescriptorSets(dispositivo, direccion(pide_fsr, 0), direccion(conjuntos_fsr, 0)), "vkAllocateDescriptorSets (FSR)")
+# El del trazado: lo mismo que el otro, con `interna` en vez de `imagen`.
+desc_interna = bufer(24)
+poner_i64(desc_interna, 8, interna[1])
+poner_i32(desc_interna, 16, 1)
+para i en rango(7):
+    poner_i64(escrituras, 64 * i + 16, leer_i64(conjuntos_fsr, 0))
+poner_i64(escrituras, 64 + 40, direccion(desc_interna, 0))
+vkUpdateDescriptorSets(dispositivo, 7, direccion(escrituras, 0), 0, 0)
+# EASU lee `interna` y escribe `escalada`; RCAS lee `escalada` y escribe `imagen` (los dos ven los rótulos).
+vistas_fsr = [[interna[1], escalada[1]], [escalada[1], vista]]
+para k en rango(2):
+    dimg = bufer(48)
+    poner_i64(dimg, 8, vistas_fsr[k][0])
+    poner_i32(dimg, 16, 1)
+    poner_i64(dimg, 32, vistas_fsr[k][1])
+    poner_i32(dimg, 40, 1)
+    dbuf = bufer(24)
+    poner_i64(dbuf, 0, capa_rotulos.manejador)
+    poner_i64(dbuf, 16, -1)
+    esc_fsr = bufer(64 * 3)
+    para i en rango(3):
+        poner_i32(esc_fsr, 64 * i, 35)
+        poner_i64(esc_fsr, 64 * i + 16, leer_i64(conjuntos_fsr, 8 + 8 * k))
+        poner_i32(esc_fsr, 64 * i + 24, i)
+        poner_i32(esc_fsr, 64 * i + 32, 1)
+        poner_i32(esc_fsr, 64 * i + 36, tipos_fsr[i])
+    poner_i64(esc_fsr, 40, direccion(dimg, 0))
+    poner_i64(esc_fsr, 64 + 40, direccion(dimg, 24))
+    poner_i64(esc_fsr, 128 + 48, direccion(dbuf, 0))
+    vkUpdateDescriptorSets(dispositivo, 3, direccion(esc_fsr, 0), 0, 0)
+datos_fsr = bufer(32)
+
+# La cadena de intercambio (VkSwapchainCreateInfoKHR): imágenes de la ventana a las que se copia la del shader.
+caps = bufer(52)
+bien(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(fisico, superficie, direccion(caps, 0)), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")
+ancho_v = leer_i32(caps, 8)
+alto_v = leer_i32(caps, 12)
+si ancho_v <= 0 o alto_v <= 0:
+    ancho_v = ANCHO
+    alto_v = ALTO
+# El formato: BGRA de 8 bits sin curva (44) si lo hay; si no, el primero.
+vkGetPhysicalDeviceSurfaceFormatsKHR(fisico, superficie, direccion(cuenta, 0), 0)
+formatos = bufer(8 * maximo(leer_i32(cuenta, 0), 1))
+vkGetPhysicalDeviceSurfaceFormatsKHR(fisico, superficie, direccion(cuenta, 0), direccion(formatos, 0))
+elegido = 0
+para i en rango(leer_i32(cuenta, 0)):
+    si leer_i32(formatos, 8 * i) == 44:
+        elegido = i
+# Cómo se presenta: con la pantalla (FIFO, 2) o, con --sin-vsync, en cuanto está (IMMEDIATE, 0; o MAILBOX, 1).
+modo = 2
+si no con_vsync:
+    vkGetPhysicalDeviceSurfacePresentModesKHR(fisico, superficie, direccion(cuenta, 0), 0)
+    modos = bufer(4 * maximo(leer_i32(cuenta, 0), 1))
+    vkGetPhysicalDeviceSurfacePresentModesKHR(fisico, superficie, direccion(cuenta, 0), direccion(modos, 0))
+    para i en rango(leer_i32(cuenta, 0)):
+        si leer_i32(modos, 4 * i) == 0 o (leer_i32(modos, 4 * i) == 1 y modo == 2):
+            modo = leer_i32(modos, 4 * i)
+n_imagenes = leer_i32(caps, 0) + 1
+si leer_i32(caps, 4) > 0:
+    n_imagenes = minimo(n_imagenes, leer_i32(caps, 4))
+crear_cadena = bufer(104)
+poner_i32(crear_cadena, 0, 1000001000)
+poner_i64(crear_cadena, 24, superficie)
+poner_i32(crear_cadena, 32, n_imagenes)
+poner_i32(crear_cadena, 36, leer_i32(formatos, 8 * elegido))
+poner_i32(crear_cadena, 40, leer_i32(formatos, 8 * elegido + 4))
+poner_i32(crear_cadena, 44, ancho_v)
+poner_i32(crear_cadena, 48, alto_v)
+poner_i32(crear_cadena, 52, 1)
+poner_i32(crear_cadena, 56, 18)
+poner_i32(crear_cadena, 80, leer_i32(caps, 40))
+poner_i32(crear_cadena, 84, 1)
+poner_i32(crear_cadena, 88, modo)
+poner_i32(crear_cadena, 92, 1)
+bien(vkCreateSwapchainKHR(dispositivo, direccion(crear_cadena, 0), 0, direccion(s, 0)), "vkCreateSwapchainKHR")
+cadena_vk = leer_i64(s, 0)
+vkGetSwapchainImagesKHR(dispositivo, cadena_vk, direccion(cuenta, 0), 0)
+imagenes_v = bufer(8 * maximo(leer_i32(cuenta, 0), 1))
+vkGetSwapchainImagesKHR(dispositivo, cadena_vk, direccion(cuenta, 0), direccion(imagenes_v, 0))
+# Dos semáforos: «hay imagen de la ventana» y «ya está pintada» (VkSemaphoreCreateInfo).
+crear_semaforo = bufer(24)
+poner_i32(crear_semaforo, 0, 9)
+bien(vkCreateSemaphore(dispositivo, direccion(crear_semaforo, 0), 0, direccion(s, 0)), "vkCreateSemaphore")
+hay_imagen = leer_i64(s, 0)
+bien(vkCreateSemaphore(dispositivo, direccion(crear_semaforo, 0), 0, direccion(s, 0)), "vkCreateSemaphore")
+pintada = leer_i64(s, 0)
+
+# Lo que se repite en cada fotograma, ya preparado.
+# VkSubmitInfo: espera a `hay_imagen` (en la etapa de copia, 4096) y avisa con `pintada`. En 72: los manejadores.
+envio = bufer(72 + 40)
+poner_i64(envio, 72, hay_imagen)
+poner_i32(envio, 80, 4096)
+poner_i64(envio, 88, g.ordenes)
+poner_i64(envio, 96, pintada)
+poner_i32(envio, 0, 4)
+poner_i32(envio, 16, 1)
+poner_i64(envio, 24, direccion(envio, 72))
+poner_i64(envio, 32, direccion(envio, 80))
+poner_i32(envio, 40, 1)
+poner_i64(envio, 48, direccion(envio, 88))
+poner_i32(envio, 56, 1)
+poner_i64(envio, 64, direccion(envio, 96))
+# VkPresentInfoKHR. En 64: la cadena; en 72: el número de la imagen.
+presentar = bufer(64 + 16)
+poner_i64(presentar, 64, cadena_vk)
+poner_i32(presentar, 0, 1000001001)
+poner_i32(presentar, 16, 1)
+poner_i64(presentar, 24, direccion(envio, 96))
+poner_i32(presentar, 32, 1)
+poner_i64(presentar, 40, direccion(presentar, 64))
+poner_i64(presentar, 48, direccion(presentar, 72))
+# VkImageBlit: la imagen entera a la ventana entera.
+region = bufer(80)
+poner_i32(region, 0, 1)
+poner_i32(region, 12, 1)
+poner_i32(region, 28, ANCHO)
+poner_i32(region, 32, ALTO)
+poner_i32(region, 36, 1)
+poner_i32(region, 40, 1)
+poner_i32(region, 52, 1)
+poner_i32(region, 68, ancho_v)
+poner_i32(region, 72, alto_v)
+poner_i32(region, 76, 1)
+# VkBufferImageCopy, para la captura.
+a_bufer = bufer(56)
+poner_i32(a_bufer, 16, 1)
+poner_i32(a_bufer, 28, 1)
+poner_i32(a_bufer, 44, ANCHO)
+poner_i32(a_bufer, 48, ALTO)
+poner_i32(a_bufer, 52, 1)
+empezar = bufer(32)
+poner_i32(empezar, 0, 42)
+poner_i32(empezar, 16, 1)
+
+# La cámara: empieza donde la de la escena. Mira hacia su −Z.
+ojo = [e.camara[3], e.camara[7], e.camara[11]]
+giro = atan2(-e.camara[2], e.camara[10])
+inclinacion = asen(maximo(-1.0, minimo(1.0, -e.camara[6])))
+datos = bufer(128)
+tiempos = bufer(16)
+inicio = reloj(tiempos)
+anterior = inicio
+ultimo_titulo = inicio
+cuadros_titulo = 0
+fotogramas = 0
+pedido = falso
+t = 0.0
+mientras no cerrada y fallos == 0:
+    mientras PeekMessageW(direccion(w, 512), 0, 0, 0, 1):
+        TranslateMessage(direccion(w, 512))
+        DispatchMessageW(direccion(w, 512))
+    ahora_ = reloj(tiempos)
+    dt = minimo(ahora_ - anterior, 0.1)
+    anterior = ahora_
+    t = ahora_ - inicio
+    si segundos > 0.0 y t >= segundos y no pedido:
+        PostMessageW(ventana, WM_CLOSE, 0, 0)
+        pedido = verdadero
+    si cerrada:
+        romper
+    # Teclado y ratón (solo con la ventana delante). Un clic atrapa el ratón para mirar; Esc lo suelta.
+    delante_ = GetForegroundWindow() == ventana
+    # El mando (XInput, el primero conectado), solo con la ventana delante.
+    mando_ok = falso
+    mando_botones = 0
+    mando_lt = 0
+    mando_rt = 0
+    mando_ejes = [0.0, 0.0, 0.0, 0.0]
+    si delante_ y XInputGetState(0, direccion(xi, 0)) == 0:
+        mando_ok = verdadero
+        mando_botones = leer_u16(xi, 4)
+        mando_lt = leer_u8(xi, 6)
+        mando_rt = leer_u8(xi, 7)
+        para k en rango(4):
+            v_eje = leer_u16(xi, 8 + 2 * k)
+            si v_eje >= 32768:
+                v_eje -= 65536
+            mando_ejes[k] = decimal(v_eje) / 32767.0
+        # La Gamepad API tiene el «abajo» positivo en los ejes verticales; XInput, el «arriba».
+        mando_ejes[1] = -mando_ejes[1]
+        mando_ejes[3] = -mando_ejes[3]
+    # La interfaz del juego: el botón bajo el ratón se aclara, y un clic en él (o en algo de la interfaz con script) es
+    # suyo, no atrapa el ratón.
+    GetCursorPos(direccion(raton_bufer, 0))
+    ScreenToClient(ventana, direccion(raton_bufer, 0))
+    GetClientRect(ventana, direccion(raton_bufer, 16))
+    raton_img_x = decimal(leer_i32(raton_bufer, 0)) / decimal(maximo(leer_i32(raton_bufer, 24), 1)) * decimal(ANCHO)
+    raton_img_y = decimal(leer_i32(raton_bufer, 4)) / decimal(maximo(leer_i32(raton_bufer, 28), 1)) * decimal(ALTO)
+    bajo_raton = 0
+    si delante_ y no raton_atrapado:
+        bajo_raton = ui_bajo(rotulos, raton_img_x, raton_img_y, verdadero)
+    rotulos.hover = 0
+    si bajo_raton > 0 y logica.tipo[bajo_raton] == "Boton":
+        rotulos.hover = bajo_raton
+    boton_ahora = delante_ y pulsada(1)
+    si boton_ahora y no boton_antes y bajo_raton > 0 y logica.estado == 0:
+        l3_clic(bajo_raton)
+    boton_antes = boton_ahora
+    para k en rango(largo(clic_t)):
+        si t >= clic_t[k] y t - dt < clic_t[k] y logica.estado == 0:
+            h_clic = ui_bajo(rotulos, clic_x[k], clic_y[k], verdadero)
+            si h_clic > 0:
+                imprimir("clic: " + logica.nombre[h_clic])
+                l3_clic(h_clic)
+    si delante_ y pulsada(1) y no raton_atrapado y bajo_raton == 0:
+        raton_atrapado = verdadero
+        ShowCursor(falso)
+        GetWindowRect(ventana, direccion(w, 640))
+        SetCursorPos((leer_i32(w, 640) + leer_i32(w, 648)) // 2, (leer_i32(w, 644) + leer_i32(w, 652)) // 2)
+    sino si raton_atrapado y (pulsada(27) o no delante_):
+        raton_atrapado = falso
+        ShowCursor(verdadero)
+    sino si raton_atrapado:
+        GetWindowRect(ventana, direccion(w, 640))
+        cx = (leer_i32(w, 640) + leer_i32(w, 648)) // 2
+        cy = (leer_i32(w, 644) + leer_i32(w, 652)) // 2
+        GetCursorPos(direccion(w, 660))
+        giro += (leer_i32(w, 660) - cx) * 0.0025
+        inclinacion = maximo(-1.5, minimo(1.5, inclinacion - (leer_i32(w, 664) - cy) * 0.0025))
+        SetCursorPos(cx, cy)
+    si delante_:
+        si pulsada(37):
+            giro -= 1.6 * dt
+        si pulsada(39):
+            giro += 1.6 * dt
+        si pulsada(38):
+            inclinacion = minimo(1.5, inclinacion + 1.2 * dt)
+        si pulsada(40):
+            inclinacion = maximo(-1.5, inclinacion - 1.2 * dt)
+    si con_coche:
+        # Conducir: el teclado va a los mandos del coche y la cámara lo sigue por detrás.
+        cc = coche.chasis
+        coche.acelerador = 0.0
+        coche.freno = 0.0
+        coche.volante = 0.0
+        coche.freno_mano = 0.0
+        si delante_:
+            si pulsada(87):
+                coche.acelerador = 1.0
+            si pulsada(83):
+                # Frena; ya parado, da marcha atrás.
+                si coche.velocidad(fis) > 2.0:
+                    coche.freno = 1.0
+                sino:
+                    coche.acelerador = -0.6
+            si pulsada(68):
+                coche.volante = 1.0
+            si pulsada(65):
+                coche.volante = -1.0
+            si pulsada(32):
+                coche.freno_mano = 1.0
+        si piloto:
+            si t < 3.0:
+                coche.acelerador = 1.0
+            si t > 2.0:
+                coche.volante = 1.0
+        # Con velocidad el volante gira menos, como hace la dirección de un coche de verdad.
+        coche.volante = coche.volante / (1.0 + abs(coche.velocidad(fis)) / 60.0)
+        kc = 9 * cc
+        atras = [fis.r[kc + 2], 0.0, fis.r[kc + 8]]
+        ojo = [fis.px[cc] + atras[0] * 7.0, fis.py[cc] + 2.6, fis.pz[cc] + atras[2] * 7.0]
+        giro = atan2(-atras[0], atras[2])
+        inclinacion = -0.22
+    delante = [sen(giro) * cos(inclinacion), sen(inclinacion), -cos(giro) * cos(inclinacion)]
+    derecha = [cos(giro), 0.0, sen(giro)]
+    arriba = [-sen(giro) * sen(inclinacion), cos(inclinacion), cos(giro) * sen(inclinacion)]
+    si e.jugador >= 0:
+        # Jugar: la entrada mueve al personaje con la física del motor.
+        ex = 0.0
+        ez = 0.0
+        salta = falso
+        si delante_:
+            si pulsada(68):
+                ex += 1.0
+            si pulsada(65):
+                ex -= 1.0
+            si pulsada(83):
+                ez += 1.0
+            si pulsada(87):
+                ez -= 1.0
+            salta = pulsada(32)
+        # El stick izquierdo mueve, A salta y B corre.
+        si mando_ok:
+            si abs(mando_ejes[0]) > 0.2:
+                ex += mando_ejes[0]
+            si abs(mando_ejes[1]) > 0.2:
+                ez += mando_ejes[1]
+            salta = salta o boton_mando(0, mando_botones, mando_lt, mando_rt)
+        corre = (delante_ y pulsada(16)) o (mando_ok y boton_mando(1, mando_botones, mando_lt, mando_rt))
+        plano = maximo(0.0001, raiz(delante[0] * delante[0] + delante[2] * delante[2]))
+        mov.actualizar(ex, ez, e.jugador_velocidad, dt, falso, falso, falso, falso, corre, falso, en_suelo, falso, 0.0, delante[0] / plano, delante[2] / plano, derecha[0], derecha[2], jvx, jvz, jvy, coyote, recordado, saltando, salta y no salto_antes, salta, e.jugador_salto, e.jugador_altura, e.jugador_altura)
+        salto_antes = salta
+        jvx = mov.vx
+        jvz = mov.vz
+        coyote = mov.coyote
+        recordado = mov.recordado
+        saltando = mov.saltando
+        # Las cajas de lo empujable, donde estén ahora, y el empujón del jugador a lo que tiene delante.
+        sol.empezar_personaje()
+        para k en rango(largo(cuerpos)):
+            c = cuerpos[k]
+            radio = fis.alcance(c, 1.0, 0.0, 0.0)
+            alto = fis.alcance(c, 0.0, 1.0, 0.0)
+            fondo = fis.alcance(c, 0.0, 0.0, 1.0)
+            sol.caja(fis.px[c] - radio, fis.py[c] - alto, fis.pz[c] - fondo, fis.px[c] + radio, fis.py[c] + alto, fis.pz[c] + fondo, 100000 + k, falso, falso)
+            dx = fis.px[c] - jp[0]
+            dz = fis.pz[c] - jp[2]
+            si abs(dx) < radio + 0.45 y abs(dz) < fondo + 0.45 y fis.py[c] + alto > jp[1] + 0.1 y fis.py[c] - alto < jp[1] + e.jugador_altura y dx * jvx + dz * jvz > 0.0:
+                fis.empujar(c, jvx * 60.0 * dt, 0.0, jvz * 60.0 * dt, fis.px[c], jp[1] + 0.5, fis.pz[c])
+        sol.mover(jp[0], jp[1], jp[2], 0.38, e.jugador_altura, e.jugador_altura, mov.mueve_x, mov.mueve_z, emp_x, emp_z, potencia(0.05, dt), mov.vy, verdadero, e.jugador_gravedad, 1.0, dt)
+        jp = [sol.resultado_x(), sol.resultado_y(), sol.resultado_z()]
+        jvy = sol.resultado_vy()
+        emp_x = sol.resultado_emp_x()
+        emp_z = sol.resultado_emp_z()
+        en_suelo = sol.banderas() % 2 == 1
+        # Si cae fuera del mapa, vuelve a donde empezó.
+        si jp[1] < jugador_inicio[1] - 30.0:
+            jp = [jugador_inicio[0], jugador_inicio[1], jugador_inicio[2]]
+            jvy = 0.0
+        e.piezas[e.jugador].m[3] = jp[0]
+        e.piezas[e.jugador].m[7] = jp[1] + e.jugador_altura / 2
+        e.piezas[e.jugador].m[11] = jp[2]
+        # La cámara, detrás y por encima del personaje.
+        # shortcut: no esquiva las paredes; portar el rayo de cámara de control3d.js cuando moleste.
+        ojo = [jp[0] - delante[0] * 4.5, maximo(0.3, jp[1] + e.jugador_altura * 0.85 - delante[1] * 4.5), jp[2] - delante[2] * 4.5]
+        si e.jugador_primera:
+            # En primera persona: en los ojos (un poco por delante, para no ver el interior de la cápsula).
+            ojo = [jp[0] + delante[0] * 0.2, jp[1] + e.jugador_altura * 0.92, jp[2] + delante[2] * 0.2]
+    sino si delante_:
+        paso = 4.0 * dt
+        si pulsada(16):
+            paso = paso * 3
+        avance = 0.0
+        lateral = 0.0
+        si pulsada(87):
+            avance += paso
+        si pulsada(83):
+            avance -= paso
+        si pulsada(68):
+            lateral += paso
+        si pulsada(65):
+            lateral -= paso
+        para k en rango(3):
+            ojo[k] += delante[k] * avance + derecha[k] * lateral
+        si pulsada(32):
+            ojo[1] += paso
+        si pulsada(17):
+            ojo[1] -= paso
+    # La lógica del juego: un paso de sus scripts con las acciones mantenidas.
+    acciones: lista[texto] = []
+    si delante_ y no con_coche:
+        para ia en rango(largo(acc_nombres)):
+            activa = falso
+            para vk en acc_teclas[ia]:
+                si vk > 0 y pulsada(vk):
+                    activa = verdadero
+            si no activa y mando_ok:
+                para b_m en acc_mando[ia]:
+                    si valor_mando(b_m, mando_botones, mando_lt, mando_rt, mando_ejes) > 0.5:
+                        activa = verdadero
+            si activa y no contiene(acciones, acc_nombres[ia]):
+                agregar(acciones, acc_nombres[ia])
+    para k en rango(largo(pulsar_accion)):
+        si t >= pulsar_t[k] y t < pulsar_t[k] + 0.25 y no contiene(acciones, pulsar_accion[k]):
+            agregar(acciones, pulsar_accion[k])
+    si jugador_h > 0:
+        # Los scripts leen dónde está el jugador (lo mueve la física del visor).
+        logica.px[jugador_h] = jp[0]
+        logica.py[jugador_h] = jp[1]
+        logica.pz[jugador_h] = jp[2]
+    # El ratón para los scripts, en las medidas de diseño (las de los rótulos).
+    GetCursorPos(direccion(raton_bufer, 32))
+    ScreenToClient(ventana, direccion(raton_bufer, 32))
+    GetClientRect(ventana, direccion(raton_bufer, 48))
+    raton3_x = decimal(leer_i32(raton_bufer, 32)) / decimal(maximo(leer_i32(raton_bufer, 56), 1)) * decimal(ANCHO) / escala_ui
+    raton3_y = decimal(leer_i32(raton_bufer, 36)) / decimal(maximo(leer_i32(raton_bufer, 60), 1)) * decimal(ALTO) / escala_ui
+    raton3_pulsado = delante_ y pulsada(1)
+    # Al ganar o perder la lógica se para y sale la pantalla del final; Intro vuelve a empezar. En pausa, se dibuja
+    # pero la lógica no avanza.
+    si logica.estado == 0 y pausa3:
+        actualizar_rotulos(rotulos)
+    sino si logica.estado == 0:
+        paso_logica(dt, acciones)
+        actualizar_rotulos(rotulos)
+        si gravedad3 >= 0.0:
+            e.jugador_gravedad = gravedad3
+        # Los personajes de los scripts (enemigos) andan como el jugador: chocan con las paredes y suben escalones.
+        para h_npc en personajes_npc:
+            si logica.eliminado[h_npc]:
+                continuar
+            mueve_npc_x = l3_numero(h_npc, "mueve_x", 0.0)
+            mueve_npc_z = l3_numero(h_npc, "mueve_z", 0.0)
+            pos_npc = l3_posicion_mundo(h_npc)
+            alto_npc = l3_numero(h_npc, "altura", 1.8)
+            sol.empezar_personaje()
+            sol.mover(pos_npc[0], pos_npc[1], pos_npc[2], 0.38, alto_npc, alto_npc, mueve_npc_x, mueve_npc_z, 0.0, 0.0, potencia(0.05, dt), l3_numero(h_npc, "vy", 0.0), verdadero, e.jugador_gravedad, 1.0, dt)
+            npc_dx = sol.resultado_x() - pos_npc[0]
+            npc_dy = sol.resultado_y() - pos_npc[1]
+            npc_dz = sol.resultado_z() - pos_npc[2]
+            si abs(npc_dx) + abs(npc_dy) + abs(npc_dz) > 0.000001:
+                logica.px[h_npc] += npc_dx
+                logica.py[h_npc] += npc_dy
+                logica.pz[h_npc] += npc_dz
+                si mueve_npc_x != 0.0 o mueve_npc_z != 0.0:
+                    logica.ry[h_npc] = atan2(-mueve_npc_x, -mueve_npc_z) * 180.0 / PI
+                logica.cambio(h_npc)
+            logica.numeros[l3_clave(h_npc, "vy")] = sol.resultado_vy()
+            logica.booleanos[l3_clave(h_npc, "en_suelo")] = sol.banderas() % 2 == 1
+            logica.numeros[l3_clave(h_npc, "mueve_x")] = 0.0
+            logica.numeros[l3_clave(h_npc, "mueve_z")] = 0.0
+        # Lo que han creado los scripts (crear): cada pieza del nodo original se clona para su copia, en un hueco.
+        si largo(copias3_de) > 0:
+            piezas_antes = n_piezas
+            para q en rango(largo(copias3_de)):
+                para i en rango(piezas_antes):
+                    si pieza_h[i] == copias3_de[q] y n_piezas < capacidad:
+                        j = n_piezas
+                        p = e.piezas[i]
+                        pieza_nueva(e, Pieza(p.forma, p.m, p.color, p.rugosidad, p.metal, p.emision), "", e.pieza_local[i], e.pieza_propia[i], verdadero)
+                        e.pieza_textura[j] = e.pieza_textura[i]
+                        e.pieza_tam[j] = e.pieza_tam[i]
+                        agregar(pieza_h, copias3_a[q])
+                        agregar(pieza_v, -1)
+                        para k en rango(16):
+                            poner_f32(datos_piezas.datos, 64 * j + 4 * k, leer_f32(datos_piezas.datos, 64 * i + 4 * k))
+                        poner_i64(instancias.datos, 64 * j + 56, blas[p.forma])
+                        triangulos += largo(mallas[p.forma]) // 9
+                        n_piezas += 1
+            vacia_de: lista[entero] = []
+            vacia_a: lista[entero] = []
+            copias3_de = vacia_de
+            copias3_a = vacia_a
+        # Otra escena (o la misma, para reiniciar): el .exe se lanza otra vez con ella y con los puntos.
+        si escena3_siguiente != "" o escena3_reiniciar:
+            destino_escena = escena3_siguiente
+            puntos_de = logica.puntos
+            si escena3_siguiente == "":
+                destino_escena = archivo_escena
+                puntos_de = puntos_inicio
+            argumentos = [proyecto, destino_escena, "--puntos={puntos_de}"]
+            si no con_vsync:
+                agregar(argumentos, "--sin-vsync")
+            si pantalla_completa:
+                agregar(argumentos, "--pantalla-completa")
+            si fsr_opcion != "":
+                agregar(argumentos, "--fsr=" + fsr_opcion)
+            si tamano_opcion != "":
+                agregar(argumentos, "--tamano=" + tamano_opcion)
+            si segundos > 0.0:
+                agregar(argumentos, "--segundos={segundos}")
+            imprimir("escena: {destino_escena}")
+            si relanzar:
+                lanzar_con(argumentos)
+            cerrada = verdadero
+    sino si no final_mostrado:
+        final_mostrado = verdadero
+        dibujar_final(rotulos, logica.estado == 1, logica.puntos)
+    sino si delante_ y pulsada(13):
+        lanzarse_otra_vez()
+        cerrada = verdadero
+    # Los cuerpos rígidos avanzan y lo que se ha movido pasa a la escena de la GPU.
+    movidas: lista[entero] = []
+    si con_coche:
+        coche.avanzar(fis, dt)
+        cc = coche.chasis
+        kc = 9 * cc
+        e.piezas[pieza_coche].m = matriz_de(fis, cc, [1.7, 0.6, 4.0])
+        agregar(movidas, pieza_coche)
+        # Las ruedas: cuelgan del chasis lo que dé su muelle, giran con el volante y ruedan.
+        para i en rango(4):
+            vuelta_rueda[i] += coche.giro[i] * dt
+            cuelga = coche.reposo - coche.compresion[i]
+            centro = [fis.px[cc], fis.py[cc], fis.pz[cc]]
+            para f en rango(3):
+                centro[f] += fis.r[kc + 3 * f] * coche.rx[i] + fis.r[kc + 3 * f + 1] * (coche.ry[i] - cuelga) + fis.r[kc + 3 * f + 2] * coche.rz[i]
+            angulo_rueda = 0.0
+            si coche.directriz[i]:
+                angulo_rueda = -coche.volante * coche.giro_maximo
+            fila_rueda: lista[decimal] = []
+            para f en rango(3):
+                der = fis.r[kc + 3 * f]
+                arr = fis.r[kc + 3 * f + 1]
+                ade = -fis.r[kc + 3 * f + 2]
+                # El eje de la rueda (el alto del cilindro) y, girando con ella, sus otros dos ejes.
+                eje = der * cos(angulo_rueda) + ade * sen(angulo_rueda)
+                rueda_ade = ade * cos(angulo_rueda) - der * sen(angulo_rueda)
+                agregar(fila_rueda, (rueda_ade * cos(vuelta_rueda[i]) + arr * sen(vuelta_rueda[i])) * 2 * coche.radio)
+                agregar(fila_rueda, eje * 0.26)
+                agregar(fila_rueda, (arr * cos(vuelta_rueda[i]) - rueda_ade * sen(vuelta_rueda[i])) * 2 * coche.radio)
+                agregar(fila_rueda, centro[f])
+            e.piezas[pieza_coche + 1 + i].m = fila_rueda
+            agregar(movidas, pieza_coche + 1 + i)
+    sino si largo(cuerpos) > 0:
+        fis.avanzar(dt)
+    si largo(cuerpos) > 0:
+        para k en rango(largo(cuerpos)):
+            si no fis.dormido[cuerpos[k]]:
+                e.piezas[e.empujables[k]].m = matriz_de(fis, cuerpos[k], escalas[k])
+                agregar(movidas, e.empujables[k])
+    si e.jugador >= 0:
+        agregar(movidas, e.jugador)
+    # Lo que han cambiado los scripts: cada pieza cuyo nodo (o un antepasado) tiene una versión nueva.
+    para i en rango(largo(pieza_h)):
+        h = pieza_h[i]
+        si h <= 0 o logica.version[h] == pieza_v[i]:
+            continuar
+        pieza_v[i] = logica.version[h]
+        # El jugador y lo empujable los mueve la física del visor.
+        si i == e.jugador o contiene(e.empujables, i):
+            continuar
+        e.piezas[i].m = l3_por(l3_matriz_mundo(h), e.pieza_local[i])
+        agregar(movidas, i)
+        poner_i32(instancias.datos, 64 * i + 48, i)
+        si l3_se_ve(h):
+            poner_i32(instancias.datos, 64 * i + 48, i + 4278190080)
+        si e.pieza_propia[i]:
+            color_nodo = color_lineal(l3_texto(h, "color", "#8A8F8C"))
+            emision_nodo = escalado(color_lineal(l3_texto(h, "emision", "#000000")), l3_numero(h, "intensidad_emision", 1.4))
+            para k en rango(3):
+                poner_f32(datos_piezas.datos, 64 * i + 4 * k, color_nodo[k])
+                poner_f32(datos_piezas.datos, 64 * i + 16 + 4 * k, emision_nodo[k])
+    # Las luces, el sol y el cielo.
+    para i en rango(minimo(largo(luz_h), n_luces)):
+        h = luz_h[i]
+        si h <= 0 o logica.version[h] == luz_v[i]:
+            continuar
+        luz_v[i] = logica.version[h]
+        ml = l3_matriz_mundo(h)
+        col = [0.0, 0.0, 0.0]
+        si l3_se_ve(h):
+            col = e.luces[i].color
+            si no e.luz_malla[i]:
+                col = escalado(color_lineal(l3_texto(h, "color", "#FFFFFF")), l3_numero(h, "intensidad", 2.0) * e.luz_factor[i])
+        para k en rango(3):
+            poner_f32(datos_luces.datos, 32 * i + 4 * k, [ml[3], ml[7], ml[11]][k])
+            poner_f32(datos_luces.datos, 32 * i + 16 + 4 * k, col[k])
+    si sol_h > 0 y logica.version[sol_h] != sol_v:
+        sol_v = logica.version[sol_h]
+        ms = l3_matriz_mundo(sol_h)
+        e.sol_dir = normalizado([ms[2], ms[6], ms[10]])
+        e.sol_color = [0.0, 0.0, 0.0]
+        si l3_se_ve(sol_h):
+            e.sol_color = escalado(color_lineal(l3_texto(sol_h, "color", "#FFFFFF")), l3_numero(sol_h, "intensidad", 2.0))
+    si entorno_h > 0 y logica.version[entorno_h] != entorno_v:
+        entorno_v = logica.version[entorno_h]
+        e.cielo = color_lineal(l3_texto(entorno_h, "cielo", "#0B1410"))
+        e.horizonte = color_lineal(l3_texto(entorno_h, "horizonte", "#1A2620"))
+        e.ambiente = l3_numero(entorno_h, "ambiente", 0.35)
+    para i en movidas:
+        para k en rango(12):
+            poner_f32(instancias.datos, 64 * i + 4 * k, e.piezas[i].m[k])
+    # FSR: a qué resolución se traza (la lógica puede cambiarla en cualquier momento con reescalado()).
+    # «auto» no reescala: a 1280×720 trazar a resolución completa es más barato que los dos pasos de FSR (medido en una
+    # RTX 4070: 821 fotogramas por segundo sin FSR, 638 con FSR a resolución nativa y 856 con FSR «calidad»).
+    # Con «auto», FSR solo cuando la imagen pasa de 1080p (a pantalla completa en un monitor grande, por ejemplo).
+    con_fsr = logica.escalado == "fsr" o logica.escalado == "dlss" o (logica.escalado == "auto" y ANCHO * ALTO > 1920 * 1080)
+    ancho_t = ANCHO
+    alto_t = ALTO
+    si con_fsr:
+        ancho_t = maximo(entero(redondear(decimal(ANCHO) * escala_fsr(logica.calidad))), 64)
+        alto_t = maximo(entero(redondear(decimal(ALTO) * escala_fsr(logica.calidad))), 36)
+    # Las constantes del shader: ocho vectores de cuatro (horizonte.w: 1 si el trazado pone los rótulos él mismo).
+    rotulos_aqui = 1.0
+    si con_fsr:
+        rotulos_aqui = 0.0
+    # El temblor de cámara (temblar_camara en un script): el ojo se mueve al azar en su plano.
+    ojo_v = [ojo[0], ojo[1], ojo[2]]
+    amplitud = temblor_ahora(dt)
+    si amplitud > 0.0:
+        dx_t = (aleatorio() - 0.5) * amplitud
+        dy_t = (aleatorio() - 0.5) * amplitud
+        para k en rango(3):
+            ojo_v[k] = ojo[k] + derecha[k] * dx_t + arriba[k] * dy_t
+    fila = [ojo_v[0], ojo_v[1], ojo_v[2], tan(e.fov * PI / 360.0), derecha[0], derecha[1], derecha[2], decimal(ancho_t), arriba[0], arriba[1], arriba[2], decimal(alto_t), delante[0], delante[1], delante[2], decimal(n_luces), e.sol_dir[0], e.sol_dir[1], e.sol_dir[2], e.ambiente, e.sol_color[0], e.sol_color[1], e.sol_color[2], 0.0, e.cielo[0], e.cielo[1], e.cielo[2], 0.0, e.horizonte[0], e.horizonte[1], e.horizonte[2], rotulos_aqui]
+    para k en rango(32):
+        poner_f32(datos, 4 * k, fila[k])
+
+    si maximizar_t >= 0.0 y t >= maximizar_t:
+        maximizar_t = -1.0
+        # SW_MAXIMIZE
+        ShowWindow(ventana, 3)
+    # La ventana ha cambiado de tamaño: la cadena de intercambio se rehace con el nuevo (o se espera, si está minimizada).
+    si recrear_cadena:
+        bien(vkQueueWaitIdle(g.cola), "vkQueueWaitIdle")
+        bien(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(fisico, superficie, direccion(caps, 0)), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")
+        si leer_i32(caps, 8) <= 0 o leer_i32(caps, 12) <= 0:
+            # Minimizada: se espera sin gastar el procesador.
+            Sleep(16)
+            continuar
+        recrear_cadena = falso
+        ancho_v = leer_i32(caps, 8)
+        alto_v = leer_i32(caps, 12)
+        poner_i32(crear_cadena, 44, ancho_v)
+        poner_i32(crear_cadena, 48, alto_v)
+        poner_i32(crear_cadena, 80, leer_i32(caps, 40))
+        poner_i64(crear_cadena, 96, cadena_vk)
+        bien(vkCreateSwapchainKHR(dispositivo, direccion(crear_cadena, 0), 0, direccion(s, 0)), "vkCreateSwapchainKHR")
+        vkDestroySwapchainKHR(dispositivo, cadena_vk, 0)
+        cadena_vk = leer_i64(s, 0)
+        poner_i64(presentar, 64, cadena_vk)
+        vkGetSwapchainImagesKHR(dispositivo, cadena_vk, direccion(cuenta, 0), 0)
+        imagenes_v = bufer(8 * maximo(leer_i32(cuenta, 0), 1))
+        vkGetSwapchainImagesKHR(dispositivo, cadena_vk, direccion(cuenta, 0), direccion(imagenes_v, 0))
+        poner_i32(region, 68, ancho_v)
+        poner_i32(region, 72, alto_v)
+        imprimir("ventana: {ancho_v}×{alto_v}")
+    # Un fotograma: el shader traza la escena a su imagen, y esta se copia a la de la ventana. «Desfasada»
+    # (OUT_OF_DATE) o «subóptima» (SUBOPTIMAL) no son fallos: la ventana ha cambiado y la cadena se rehace.
+    r_cadena = vkAcquireNextImageKHR(dispositivo, cadena_vk, -1, hay_imagen, 0, direccion(presentar, 72))
+    si r_cadena == -1000001004:
+        recrear_cadena = verdadero
+        continuar
+    si r_cadena == 1000001003:
+        recrear_cadena = verdadero
+    sino:
+        bien(r_cadena, "vkAcquireNextImageKHR")
+    destino = leer_i64(imagenes_v, 8 * leer_i32(presentar, 72))
+    capturar = captura != "" y pedido
+    bien(vkBeginCommandBuffer(g.ordenes, direccion(empezar, 0)), "vkBeginCommandBuffer")
+    si largo(movidas) > 0:
+        # La escena se rehace con las posiciones nuevas antes de trazarla.
+        vk_construir_ea(rehacer_ea, g.ordenes, 1, direccion(ea_escena.info, 0), direccion(ea_escena.rangos, 16))
+        vkCmdPipelineBarrier(g.ordenes, 33554432, 2048, 0, 1, direccion(tras_rehacer, 0), 0, 0, 0, 0)
+    barrera(g, imagen, 0, 1, 0, 64, 1, 2048)
+    vkCmdBindPipeline(g.ordenes, 1, tuberia)
+    vkCmdPushConstants(g.ordenes, disposicion, ETAPA_COMPUTO, 0, 128, direccion(datos, 0))
+    si no con_fsr:
+        vkCmdBindDescriptorSets(g.ordenes, 1, disposicion, 0, 1, direccion(conjunto, 0), 0, 0)
+        vkCmdDispatch(g.ordenes, (ANCHO + 7) // 8, (ALTO + 7) // 8, 1)
+    sino:
+        # Trazar a `interna`, escalar (EASU) a `escalada` y afilar (RCAS) a `imagen`; entre paso y paso, que lo escrito
+        # se vea (acceso de escritura → de lectura, de cómputo a cómputo).
+        barrera(g, interna[0], 0, 1, 0, 64, 1, 2048)
+        barrera(g, escalada[0], 0, 1, 0, 64, 1, 2048)
+        vkCmdBindDescriptorSets(g.ordenes, 1, disposicion, 0, 1, direccion(conjuntos_fsr, 0), 0, 0)
+        vkCmdDispatch(g.ordenes, (ancho_t + 7) // 8, (alto_t + 7) // 8, 1)
+        barrera(g, interna[0], 1, 1, 64, 32, 2048, 2048)
+        para k en rango(4):
+            poner_f32(datos_fsr, 4 * k, [decimal(ancho_t), decimal(alto_t), decimal(ANCHO), decimal(ALTO)][k])
+        # La nitidez de RCAS, en «stops» (0 la máxima): la que usa AMD por defecto.
+        poner_f32(datos_fsr, 16, 0.2)
+        vkCmdBindPipeline(g.ordenes, 1, tuberia_easu)
+        vkCmdBindDescriptorSets(g.ordenes, 1, disposicion_fsr, 0, 1, direccion(conjuntos_fsr, 8), 0, 0)
+        vkCmdPushConstants(g.ordenes, disposicion_fsr, ETAPA_COMPUTO, 0, 32, direccion(datos_fsr, 0))
+        vkCmdDispatch(g.ordenes, (ANCHO + 7) // 8, (ALTO + 7) // 8, 1)
+        barrera(g, escalada[0], 1, 1, 64, 32, 2048, 2048)
+        para k en rango(2):
+            poner_f32(datos_fsr, 4 * k, [decimal(ANCHO), decimal(ALTO)][k])
+        vkCmdBindPipeline(g.ordenes, 1, tuberia_rcas)
+        vkCmdBindDescriptorSets(g.ordenes, 1, disposicion_fsr, 0, 1, direccion(conjuntos_fsr, 16), 0, 0)
+        vkCmdPushConstants(g.ordenes, disposicion_fsr, ETAPA_COMPUTO, 0, 32, direccion(datos_fsr, 0))
+        vkCmdDispatch(g.ordenes, (ANCHO + 7) // 8, (ALTO + 7) // 8, 1)
+    barrera(g, imagen, 1, 6, 64, 2048, 2048, 4096)
+    barrera(g, destino, 0, 7, 0, 4096, 4096, 4096)
+    vkCmdBlitImage(g.ordenes, imagen, 6, destino, 7, 1, direccion(region, 0), 1)
+    si capturar:
+        vkCmdCopyImageToBuffer(g.ordenes, imagen, 6, copia.manejador, 1, direccion(a_bufer, 0))
+    barrera(g, destino, 7, 1000001002, 4096, 0, 4096, 8192)
+    bien(vkEndCommandBuffer(g.ordenes), "vkEndCommandBuffer")
+    bien(vkQueueSubmit(g.cola, 1, direccion(envio, 0), 0), "vkQueueSubmit")
+    r_cadena = vkQueuePresentKHR(g.cola, direccion(presentar, 0))
+    si r_cadena == -1000001004 o r_cadena == 1000001003:
+        recrear_cadena = verdadero
+    sino:
+        bien(r_cadena, "vkQueuePresentKHR")
+    # shortcut: se espera a la GPU en cada fotograma (sencillo y sin vallas); usar dos juegos de órdenes con
+    # vallas si hace falta exprimir más fotogramas.
+    bien(vkQueueWaitIdle(g.cola), "vkQueueWaitIdle")
+    fotogramas += 1
+    cuadros_titulo += 1
+    si capturar:
+        guardar_bmp(captura, copia.datos, ANCHO, ALTO)
+        captura = ""
+    si ahora_ - ultimo_titulo >= 0.5:
+        # Los textos que cambian los scripts (un marcador, un aviso) se ven en la barra de la ventana.
+        # shortcut: sin texto en pantalla todavía; dibujarlo con una fuente cuando el visor tenga interfaz 2D.
+        si logica.ultimo_texto != "":
+            texto_logica = " · " + logica.ultimo_texto
+        # Un juego exportado no enseña los fotogramas por segundo al jugador.
+        si exportado:
+            poner_titulo(w, titulo + texto_logica)
+        sino:
+            poner_titulo(w, "{titulo}{texto_logica} · {redondear(cuadros_titulo / (ahora_ - ultimo_titulo))} fotogramas por segundo")
+        SetWindowTextW(ventana, direccion(w, 160))
+        ultimo_titulo = ahora_
+        cuadros_titulo = 0
+
+si con_coche y fallos == 0:
+    imprimir("coche: {redondear(coche.velocidad(fis))} km/h, marcha {coche.marcha + 1}, en ({redondear(fis.px[coche.chasis])}, {redondear(fis.pz[coche.chasis])})")
+si logica.ultimo_texto != "":
+    imprimir("texto de la lógica: " + logica.ultimo_texto)
+si fotogramas > 0 y con_fsr:
+    imprimir("reescalado: FSR 1 {logica.calidad}, de {ancho_t}×{alto_t} a {ANCHO}×{ALTO}")
+si fallos == 0:
+    imprimir("{n_piezas} piezas, {triangulos} triángulos, {n_luces} luces, {ANCHO}×{ALTO}: {fotogramas} fotogramas en {redondear(t * 10) / 10.0} s ({redondear(fotogramas / maximo(t, 0.001))} por segundo)")
+si fallos != 0:
+    salir(1)

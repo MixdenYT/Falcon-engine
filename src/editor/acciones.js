@@ -1,4 +1,5 @@
 // Acciones del editor compartidas por todas las disposiciones.
+import { MODOS_ESCALADO } from '../motor/rtx.js';
 import { est, bus, log, abrirDocumento, documento, activarDocumento, cerrarDocumento, refrescarArchivos, anotarEvento, tipoDocumento } from './estado.js';
 import { claseParaArchivo } from './rau.js';
 import { crearNodo, buscarNodo, recorrer } from '../motor/tipos.js';
@@ -63,6 +64,30 @@ export async function probar(escena) {
   if (sel) setTimeout(() => falcon.juego.enviar({ tipo: 'observar', nombre: sel.nombre }), 600);
 }
 
+/** Si este proyecto se puede probar como juego 100 % Rau (el .exe nativo con trazado de rayos): 3D y en Windows x64. */
+export function puedeProbarNativo() {
+  return est.info?.plataforma === 'win32' && est.info?.arquitectura === 'x64' && est.proyecto?.datos.tipo === '3D';
+}
+
+/** Compila el juego entero (también sus scripts y Blueprints) a un .exe con Rau y lo abre. Tarda unos segundos. */
+export async function probarNativo() {
+  if (!puedeProbarNativo()) { avisar('El juego 100 % Rau, de momento, es para juegos 3D en Windows x64.', 'aviso'); return; }
+  await guardarTodo();
+  const d = est.activo && est.activo.tipo === 'escena' ? est.activo : null;
+  const escena = d && d.datos?.tipo === '3D' ? d.rel : est.proyecto.datos.escena_principal;
+  avisar('Compilando tu juego a código máquina con Rau…');
+  log('Compilando el juego 100 % Rau (trazado de rayos)…', 'info', { canal: 'depurador' });
+  const r = await falcon.juego.probarNativo({ escena });
+  if (!r.ok) {
+    log('No se ha podido probar en Rau: ' + r.error, 'error', { canal: 'depurador' });
+    avisar('No se ha podido probar en Rau. Mira el Depurador.', 'error');
+    return;
+  }
+  for (const a of r.avisos) log('Aviso: ' + a, 'aviso', { canal: 'depurador' });
+  anotarEvento('probado_nativo');
+  log('▶ Juego 100 % Rau abierto en su propia ventana (WASD, Espacio, Mayús y E; clic atrapa el ratón)', 'ok', { canal: 'depurador' });
+}
+
 export function detener() { falcon.juego.enviar({ tipo: 'detener' }); }
 export function pausarJuego() { est.juego.pausado = !est.juego.pausado; falcon.juego.enviar({ tipo: 'pausa', valor: est.juego.pausado }); bus.emit('juego:estado', est.juego); }
 
@@ -70,7 +95,14 @@ export function pausarJuego() { est.juego.pausado = !est.juego.pausado; falcon.j
 export function escucharJuego() {
   falcon.juego.alInformar((m) => {
     switch (m.tipo) {
-      case 'mostrar': log('Águila: ' + m.texto, 'juego', { canal: 'depurador' }); anotarEvento('juego:mostrar'); break;
+      case 'mostrar': log('Rau: ' + m.texto, 'juego', { canal: 'depurador' }); anotarEvento('juego:mostrar'); break;
+      case 'nativo-cerrado': {
+        // El .exe 100 % Rau ha terminado: si ha fallado, lo que ha dicho (un error de Vulkan, de un script…).
+        const lineas = String(m.texto || '').trim().split(/\r?\n/).filter(Boolean);
+        if (m.codigo === 0 || m.codigo === null) log('■ Juego 100 % Rau cerrado', 'info', { canal: 'depurador' });
+        else for (const l of ['El juego 100 % Rau se ha cerrado con un error:', ...lineas.slice(-6)]) log(l, 'error', { canal: 'depurador' });
+        break;
+      }
       case 'error': {
         const e = m.error;
         log(`${e.archivo ? e.archivo + (e.linea ? ` · línea ${e.linea}` : '') + ': ' : ''}${e.mensaje}`, 'error', { canal: 'depurador', archivo: e.archivo, linea: e.linea });
@@ -252,16 +284,17 @@ export async function nuevaCarpeta(dentro = '') {
   await refrescarArchivos();
 }
 
-// Importa archivos externos a una carpeta del proyecto.
+// Importa archivos externos a una carpeta del proyecto. Sin carpeta, cada uno va a la suya (ver carpetaPara).
 export async function importarArchivos(rutas, carpeta) {
   const p = est.proyecto;
   const hechos = [];
   for (const r of rutas) {
     const nombre = r.replace(/\\/g, '/').split('/').pop();
-    const destinoCarpeta = carpeta || carpetaPorDefecto(nombre);
-    let destino = destinoCarpeta + '/' + nombre;
+    const destinoCarpeta = carpeta || await carpetaPara(r);
+    const en = (n) => (destinoCarpeta ? destinoCarpeta + '/' : '') + n;
+    let destino = en(nombre);
     let i = 2;
-    while (est.archivos.some(a => a.rel.toLowerCase() === destino.toLowerCase())) destino = destinoCarpeta + '/' + nombre.replace(/(\.[^.]+)$/, ` ${i++}$1`);
+    while (est.archivos.some(a => a.rel.toLowerCase() === destino.toLowerCase())) destino = en(/\.[^.]+$/.test(nombre) ? nombre.replace(/(\.[^.]+)$/, ` ${i++}$1`) : `${nombre} ${i++}`);
     bus.emit('importacion', { archivo: nombre, estado: 'importando', progreso: 30 });
     try {
       await falcon.fs.copiar(r, p.abs(destino));
@@ -283,16 +316,37 @@ export function carpetaPorDefecto(nombre) {
   if (['glb', 'gltf'].includes(e)) return 'modelos';
   if (['wav', 'ogg', 'mp3'].includes(e)) return 'sonidos';
   if (['ttf', 'otf', 'woff', 'woff2'].includes(e)) return 'fuentes';
-  if (e === 'agl') return 'scripts';
+  if (['rau', 'ara', 'agl'].includes(e)) return 'scripts';
   if (e === 'bp') return 'blueprints';
   if (e === 'fscn') return 'escenas';
+  if (e === 'mat') return 'materiales';
+  if (e === 'malla') return 'modelos';
   return 'otros';
 }
+
+// La carpeta en la que se importa un archivo soltado o elegido, según lo que ya tiene el proyecto: las imágenes de un
+// proyecto 3D van a «texturas», el audio largo a «música», y una carpeta soltada entera va a la raíz con su nombre.
+export async function carpetaPara(ruta) {
+  const info = await falcon.fs.info(ruta).catch(() => ({}));
+  if (info.carpeta) return '';
+  const nombre = ruta.replace(/\\/g, '/').split('/').pop();
+  const existe = (c) => est.archivos.find(a => a.carpeta && a.rel.toLowerCase() === c);
+  const base = carpetaPorDefecto(nombre);
+  if (base === 'sprites' && existe('texturas') && !existe('sprites')) return 'texturas';
+  if (base === 'sonidos' && info.tamano > 1.5e6) {
+    const musica = existe('música') || existe('musica');
+    if (musica) return musica.rel;
+  }
+  return base;
+}
+
+// Lo que el editor sabe usar. Lo demás también se puede importar (va a «otros»), pero se avisa.
+export const EXTENSIONES_IMPORTABLES = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'glb', 'gltf', 'wav', 'ogg', 'mp3', 'ttf', 'otf', 'woff', 'woff2', 'rau', 'ara', 'agl', 'fscn', 'bp', 'mat', 'malla'];
 
 export async function dialogoImportar(carpeta) {
   const rutas = await falcon.dialogo.archivos({
     titulo: 'Importar recursos', varios: true,
-    filtros: [{ name: 'Recursos', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'glb', 'gltf', 'wav', 'ogg', 'mp3', 'ttf', 'otf', 'woff2', 'agl', 'fscn', 'bp'] }],
+    filtros: [{ name: 'Recursos', extensions: EXTENSIONES_IMPORTABLES }],
   });
   if (rutas.length) return importarArchivos(rutas, carpeta);
   return [];
@@ -322,6 +376,10 @@ export async function dialogoAjustesProyecto() {
       <p style="color:var(--texto-2);margin:-4px 0 14px;font-size:13px;line-height:1.5">Si la desactivas, todas las escenas usan la iluminación clásica (más ligera). Las sombras, la oclusión ambiental y el resplandor siguen funcionando. Con Lumbre activada, el jugador también puede apagarla en el menú de gráficos (<span class="kbd">F10</span>).</p>
       <div class="fila"><label class="etiqueta-campo">Calidad gráfica por defecto (escenas 3D)</label>
         <select class="campo" data-k="calidad_grafica">${[['automatica', 'Automática · según la tarjeta gráfica del jugador'], ...['baja', 'media', 'alta', 'ultra'].map(k => [k, `${CALIDADES[k].nombre} · ${CALIDADES[k].descripcion}`])].map(([k, t]) => `<option value="${k}" ${(d.calidad_grafica || 'automatica') === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
+      <div class="fila">${interruptor(!!d.trazado_rayos, 'Empezar con Falcon RTX: trazado de rayos por hardware, con DLSS o FSR', 'trazado_rayos')}</div>
+      <p style="color:var(--texto-2);margin:-4px 0 14px;font-size:13px;line-height:1.5">El juego se dibuja en el visor nativo (sombras, reflejos y luz de los objetos que brillan, con rayos). Si el equipo del jugador no puede, sigue con Lumbre. El jugador lo cambia en el menú de gráficos (<span class="kbd">F10</span>) y tus scripts con <code>trazado_rayos(verdadero)</code>.</p>
+      <div class="fila"><label class="etiqueta-campo">Reescalado de Falcon RTX</label>
+        <select class="campo" data-k="reescalado">${Object.entries(MODOS_ESCALADO).map(([k, t]) => `<option value="${k}" ${(d.reescalado || 'auto') === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
       <div class="lector" style="font-size:13px;color:var(--texto-2);line-height:1.6">
         <p style="margin:0 0 8px">La iluminación global <b style="color:var(--verde)">Lumbre</b> se activa en el nodo <b>Entorno</b> de cada escena 3D y necesita calidad Media o superior. En Baja se usa la iluminación clásica, que funciona en cualquier equipo.</p>
         <table><tr><td>Baja</td><td>Sin iluminación global ni posproceso</td></tr><tr><td>Media</td><td>Lumbre con pocas sondas, oclusión a media resolución, resplandor y reflejos</td></tr><tr><td>Alta</td><td>Lumbre con más sondas y 2 rebotes, oclusión completa, sombras de 2048</td></tr><tr><td>Ultra</td><td>Sondas densas, actualización rápida, sombras de 4096 y resolución nativa</td></tr></table>
@@ -362,6 +420,8 @@ export async function dialogoAjustesProyecto() {
   d.filtro_pixel = c.querySelector('[data-campo=filtro_pixel]').checked;
   d.calidad_grafica = v('calidad_grafica');
   d.lumbre = c.querySelector('[data-campo=lumbre]').checked;
+  d.trazado_rayos = c.querySelector('[data-campo=trazado_rayos]').checked;
+  d.reescalado = v('reescalado');
   d.volumen = Object.fromEntries($$('[data-vol]', c).map(i => [i.dataset.vol, Number(i.value)]));
   p.datos = d;
   await p.guardar();
@@ -395,11 +455,15 @@ export async function dialogoExportar() {
     { id: 'linux-x64', nombre: 'Linux x86_64', desc: 'Archivo .tar.gz con el ejecutable' },
     { id: 'linux-arm64', nombre: 'Linux arm64', desc: 'Portátiles ARM, consolas portátiles, Raspberry Pi' },
   ];
+  // El juego entero en Rau (sin Electron), con trazado de rayos: de momento, juegos 3D y desde Windows.
+  if (info.plataforma === 'win32' && p.datos.tipo === '3D') {
+    plats.push({ id: 'win32-x64-rau', nombre: 'Windows x86_64 · 100 % Rau (beta)', desc: 'Un .exe nativo hecho solo con Rau, sin Electron y con trazado de rayos. Pesa unos 2 MB, pero necesita una gráfica con RTX. Aún no tiene animaciones ni partículas', sinDescarga: true });
+  }
   const elegidas = new Set([plats.some(x => x.id === nativa) ? nativa : 'win32-x64']);
   const destinoDef = p.ruta + '/exportado';
   const c = el(`<div>
     <div class="fila"><label class="etiqueta-campo">Plataformas</label><div class="plataformas-exp">${plats.map(x => `
-      <label class="plat-exp ${elegidas.has(x.id) ? 'activo' : ''}" data-p="${x.id}"><input type="checkbox" ${elegidas.has(x.id) ? 'checked' : ''}><div><b>${x.nombre}${x.id === nativa ? ' <small style="color:var(--verde)">· este equipo</small>' : ''}</b><span>${x.desc}${x.id !== nativa ? ' · la primera vez se descarga el motor (~100 MB)' : ''}</span></div></label>`).join('')}</div></div>
+      <label class="plat-exp ${elegidas.has(x.id) ? 'activo' : ''}" data-p="${x.id}"><input type="checkbox" ${elegidas.has(x.id) ? 'checked' : ''}><div><b>${x.nombre}${x.id === nativa ? ' <small style="color:var(--verde)">· este equipo</small>' : ''}</b><span>${x.desc}${x.id !== nativa && !x.sinDescarga ? ' · la primera vez se descarga el motor (~100 MB)' : ''}</span></div></label>`).join('')}</div></div>
     <div class="fila fila-flex"><div class="crece"><label class="etiqueta-campo">Nombre del ejecutable</label><input class="campo" data-k="nombre" value="${esc(p.datos.exportacion?.nombre_ejecutable || p.datos.nombre)}"></div><div style="width:120px"><label class="etiqueta-campo">Versión</label><input class="campo mono" data-k="version" value="${esc(p.datos.exportacion?.version || '1.0.0')}"></div></div>
     <div class="fila"><label class="etiqueta-campo">Carpeta de destino</label><div class="fila-flex"><input class="campo mono" data-k="destino" value="${esc(destinoDef)}"><button class="btn secundario" data-a="examinar">Examinar</button></div></div>
     <div class="fila">${interruptor(!!p.datos.exportacion?.pantalla_completa, 'Abrir a pantalla completa', 'completa')}</div>

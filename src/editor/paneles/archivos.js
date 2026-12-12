@@ -4,6 +4,7 @@ import { abrirArchivo, renombrarArchivo, borrarArchivo, nuevaCarpeta, nuevaEscen
 import { tipoRecurso, TIPOS_RECURSO, extension } from '../../motor/proyecto.js';
 import { icono } from '../../ui/iconos.js';
 import { el, esc, $, $$, menu } from '../../ui/componentes.js';
+import { pistaSoltar } from '../soltar.js';
 
 export function iconoArchivo(rel, carpeta) {
   if (carpeta) return { ic: 'carpeta', color: 'var(--texto-2)' };
@@ -14,26 +15,48 @@ export function iconoArchivo(rel, carpeta) {
   return { ic: t === 'escena' ? 'escena' : d.icono, color };
 }
 
+// Lo que hace el editor por su cuenta (el Rau de los Blueprints): solo se ve si se pide, para no confundir.
+const INTERNAS = ['generado'];
+const esInterna = (rel) => INTERNAS.some(c => rel === c || rel.startsWith(c + '/'));
+
 export function crearArchivos(contenedor, op = {}) {
   const modo = op.modo || 'lista';
-  const raiz = el(`<section class="panel" style="flex:1">
-    <div class="cab-panel"><h3>Archivos</h3><span class="mono">proyecto://${modo === 'cuadricula' ? '<span class="sub-ruta"></span>' : ''}</span></div>
-    <div class="desplazable"><div class="${modo === 'cuadricula' ? 'cuadricula-archivos' : 'lista-archivos'}"></div></div></section>`);
+  const raiz = el(`<section class="panel panel-archivos" style="flex:1" aria-label="Archivos del proyecto">
+    <div class="cab-panel"><h3 id="tit-archivos">Archivos</h3>${modo === 'cuadricula' ? '<span class="mono"><span class="sub-ruta"></span></span>' : ''}
+      <button class="btn texto peq btn-importar" data-ayuda="Copia imágenes, sonidos o modelos a tu proyecto. También puedes arrastrarlos desde tu escritorio.">${icono('subir', '', 15)}Importar</button></div>
+    <div class="filtro"><div class="buscador">${icono('buscar', '', 15)}<input class="campo" placeholder="Buscar archivos" aria-label="Buscar archivos"></div></div>
+    <div class="desplazable"><div class="${modo === 'cuadricula' ? 'cuadricula-archivos' : 'lista-archivos'}" role="tree" aria-labelledby="tit-archivos"></div>
+      ${pistaSoltar()}</div></section>`);
   contenedor.append(raiz);
   const cont = raiz.querySelector(modo === 'cuadricula' ? '.cuadricula-archivos' : '.lista-archivos');
-  const abiertas = op.abiertas || (est._carpetasAbiertas ||= new Set(['escenas', 'blueprints', 'generado', 'scripts']));
+  const abiertas = op.abiertas || (est._carpetasAbiertas ||= new Set(['escenas', 'blueprints', 'scripts']));
   let carpetaActual = '';
   let seleccionado = null;
+  let busqueda = '';
+  raiz.querySelector('.btn-importar').onclick = () => dialogoImportar();
+  raiz.querySelector('.filtro input').oninput = (e) => { busqueda = e.target.value.trim().toLowerCase(); pintar(); };
 
   function hijos(dir) {
     return est.archivos.filter(a => {
       const i = a.rel.lastIndexOf('/');
-      return (i < 0 ? '' : a.rel.slice(0, i)) === dir;
+      return (i < 0 ? '' : a.rel.slice(0, i)) === dir && (est.verInternas || !esInterna(a.rel)) && !a.nombre.startsWith('.');
     }).sort((a, b) => (b.carpeta - a.carpeta) || a.nombre.localeCompare(b.nombre, 'es'));
+  }
+
+  // Con búsqueda, una lista plana de los archivos que coinciden, con su carpeta al lado.
+  function pintarBusqueda() {
+    const r = est.archivos.filter(a => !a.carpeta && (est.verInternas || !esInterna(a.rel)) && a.rel.toLowerCase().includes(busqueda)).slice(0, 200);
+    if (!r.length) { cont.append(el(`<div class="vacio-texto">Ningún archivo se llama así.</div>`)); return; }
+    for (const a of r) {
+      const { ic, color } = iconoArchivo(a.rel);
+      const carpeta = a.rel.includes('/') ? a.rel.slice(0, a.rel.lastIndexOf('/')) : '';
+      cont.append(el(`<div class="fila-archivo ${seleccionado === a.rel ? 'sel' : ''}" role="treeitem" tabindex="-1" data-rel="${esc(a.rel)}" draggable="true" title="${esc(a.rel)}"><span style="color:${color}">${icono(ic, '', 15)}</span><span>${esc(a.nombre)}</span><span class="donde">${esc(carpeta)}</span></div>`));
+    }
   }
 
   function pintar() {
     cont.innerHTML = '';
+    if (modo !== 'cuadricula' && busqueda) { pintarBusqueda(); enfocable(); return; }
     if (modo === 'cuadricula') {
       raiz.querySelector('.sub-ruta').textContent = carpetaActual ? carpetaActual + '/' : '';
       if (carpetaActual) {
@@ -43,28 +66,62 @@ export function crearArchivos(contenedor, op = {}) {
       }
       for (const a of hijos(carpetaActual)) {
         const { ic, color } = iconoArchivo(a.rel, a.carpeta);
-        const it = el(`<div class="icono-archivo ${seleccionado === a.rel ? 'sel' : ''}" data-rel="${esc(a.rel)}" draggable="${!a.carpeta}" title="${esc(a.rel)}"><div class="caja" style="color:${color}">${icono(ic, '', 22)}</div><span>${esc(a.carpeta ? a.nombre : a.nombre.replace(/\.(fscn)$/, ''))}</span></div>`);
+        const it = el(`<div class="icono-archivo ${seleccionado === a.rel ? 'sel' : ''}" role="treeitem" tabindex="-1" data-rel="${esc(a.rel)}" data-soltar="carpeta:${esc(a.carpeta ? a.rel : carpetaActual)}" draggable="${!a.carpeta}" title="${esc(a.rel)}"><div class="caja" style="color:${color}">${icono(ic, '', 22)}</div><span>${esc(a.carpeta ? a.nombre : a.nombre.replace(/\.(fscn)$/, ''))}</span></div>`);
         it.dataset.carpeta = a.carpeta ? '1' : '';
         cont.append(it);
       }
+      enfocable();
       return;
     }
     const visitar = (dir, nivel) => {
       for (const a of hijos(dir)) {
         if (a.carpeta) {
           const abierta = abiertas.has(a.rel);
-          const f = el(`<div class="fila-archivo" data-rel="${esc(a.rel)}" data-carpeta="1" style="padding-left:${8 + nivel * 16}px">${icono(abierta ? 'carpetaAbierta' : 'carpeta', '', 16)}<span>${esc(a.nombre)}</span></div>`);
+          const n = est.archivos.filter(x => !x.carpeta && x.rel.startsWith(a.rel + '/')).length;
+          // Cada carpeta es también un sitio donde soltar archivos del escritorio.
+          const f = el(`<div class="fila-archivo" role="treeitem" aria-expanded="${abierta}" tabindex="-1" data-rel="${esc(a.rel)}" data-carpeta="1" data-soltar="carpeta:${esc(a.rel)}" style="padding-left:${8 + nivel * 16}px">${icono(abierta ? 'carpetaAbierta' : 'carpeta', '', 16)}<span>${esc(a.nombre)}</span>${n ? `<span class="cuenta">${n}</span>` : ''}</div>`);
           cont.append(f);
           if (abierta) visitar(a.rel, nivel + 1);
         } else {
           const { ic, color } = iconoArchivo(a.rel);
-          const f = el(`<div class="fila-archivo ${seleccionado === a.rel ? 'sel' : ''}" data-rel="${esc(a.rel)}" draggable="true" style="padding-left:${8 + nivel * 16}px" title="${esc(a.rel)}"><span style="color:${color}">${icono(ic, '', 15)}</span><span>${esc(a.nombre)}</span></div>`);
+          const f = el(`<div class="fila-archivo ${seleccionado === a.rel ? 'sel' : ''}" role="treeitem" tabindex="-1" data-rel="${esc(a.rel)}" draggable="true" data-soltar="carpeta:${esc(dir)}" style="padding-left:${8 + nivel * 16}px" title="${esc(a.rel)}"><span style="color:${color}">${icono(ic, '', 15)}</span><span>${esc(a.nombre)}</span></div>`);
           cont.append(f);
         }
       }
     };
     visitar('', 0);
+    if (!cont.children.length) cont.append(el(`<div class="vacio-texto">El proyecto aún no tiene archivos.</div>`));
+    enfocable();
   }
+
+  // Teclado: una sola fila del árbol se alcanza con Tab (la seleccionada o la primera); las flechas mueven por él.
+  function enfocable() {
+    const filas = [...cont.querySelectorAll('[data-rel]')];
+    const actual = filas.find(f => f.classList.contains('sel')) || filas[0];
+    if (actual) actual.tabIndex = 0;
+  }
+  cont.addEventListener('keydown', (e) => {
+    const f = e.target.closest('[data-rel]');
+    if (!f) return;
+    const filas = [...cont.querySelectorAll('[data-rel]')];
+    const i = filas.indexOf(f);
+    const ir = (j) => { const g = filas[Math.max(0, Math.min(filas.length - 1, j))]; if (!g) return; f.tabIndex = -1; g.tabIndex = 0; g.focus(); };
+    if (e.key === 'ArrowDown') { e.preventDefault(); ir(i + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); ir(i - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); ir(0); }
+    else if (e.key === 'End') { e.preventDefault(); ir(filas.length - 1); }
+    else if (f.dataset.carpeta && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      const abrir = e.key === 'ArrowRight';
+      if (abrir !== abiertas.has(f.dataset.rel)) { abrir ? abiertas.add(f.dataset.rel) : abiertas.delete(f.dataset.rel); pintar(); cont.querySelector(`[data-rel="${CSS.escape(f.dataset.rel)}"]`)?.focus(); }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (f.dataset.carpeta && modo === 'cuadricula') { carpetaActual = f.dataset.rel; pintar(); cont.querySelector('[data-rel]')?.focus(); }
+      else if (f.dataset.carpeta) f.click(); else abrirArchivo(f.dataset.rel);
+    } else if (e.key === ' ') { e.preventDefault(); f.click(); }
+    else if (e.key === 'F2') { e.preventDefault(); renombrarArchivo(f.dataset.rel); }
+    else if (e.key === 'Delete') { e.preventDefault(); borrarArchivo(f.dataset.rel); }
+  });
 
   cont.addEventListener('click', (e) => {
     const f = e.target.closest('[data-rel]');
@@ -116,7 +173,9 @@ export function crearArchivos(contenedor, op = {}) {
       { texto: 'Nuevo Blueprint', icono: 'blueprint', accion: async () => { const r = await nuevoBlueprint(null); if (r) abrirArchivo(r); } },
       { texto: 'Nuevo material', icono: 'material', accion: () => nuevoMaterial() },
       { texto: 'Nueva carpeta', icono: 'carpeta', accion: () => nuevaCarpeta(carpeta || '') },
-      { texto: 'Importar recursos…', icono: 'importar', accion: () => dialogoImportar(carpeta || undefined) },
+      { texto: 'Importar archivos…', icono: 'importar', accion: () => dialogoImportar(carpeta || undefined) },
+      '-',
+      { texto: est.verInternas ? 'Ocultar los archivos internos' : 'Mostrar los archivos internos (generado)', icono: est.verInternas ? 'ojoCerrado' : 'ojo', accion: () => { est.verInternas = !est.verInternas; bus.emit('archivos'); } },
     ]);
   });
 

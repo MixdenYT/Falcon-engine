@@ -1,0 +1,428 @@
+# Carga una escena 3D de Falcon (.fscn) para el juego nativo: las mallas como piezas con su matriz y su material,
+# las luces, la cámara y el entorno. Lee lo mismo que `Escena3D` (src/motor/escena3d.js) y que el visor de
+# falcon-rtx/src/main.rs.
+importar json
+importar formas
+importar glb
+
+estructura Pieza:
+    forma: entero            # índice de su forma (ver `formas_de`)
+    m: lista[decimal]        # su matriz en el mundo: 3 filas de 4
+    color: lista[decimal]    # lineal
+    rugosidad: decimal
+    metal: decimal
+    emision: lista[decimal]  # lineal, ya multiplicada por su fuerza
+
+estructura Luz:
+    pos: lista[decimal]
+    color: lista[decimal]    # lineal × intensidad (candelas, como en three.js)
+    alcance: decimal
+    radio: decimal           # de lo que emite (una bombilla, o el objeto que brilla): el rayo de sombra para antes
+
+estructura Escena:
+    piezas: lista[Pieza]
+    luces: lista[Luz]
+    sol_dir: lista[decimal]
+    sol_color: lista[decimal]
+    cielo: lista[decimal]
+    horizonte: lista[decimal]
+    ambiente: decimal
+    camara: lista[decimal]
+    fov: decimal
+    # Altura de cada personaje distinto: su cápsula es la forma 6 + su posición aquí.
+    alturas: lista[decimal]
+    sin_dibujar: entero
+    materiales: diccionario[texto, lista[decimal]]
+    # Para jugar: las piezas que chocan y no se mueven, las que se pueden empujar (con su peso) y el jugador.
+    solidas: lista[entero]
+    empujables: lista[entero]
+    pesos: lista[decimal]
+    jugador: entero
+    jugador_pos: lista[decimal]
+    jugador_altura: decimal
+    jugador_velocidad: decimal
+    jugador_salto: decimal
+    jugador_gravedad: decimal
+    # Con controles «primera_persona», la cámara va en los ojos y su cuerpo no se dibuja.
+    jugador_primera: booleano
+    # De qué nodo del .fscn sale cada pieza y cada luz (su id), para que la lógica del juego las mueva: la pieza es
+    # la matriz del nodo en el mundo por `pieza_local`. `pieza_propia`: su color sale del nodo (no de un .mat).
+    pieza_id: lista[texto]
+    pieza_local: lista[lista[decimal]]
+    pieza_propia: lista[booleano]
+    pieza_visible: lista[booleano]
+    luz_id: lista[texto]
+    luz_factor: lista[decimal]
+    luz_malla: lista[booleano]
+    sol_id: texto
+    entorno_id: texto
+    # Los modelos .glb: cada parte es una forma más, después de las cápsulas (forma 6 + nº de alturas + su número).
+    # Mientras se carga la escena las piezas de modelo llevan la forma −(número + 1); `cargar_escena` la corrige.
+    modelo_tris: lista[lista[decimal]]
+    modelo_numero: diccionario[texto, entero]
+    modelo_primera: lista[entero]
+    modelo_partes: lista[entero]
+    modelo_caja: lista[lista[decimal]]
+    modelo_material: lista[texto]
+    modelo_color: lista[lista[decimal]]
+    modelo_rugosidad: lista[decimal]
+    modelo_metal: lista[decimal]
+    modelo_emision: lista[lista[decimal]]
+    # Lo que choca y no se dibuja: la caja de cada modelo sólido (una matriz, como la de una pieza de cubo).
+    cajas_solidas: lista[lista[decimal]]
+    # Las texturas (rutas en el proyecto) y, de cada pieza, cuál lleva (−1 ninguna) y cuántos metros mide cada repetición
+    # (`escala_textura`). `tex_actual` y `tam_actual` son las de la pieza que se está creando.
+    texturas: lista[texto]
+    material_textura: diccionario[texto, texto]
+    pieza_textura: lista[entero]
+    pieza_tam: lista[decimal]
+    tex_actual: entero
+    tam_actual: decimal
+
+    func crear(este):
+        este.sol_dir = [0.3, 0.8, 0.5]
+        este.sol_color = [0.0, 0.0, 0.0]
+        este.cielo = [0.04, 0.08, 0.06]
+        este.horizonte = [0.1, 0.15, 0.12]
+        este.ambiente = 0.35
+        este.camara = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 4.0, 0.0, 0.0, 1.0, 10.0]
+        este.fov = 70.0
+        este.jugador = -1
+        este.tex_actual = -1
+        este.tam_actual = 2.0
+
+func identidad() -> lista[decimal]:
+    devolver [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+
+# a × b, matrices afines de 3 filas de 4 (la cuarta fila es 0 0 0 1).
+func por(a: lista[decimal], b: lista[decimal]) -> lista[decimal]:
+    r: lista[decimal] = []
+    para f en rango(3):
+        para c en rango(4):
+            s = a[4 * f] * b[c] + a[4 * f + 1] * b[4 + c] + a[4 * f + 2] * b[8 + c]
+            si c == 3:
+                s += a[4 * f + 3]
+            agregar(r, s)
+    devolver r
+
+# Posición, rotación (grados, orden YXZ como en three.js) y escala.
+func transformar(p: lista[decimal], g: lista[decimal], e: lista[decimal]) -> lista[decimal]:
+    k = PI / 180.0
+    cx = cos(g[0] * k)
+    sx = sen(g[0] * k)
+    cy = cos(g[1] * k)
+    sy = sen(g[1] * k)
+    cz = cos(g[2] * k)
+    sz = sen(g[2] * k)
+    # R = Ry · Rx · Rz
+    r = [cy * cz + sy * sx * sz, sy * sx * cz - cy * sz, sy * cx, cx * sz, cx * cz, -sx, cy * sx * sz - sy * cz, sy * sz + cy * sx * cz, cy * cx]
+    devolver [r[0] * e[0], r[1] * e[1], r[2] * e[2], p[0], r[3] * e[0], r[4] * e[1], r[5] * e[2], p[1], r[6] * e[0], r[7] * e[1], r[8] * e[2], p[2]]
+
+# "#RRGGBB" (sRGB) a lineal.
+func color_lineal(t: texto) -> lista[decimal]:
+    b = bytes(t)
+    r = [0.5, 0.5, 0.5]
+    si largo(b) != 7:
+        devolver r
+    para k en rango(3):
+        c = (hexadecimal(b[1 + 2 * k]) * 16 + hexadecimal(b[2 + 2 * k])) / 255.0
+        si c <= 0.04045:
+            r[k] = c / 12.92
+        sino:
+            r[k] = potencia((c + 0.055) / 1.055, 2.4)
+    devolver r
+
+func escalado(c: lista[decimal], k: decimal) -> lista[decimal]:
+    devolver [c[0] * k, c[1] * k, c[2] * k]
+
+# El material de un archivo .mat: [r, g, b, rugosidad, metal, er, eg, eb].
+# shortcut: lee los nodos por su nombre de plantilla (tinte, rug, met, emi) y no evalúa el grafo ni las texturas;
+# portar `evaluarMaterial` de src/motor/materiales.js cuando haga falta.
+func material(e: Escena, proyecto: texto, ruta: texto) -> lista[decimal]:
+    si tiene(e.materiales, ruta):
+        devolver e.materiales[ruta]
+    m = [0.8, 0.8, 0.8, 0.7, 0.0, 0.0, 0.0, 0.0]
+    si existe_archivo(proyecto + "/" + ruta):
+        j = leer_json(leer_archivo(proyecto + "/" + ruta))
+        fuerza = numero_en(j, 0, "intensidad_emision", 1.4)
+        para n en hijos(j, campo(j, campo(j, 0, "grafo"), "nodos")):
+            id = texto_en(j, n, "id", "")
+            si texto_en(j, n, "tipo", "") == "textura" y texto_en(j, n, "archivo", "") != "":
+                # shortcut: la textura multiplica al tinte, como en la plantilla de material; el grafo no se evalúa.
+                e.material_textura[ruta] = texto_en(j, n, "archivo", "")
+            si id == "tinte":
+                c = color_lineal(texto_en(j, n, "valor", "#CCCCCC"))
+                para k en rango(3):
+                    m[k] = c[k]
+            sino si id == "rug":
+                m[3] = numero_en(j, n, "valor", 0.7)
+            sino si id == "met":
+                m[4] = numero_en(j, n, "valor", 0.0)
+            sino si id == "emi":
+                c = color_lineal(texto_en(j, n, "valor", "#000000"))
+                para k en rango(3):
+                    m[5 + k] = c[k] * fuerza
+    e.materiales[ruta] = m
+    devolver m
+
+func termina_en(t: texto, final: texto) -> booleano:
+    a = bytes(minusculas(t))
+    b = bytes(final)
+    si largo(a) < largo(b):
+        devolver falso
+    para k en rango(largo(b)):
+        si a[largo(a) - largo(b) + k] != b[k]:
+            devolver falso
+    devolver verdadero
+
+# La textura de un .mat (su número en `e.texturas`), o −1 si no tiene.
+func textura_de_material(e: Escena, proyecto: texto, ruta: texto) -> entero:
+    material(e, proyecto, ruta)
+    si no tiene(e.material_textura, ruta):
+        devolver -1
+    archivo = e.material_textura[ruta]
+    para i en rango(largo(e.texturas)):
+        si e.texturas[i] == archivo:
+            devolver i
+    agregar(e.texturas, archivo)
+    devolver largo(e.texturas) - 1
+
+# Añade una pieza con el nodo del que sale (y la textura que toca ahora: `tex_actual`).
+func pieza_nueva(e: Escena, pieza: Pieza, id: texto, local: lista[decimal], propia: booleano, visible: booleano):
+    agregar(e.piezas, pieza)
+    agregar(e.pieza_textura, e.tex_actual)
+    agregar(e.pieza_tam, e.tam_actual)
+    agregar(e.pieza_id, id)
+    agregar(e.pieza_local, local)
+    agregar(e.pieza_propia, propia)
+    agregar(e.pieza_visible, visible)
+
+func luz_nueva(e: Escena, l: Luz, id: texto, factor: decimal, malla: booleano, visible: booleano):
+    si no visible:
+        l.color = [0.0, 0.0, 0.0]
+    agregar(e.luces, l)
+    agregar(e.luz_id, id)
+    agregar(e.luz_factor, factor)
+    agregar(e.luz_malla, malla)
+
+# Lo oculto también se carga (la lógica del juego puede mostrarlo), pero empieza sin verse.
+func visitar(j: Json, n: entero, padre: lista[decimal], e: Escena, proyecto: texto, visible_padre: booleano):
+    si cierto_en(j, n, "eliminado", falso):
+        devolver
+    se_ve = visible_padre y cierto_en(j, n, "visible", verdadero)
+    id = texto_en(j, n, "id", "")
+    p = campo(j, n, "props")
+    e.tex_actual = -1
+    g = por(padre, transformar(vector_en(j, p, "posicion", 0.0), vector_en(j, p, "rotacion", 0.0), vector_en(j, p, "escala", 1.0)))
+    tipo = texto_en(j, n, "tipo", "")
+    si tipo == "Malla3D" y texto_en(j, p, "modo", "solido") != "hueco":
+        # shortcut: los huecos (CSG) no recortan y los modelos .glb y .malla no se dibujan; portarlos cuando el
+        # juego nativo los necesite.
+        malla = texto_en(j, p, "malla", "cubo")
+        m = [0.0, 0.0, 0.0, numero_en(j, p, "rugosidad", 0.7), numero_en(j, p, "metalico", 0.0), 0.0, 0.0, 0.0]
+        c = color_lineal(texto_en(j, p, "color", "#8A8F8C"))
+        em = escalado(color_lineal(texto_en(j, p, "emision", "#000000")), numero_en(j, p, "intensidad_emision", 1.4))
+        para k en rango(3):
+            m[k] = c[k]
+            m[5 + k] = em[k]
+        si texto_en(j, p, "material", "") != "":
+            m = material(e, proyecto, texto_en(j, p, "material", ""))
+        color = [m[0], m[1], m[2]]
+        emision = [m[5], m[6], m[7]]
+        propio = texto_en(j, p, "material", "") == ""
+        e.tam_actual = numero_en(j, p, "escala_textura", 2.0)
+        si no propio:
+            e.tex_actual = textura_de_material(e, proyecto, texto_en(j, p, "material", ""))
+        si termina_en(malla, ".glb") o termina_en(malla, ".malla"):
+            # Un .malla envuelve un .glb: de qué modelo sale (`fuente`), un .mat por nombre de material (`ranuras`),
+            # su escala y cómo choca. shortcut: `eje_arriba`, los niveles de detalle y `empujable` (choca como sólido)
+            # no se usan todavía.
+            ruta_modelo = malla
+            escala_modelo = 1.0
+            choca_modelo = texto_en(j, p, "colision", "caja")
+            ranura_nombre: lista[texto] = []
+            ranura_mat: lista[texto] = []
+            si termina_en(malla, ".malla"):
+                ruta_modelo = ""
+                si existe_archivo(proyecto + "/" + malla):
+                    jm = leer_json(leer_archivo(proyecto + "/" + malla))
+                    ruta_modelo = texto_en(jm, 0, "fuente", "")
+                    escala_modelo = numero_en(jm, 0, "escala", 1.0)
+                    choca_modelo = texto_en(jm, 0, "colision", choca_modelo)
+                    para r en hijos(jm, campo(jm, 0, "ranuras")):
+                        agregar(ranura_nombre, texto_en(jm, r, "nombre", ""))
+                        agregar(ranura_mat, texto_en(jm, r, "material", ""))
+            k = -1
+            si termina_en(ruta_modelo, ".glb"):
+                k = modelo_de(e, proyecto, ruta_modelo)
+            si k < 0:
+                e.sin_dibujar += 1
+            sino:
+                gm = por(g, transformar([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [escala_modelo, escala_modelo, escala_modelo]))
+                local_modelo = transformar([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [escala_modelo, escala_modelo, escala_modelo])
+                para f en rango(e.modelo_primera[k], e.modelo_primera[k] + e.modelo_partes[k]):
+                    # Su material: el .mat del Inspector (todo el modelo), o el de su ranura, o el del glTF.
+                    c_parte = e.modelo_color[f]
+                    r_parte = e.modelo_rugosidad[f]
+                    m_parte = e.modelo_metal[f]
+                    em_parte = e.modelo_emision[f]
+                    mat_parte = texto_en(j, p, "material", "")
+                    si mat_parte == "":
+                        para q en rango(largo(ranura_nombre)):
+                            si ranura_nombre[q] == e.modelo_material[f]:
+                                mat_parte = ranura_mat[q]
+                    e.tex_actual = -1
+                    si mat_parte != "":
+                        e.tex_actual = textura_de_material(e, proyecto, mat_parte)
+                        mp = material(e, proyecto, mat_parte)
+                        c_parte = [mp[0], mp[1], mp[2]]
+                        r_parte = mp[3]
+                        m_parte = mp[4]
+                        em_parte = [mp[5], mp[6], mp[7]]
+                    pieza_nueva(e, Pieza(-(f + 1), gm, c_parte, r_parte, m_parte, em_parte), id, local_modelo, falso, se_ve)
+                si choca_modelo != "ninguna" y choca_modelo != "area":
+                    cm = e.modelo_caja[k]
+                    agregar(e.cajas_solidas, por(gm, transformar([(cm[0] + cm[3]) / 2, (cm[1] + cm[4]) / 2, (cm[2] + cm[5]) / 2], [0.0, 0.0, 0.0], [cm[3] - cm[0], cm[4] - cm[1], cm[5] - cm[2]])))
+        sino si termina_en(malla, ".gltf"):
+            e.sin_dibujar += 1
+        sino si malla == "escalera":
+            # Cinco peldaños, como geometriaPrimitiva('escalera').
+            para i en rango(5):
+                alto = (i + 1) / 5.0
+                peldano = transformar([0.0, alto / 2 - 0.5, -0.5 + (i + 0.5) / 5.0], [0.0, 0.0, 0.0], [1.0, alto, 0.2])
+                pieza_nueva(e, Pieza(F_CUBO, por(g, peldano), color, m[3], m[4], emision), id, peldano, propio, se_ve)
+                agregar(e.solidas, largo(e.piezas) - 1)
+        sino:
+            forma = F_CUBO
+            si malla == "esfera":
+                forma = F_ESFERA
+            sino si malla == "cilindro":
+                forma = F_CILINDRO
+            sino si malla == "plano" o malla == "terreno":
+                forma = F_PLANO
+            sino si malla == "cono":
+                forma = F_CONO
+            sino si malla == "capsula":
+                forma = F_CAPSULA
+            pieza_nueva(e, Pieza(forma, g, color, m[3], m[4], emision), id, identidad(), propio, se_ve)
+            choca = texto_en(j, p, "colision", "caja")
+            si choca != "ninguna" y choca != "area":
+                si cierto_en(j, p, "empujable", falso):
+                    agregar(e.empujables, largo(e.piezas) - 1)
+                    agregar(e.pesos, numero_en(j, p, "peso", 10.0))
+                sino:
+                    agregar(e.solidas, largo(e.piezas) - 1)
+            si emision[0] + emision[1] + emision[2] > 0.03:
+                # Lo que brilla ilumina: una luz en su centro con la fuerza de su superficie vista de frente.
+                ex = raiz(g[0] * g[0] + g[4] * g[4] + g[8] * g[8])
+                ey = raiz(g[1] * g[1] + g[5] * g[5] + g[9] * g[9])
+                ez = raiz(g[2] * g[2] + g[6] * g[6] + g[10] * g[10])
+                area = (ex * ey + ey * ez + ex * ez) / 3.0
+                luz_nueva(e, Luz([g[3], g[7], g[11]], escalado(emision, area), 0.0, 0.52 * raiz(ex * ex + ey * ey + ez * ez)), id, area, verdadero, se_ve)
+    sino si tipo == "Luz3D":
+        c = escalado(color_lineal(texto_en(j, p, "color", "#FFFFFF")), numero_en(j, p, "intensidad", 2.0))
+        tipo_luz = texto_en(j, p, "tipo_luz", "sol")
+        si tipo_luz == "puntual":
+            luz_nueva(e, Luz([g[3], g[7], g[11]], escalado(c, 2.0), numero_en(j, p, "alcance", 0.0), 0.05), id, 2.0, falso, se_ve)
+        sino si tipo_luz == "foco":
+            # shortcut: el foco alumbra en todas direcciones, como una bombilla; darle su cono cuando se note.
+            luz_nueva(e, Luz([g[3], g[7], g[11]], escalado(c, 3.0), numero_en(j, p, "alcance", 0.0), 0.05), id, 3.0, falso, se_ve)
+        sino:
+            # La luz viaja hacia el −Z del nodo: el sol está hacia su +Z.
+            largo_z = raiz(g[2] * g[2] + g[6] * g[6] + g[10] * g[10])
+            e.sol_dir = [g[2] / largo_z, g[6] / largo_z, g[10] / largo_z]
+            e.sol_color = c
+            e.sol_id = id
+            si no se_ve:
+                e.sol_color = [0.0, 0.0, 0.0]
+    sino si tipo == "Camara3D" y cierto_en(j, p, "actual", falso):
+        e.camara = g
+        e.fov = numero_en(j, p, "fov", 70.0)
+    sino si tipo == "Personaje3D":
+        # shortcut: siempre la cápsula, sin el modelo; usar el .glb cuando el juego nativo cargue modelos.
+        altura = numero_en(j, p, "altura", 1.8)
+        cual = -1
+        para i en rango(largo(e.alturas)):
+            si e.alturas[i] == altura:
+                cual = i
+        si cual < 0:
+            agregar(e.alturas, altura)
+            cual = largo(e.alturas) - 1
+        centro = transformar([0.0, altura / 2, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
+        pieza_nueva(e, Pieza(6 + cual, por(g, centro), color_lineal(texto_en(j, p, "color", "#3DDC84")), 0.55, 0.0, [0.0, 0.0, 0.0]), id, centro, verdadero, se_ve)
+        # El jugador: el primer personaje con controles.
+        si e.jugador < 0 y texto_en(j, p, "controles", "ninguno") != "ninguno":
+            e.jugador = largo(e.piezas) - 1
+            e.jugador_pos = [g[3], g[7], g[11]]
+            e.jugador_altura = altura
+            e.jugador_velocidad = numero_en(j, p, "velocidad", 5.0)
+            e.jugador_salto = numero_en(j, p, "salto", 6.0)
+            e.jugador_gravedad = numero_en(j, p, "gravedad", 18.0)
+            e.jugador_primera = texto_en(j, p, "controles", "ninguno") == "primera_persona"
+    sino si tipo == "Entorno":
+        e.cielo = color_lineal(texto_en(j, p, "cielo", "#0B1410"))
+        e.horizonte = color_lineal(texto_en(j, p, "horizonte", "#1A2620"))
+        e.ambiente = numero_en(j, p, "ambiente", 0.35)
+        e.entorno_id = id
+    para h en hijos(j, campo(j, n, "hijos")):
+        visitar(j, h, g, e, proyecto, se_ve)
+
+# El número del modelo .glb de esa ruta (lo lee la primera vez), o −1 si no se puede leer.
+func modelo_de(e: Escena, proyecto: texto, ruta: texto) -> entero:
+    si tiene(e.modelo_numero, ruta):
+        devolver e.modelo_numero[ruta]
+    md = leer_glb(proyecto + "/" + ruta)
+    si md.error != "":
+        imprimir("{ruta}: {md.error}")
+        e.modelo_numero[ruta] = -1
+        devolver -1
+    k = largo(e.modelo_primera)
+    agregar(e.modelo_primera, largo(e.modelo_tris))
+    agregar(e.modelo_partes, largo(md.partes))
+    agregar(e.modelo_caja, md.caja)
+    para parte en md.partes:
+        agregar(e.modelo_tris, parte.triangulos)
+        agregar(e.modelo_material, parte.material)
+        agregar(e.modelo_color, parte.color)
+        agregar(e.modelo_rugosidad, parte.rugosidad)
+        agregar(e.modelo_metal, parte.metal)
+        agregar(e.modelo_emision, parte.emision)
+    e.modelo_numero[ruta] = k
+    devolver k
+
+# La escena pedida o, sin ella, la principal del proyecto.
+func cargar_escena(proyecto: texto, escena: texto) -> Escena:
+    e = Escena()
+    ruta = escena
+    si ruta == "":
+        j = leer_json(leer_archivo(proyecto + "/proyecto.falcon"))
+        ruta = texto_en(j, 0, "escena_principal", "")
+    j = leer_json(leer_archivo(proyecto + "/" + ruta))
+    visitar(j, campo(j, 0, "raiz"), identidad(), e, proyecto, verdadero)
+    # Las partes de los modelos van después de las cápsulas, que ya se saben todas.
+    para pieza en e.piezas:
+        si pieza.forma < 0:
+            pieza.forma = 6 + largo(e.alturas) - pieza.forma - 1
+    devolver e
+
+# Los triángulos de la forma `i` de una escena, y qué normal usa el shader: 0 la de la cara, 1 esfera, 2 cilindro,
+# 3 cápsula (con su radio y su media altura).
+func malla_de_forma(e: Escena, i: entero) -> lista[decimal]:
+    si i >= 6 + largo(e.alturas):
+        devolver e.modelo_tris[i - 6 - largo(e.alturas)]
+    si i >= 6:
+        devolver malla_de(F_CAPSULA, 0.38, maximo(0.1, e.alturas[i - 6] - 0.76) / 2)
+    devolver malla_de(i, 0.32, 0.18)
+
+func normal_de_forma(e: Escena, i: entero) -> lista[decimal]:
+    si i >= 6 + largo(e.alturas):
+        devolver [0.0, 0.0, 0.0]
+    si i >= 6:
+        devolver [3.0, 0.38, maximo(0.1, e.alturas[i - 6] - 0.76) / 2]
+    si i == F_ESFERA:
+        devolver [1.0, 0.0, 0.0]
+    si i == F_CILINDRO:
+        devolver [2.0, 0.0, 0.0]
+    si i == F_CAPSULA:
+        devolver [3.0, 0.32, 0.18]
+    devolver [0.0, 0.0, 0.0]

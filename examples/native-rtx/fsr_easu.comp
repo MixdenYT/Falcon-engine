@@ -37,5 +37,7 @@ void main() {
     ffxFsrPopulateEasuConstants(c0, c1, c2, c3, d.tam.x, d.tam.y, d.tam.x, d.tam.y, d.tam.z, d.tam.w);
     vec3 pix;
     ffxFsrEasuFloat(pix, ip, c0, c1, c2, c3);
-    imageStore(salida, ivec2(ip), vec4(pix, 1.0));
+    // El alfa (la luz de la escena, para el resplandor y la exposición automática): el del píxel de entrada más cercano.
+    ivec2 o = clamp(ivec2((vec2(ip) + 0.5) * d.tam.xy / d.tam.zw), ivec2(0), ivec2(d.tam.xy) - 1);
+    imageStore(salida, ivec2(ip), vec4(pix, imageLoad(entrada, o).a));
 }

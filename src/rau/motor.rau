@@ -223,6 +223,16 @@ externa func trazado_rayos(activo: booleano) -> booleano
 externa func reescalado() -> texto
 externa func reescalado(modo: texto) -> texto
 externa func reescalado(modo: texto, calidad: texto) -> texto
+# Ajustes gráficos de Falcon RTX, para tus menús de ajustes. `nombre`: "rtx" (trazado de rayos), "dlss" o "fsr"
+# (FSR 3); `nivel`: "desactivado", "bajo", "medio" o "alto". Sin nivel devuelve el que hay; con él lo pone y devuelve
+# el que queda (DLSS y FSR no van a la vez: encender uno apaga el otro; lo que el proyecto no tiene instalado se queda
+# en "desactivado"). Los de serie se eligen en Ajustes del proyecto › Gráficos.
+externa func ajuste_grafico(nombre: texto) -> texto
+externa func ajuste_grafico(nombre: texto, nivel: texto) -> texto
+# Si se puede usar: instalado en el proyecto (Ajustes del proyecto › Complementos) y en un equipo que lo admite.
+externa func ajuste_grafico_disponible(nombre: texto) -> booleano
+# Los niveles, en orden: ["desactivado", "bajo", "medio", "alto"] (para recorrerlos en un botón).
+externa func niveles_graficos() -> lista[texto]
 externa func pausar_juego()
 externa func pausar_juego(pausado: booleano)
 

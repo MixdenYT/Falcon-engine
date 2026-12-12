@@ -1,0 +1,20 @@
+#version 460
+// Después de DLSS (dlss.rau): la imagen escalada por DLSS recupera su alfa (la luz de la escena antes del tono, que leen
+// el resplandor y la exposición automática; DLSS no lo conserva), que se toma de la imagen trazada en el mismo punto, y
+// se le ponen encima los rótulos si extra.z = 1 (el juego nativo; en el enlace los pinta el juego).
+// Mismo esquema de descriptores que FSR (rayos.rau, «DLSS»).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform image2D salida;
+layout(binding = 1, rgba8) uniform readonly image2D trazado;
+layout(binding = 2) readonly buffer Rotulos { uint rotulo[]; };
+// tam.xy: tamaño de la salida · tam.zw: tamaño del trazado · extra.z: 1 si van los rótulos
+layout(push_constant) uniform Datos { vec4 tam; vec4 extra; } d;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(d.tam.x) || p.y >= int(d.tam.y)) return;
+    vec3 c = imageLoad(salida, p).rgb;
+    float a = imageLoad(trazado, ivec2((vec2(p) + 0.5) * d.tam.zw / d.tam.xy)).a;
+    vec4 r = d.extra.z > 0.5 ? unpackUnorm4x8(rotulo[p.y * int(d.tam.x) + p.x]) : vec4(0.0);
+    imageStore(salida, p, vec4(c * (1.0 - r.a) + r.rgb, a * (1.0 - r.a)));
+}

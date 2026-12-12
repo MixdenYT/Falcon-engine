@@ -32,7 +32,7 @@ export async function compilarJuegoNativo3d({ proyecto, escena, salida, build = 
   if (!rau) throw new Error('Falta el compilador de Rau para Windows x64 (RAU_DIR / RAU).');
   salida ||= join(build, 'falcon-rayos.exe');
   mkdirSync(join(build, 'nativo'), { recursive: true });
-  for (const f of ['rayos.rau', 'rayos_spv.rau', 'fsr_spv.rau', 'json.rau', 'formas.rau', 'escena.rau', 'rotulos.rau', 'glb.rau', 'imagen.rau', 'entrada.rau']) copyFileSync(join(ejemplo, f), join(build, f));
+  for (const f of ['rayos.rau', 'rayos_spv.rau', 'fsr_spv.rau', 'json.rau', 'formas.rau', 'escena.rau', 'rotulos.rau', 'glb.rau', 'imagen.rau', 'entrada.rau', 'dlss.rau', 'fsr3_spv.rau']) copyFileSync(join(ejemplo, f), join(build, f));
   copyFileSync(join(rau.dir, 'ejemplos/nativo/bufer.rau'), join(build, 'nativo/bufer.rau'));
   // La física es la del motor: los mismos fuentes que Falcon compila a nucleo.wasm, y los cuerpos rígidos.
   for (const f of ['fisica3d.rau', 'movimiento3d.rau', 'rigidos3d.rau', 'vehiculo3d.rau']) copyFileSync(join(falcon, 'src/motor/rau', f), join(build, f));
@@ -79,7 +79,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
     console.log(`rayos_spv.rau: ${palabras.length} palabras`);
     // FSR 1 (AMD): EASU y RCAS, con los encabezados del FidelityFX SDK de examples/native-rtx/ffx.
     const funciones = [];
-    for (const [nombre, archivo] of [['easu', 'fsr_easu.comp'], ['rcas', 'fsr_rcas.comp']]) {
+    // Y el resplandor (resplandor_h.comp y resplandor_v.comp), con el mismo esquema de descriptores.
+    for (const [nombre, archivo] of [['easu', 'fsr_easu.comp'], ['rcas', 'fsr_rcas.comp'], ['resplandor_h', 'resplandor_h.comp'], ['resplandor_v', 'resplandor_v.comp'], ['taa', 'taa.comp'], ['taa_copia', 'taa_copia.comp'], ['dlss_final', 'dlss_final.comp']]) {
       const destino = join(build, nombre + '.spv');
       const c = spawnSync(process.env.GLSLANG, ['-V', '--target-env', 'vulkan1.2', join(ejemplo, archivo), '-o', destino], { encoding: 'utf8' });
       if (c.status !== 0) { console.error(c.stdout + c.stderr); process.exit(1); }
@@ -89,8 +90,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
       for (let i = 0; i < p.length; i += 16) filas.push('        ' + p.slice(i, i + 16).join(', '));
       funciones.push(`func ${nombre}() -> lista[entero]:\n    devolver [\n${filas.join(',\n')}\n    ]\n`);
     }
-    writeFileSync(join(ejemplo, 'fsr_spv.rau'), `# Generado desde fsr_easu.comp y fsr_rcas.comp con \`node herramientas/rtx-nativo.mjs\` (GLSLANG=…) · no editar a mano.\n# FSR 1 de AMD (FidelityFX SDK, licencia MIT: ffx/LICENSE.txt) compilado a SPIR-V, en palabras de 32 bits.\n${funciones.join('\n')}`);
+    writeFileSync(join(ejemplo, 'fsr_spv.rau'), `# Generado desde fsr_easu.comp, fsr_rcas.comp, resplandor_h.comp, resplandor_v.comp, taa.comp, taa_copia.comp y dlss_final.comp con \`node herramientas/rtx-nativo.mjs\` (GLSLANG=…) · no editar a mano.\n# FSR 1 de AMD (FidelityFX SDK, licencia MIT: ffx/LICENSE.txt) , el resplandor y el TAA compilados a SPIR-V, en palabras de 32 bits.\n${funciones.join('\n')}`);
     console.log('fsr_spv.rau: EASU y RCAS');
+    // FSR 3 (AMD): sus ocho pases, con sus enlaces (herramientas/fsr3-shaders.mjs).
+    const { compilarFsr3 } = await import('./fsr3-shaders.mjs');
+    console.log(`fsr3_spv.rau: ${compilarFsr3({ glslang: process.env.GLSLANG, ejemplo, build }).length} pases de FSR 3`);
   }
   try {
     const c = await compilarJuegoNativo3d({ proyecto: opcion('proyecto'), escena: opcion('escena'), salida: opcion('salida'), build });

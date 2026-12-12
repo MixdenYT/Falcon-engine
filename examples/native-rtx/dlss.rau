@@ -1,0 +1,249 @@
+# dlss.rau · DLSS (NVIDIA) desde Rau, sin la biblioteca de C++ del SDK.
+#
+# El controlador de NVIDIA trae el núcleo de NGX (`_nvngx.dll`, en la carpeta del controlador; su ruta está en el
+# registro: NGX_HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore, FullPath) y exporta la API de C de Vulkan
+# (NVSDK_NGX_VULKAN_*). Aquí se carga, se piden sus funciones por su nombre y se llaman por su dirección
+# (`rau:indirecta`). Los parámetros son un objeto de C++ (NVSDK_NGX_Parameter): sus métodos se llaman por su tabla
+# virtual. DLSS en sí (`nvngx_dlss.dll`, 59 MB, del SDK de NVIDIA: github.com/NVIDIA/DLSS) no va en el motor: lo
+# instala cada proyecto (Ajustes del proyecto › Complementos) y su carpeta se le da a NGX al empezar.
+#
+# Necesita GetModuleHandleW de kernel32 (la declara rayos.rau).
+#
+# Uso (rayos.rau):
+#     dlss_cargar()                          # "" si se puede; si no, por qué no
+#     dlss_extensiones(...)                  # las de instancia y dispositivo que hay que encender en Vulkan
+#     dlss_empezar(instancia, fisico, dispositivo, carpeta_datos, carpeta_dlss)
+#     dlss_crear(ordenes, ancho, alto, ancho_salida, alto_salida, calidad)
+#     dlss_evaluar(ordenes, color, profundidad, movimiento, salida, temblor_x, temblor_y, reiniciar)
+importar nativo.bufer
+
+externa "kernel32.dll" func LoadLibraryW(ruta: entero) -> entero
+externa "kernel32.dll" func GetProcAddress(modulo: entero, nombre: entero) -> entero
+externa "advapi32.dll" func RegGetValueW(clave: entero, subclave: entero, valor: entero, opciones: u32, tipo: entero, datos: entero, n: entero) -> i32
+
+# Las funciones de NGX (la primera, su dirección).
+externa "rau:indirecta" func ngx_requeridas(f: entero, n_inst: entero, inst: entero, n_disp: entero, disp: entero) -> i32
+externa "rau:indirecta" func ngx_iniciar(f: entero, aplicacion: entero, datos: entero, instancia: entero, fisico: entero, dispositivo: entero, gipa: entero, gdpa: entero, info: entero, version: u32) -> i32
+externa "rau:indirecta" func ngx_iniciar6(f: entero, aplicacion: entero, datos: entero, instancia: entero, fisico: entero, dispositivo: entero, version: u32) -> i32
+externa "rau:indirecta" func ngx_capacidades(f: entero, salida: entero) -> i32
+externa "rau:indirecta" func ngx_crear(f: entero, ordenes: entero, rasgo: u32, parametros: entero, manejador: entero) -> i32
+externa "rau:indirecta" func ngx_evaluar(f: entero, ordenes: entero, manejador: entero, parametros: entero, progreso: entero) -> i32
+externa "rau:indirecta" func ngx_soltar(f: entero, manejador: entero) -> i32
+externa "rau:indirecta" func ngx_cerrar(f: entero, dispositivo: entero) -> i32
+# Los métodos de NVSDK_NGX_Parameter (su primer argumento, `this`).
+externa "rau:indirecta" func ngx_poner_ull(f: entero, este: entero, nombre: entero, v: entero)
+externa "rau:indirecta" func ngx_poner_f(f: entero, este: entero, nombre: entero, v: f32)
+externa "rau:indirecta" func ngx_poner_i(f: entero, este: entero, nombre: entero, v: i32)
+externa "rau:indirecta" func ngx_poner_ptr(f: entero, este: entero, nombre: entero, v: entero)
+externa "rau:indirecta" func ngx_leer_i(f: entero, este: entero, nombre: entero, salida: entero) -> i32
+
+# El registro de 64 bits: HKEY_LOCAL_MACHINE (0x80000002 con signo) y RRF_RT_REG_SZ.
+const NGX_HKLM = -2147483646
+const NGX_VERSION = 21
+# Los métodos virtuales de NVSDK_NGX_Parameter, en el orden de la tabla de MSVC: las sobrecargas de un mismo nombre van
+# juntas y al revés de como se declaran (Set(void*) … Set(unsigned long long), Get(void**) … Get(unsigned long long)).
+const NGX_PONER_PTR = 0
+const NGX_PONER_I = 3
+const NGX_PONER_F = 6
+const NGX_PONER_ULL = 7
+const NGX_LEER_I = 11
+
+global ngx_modulo = 0
+global ngx_listo = falso
+global ngx_parametros = 0
+global ngx_manejador = 0
+global ngx_motivo = ""
+
+func ngx_funcion(nombre: texto) -> entero:
+    b = bufer(largo(bytes(nombre)) + 1)
+    poner_texto(b, 0, nombre)
+    devolver GetProcAddress(ngx_modulo, direccion(b, 0))
+
+# Un texto de C que dura todo el programa.
+func texto_c_dlss(t: texto) -> entero:
+    b = bufer(largo(bytes(t)) + 1)
+    poner_texto(b, 0, t)
+    devolver direccion(b, 0)
+
+func texto_ancho_dlss(t: texto) -> entero:
+    b = bufer(2 * largo(bytes(t)) + 4)
+    poner_texto_ancho(b, 0, t)
+    devolver direccion(b, 0)
+
+func texto_de_c_dlss(dir: entero) -> texto:
+    b = Bufer(dir, 256)
+    letras: lista[entero] = []
+    mientras largo(letras) < 255 y leer_u8(b, largo(letras)) != 0:
+        agregar(letras, leer_u8(b, largo(letras)))
+    devolver texto_de_bytes(letras, 0, largo(letras))
+
+# Carga el núcleo de NGX del controlador. Devuelve "" si está; si no, por qué no.
+func dlss_cargar() -> texto:
+    si ngx_modulo != 0:
+        devolver ""
+    datos = bufer(1040)
+    n = bufer(8)
+    poner_i32(n, 0, 1040)
+    si RegGetValueW(NGX_HKLM, texto_ancho_dlss("SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore"), texto_ancho_dlss("FullPath"), 2, 0, direccion(datos, 0), direccion(n, 0)) != 0:
+        devolver "el controlador no tiene NGX (hace falta una gráfica NVIDIA RTX con un controlador reciente)"
+    letras: lista[entero] = []
+    k = 0
+    mientras k < 1030 y leer_u16(datos, k) != 0:
+        agregar(letras, leer_u16(datos, k))
+        k += 2
+    carpeta = texto_de_bytes(letras, 0, largo(letras))
+    ngx_modulo = LoadLibraryW(texto_ancho_dlss(carpeta + "\\_nvngx.dll"))
+    si ngx_modulo == 0:
+        devolver "no se puede cargar " + carpeta + "\\_nvngx.dll"
+    devolver ""
+
+# Las extensiones de Vulkan que necesita NGX: [las de instancia..., "|", las de dispositivo...].
+func dlss_extensiones() -> lista[texto]:
+    r: lista[texto] = []
+    f = ngx_funcion("NVSDK_NGX_VULKAN_RequiredExtensions")
+    si f == 0:
+        devolver r
+    s = bufer(32)
+    si ngx_requeridas(f, direccion(s, 0), direccion(s, 8), direccion(s, 16), direccion(s, 24)) != 1:
+        devolver r
+    para i en rango(leer_i32(s, 0)):
+        agregar(r, texto_de_c_dlss(cargar_i64(leer_i64(s, 8) + 8 * i)))
+    agregar(r, "|")
+    para i en rango(leer_i32(s, 16)):
+        agregar(r, texto_de_c_dlss(cargar_i64(leer_i64(s, 24) + 8 * i)))
+    devolver r
+
+# Un método de los parámetros (por su hueco en la tabla virtual).
+func ngx_metodo(param: entero, hueco: entero) -> entero:
+    devolver cargar_i64(cargar_i64(param) + 8 * hueco)
+
+func ngx_ent(param: entero, nombre: texto, v: entero):
+    ngx_poner_i(ngx_metodo(param, NGX_PONER_I), param, texto_c_dlss(nombre), v)
+
+func ngx_ull(param: entero, nombre: texto, v: entero):
+    ngx_poner_ull(ngx_metodo(param, NGX_PONER_ULL), param, texto_c_dlss(nombre), v)
+
+func ngx_dec(param: entero, nombre: texto, v: decimal):
+    ngx_poner_f(ngx_metodo(param, NGX_PONER_F), param, texto_c_dlss(nombre), v)
+
+func ngx_ptr(param: entero, nombre: texto, v: entero):
+    ngx_poner_ptr(ngx_metodo(param, NGX_PONER_PTR), param, texto_c_dlss(nombre), v)
+
+func ngx_leer_ent(param: entero, nombre: texto) -> entero:
+    s = bufer(8)
+    poner_i32(s, 0, -12345)
+    r = ngx_leer_i(ngx_metodo(param, NGX_LEER_I), param, texto_c_dlss(nombre), direccion(s, 0))
+    si r != 1:
+        devolver -1
+    devolver leer_i32(s, 0)
+
+# Arranca NGX con el dispositivo de Vulkan (creado con dlss_extensiones encendidas). `datos`: una carpeta donde NGX
+# pueda escribir su registro; `carpeta_dlss`: donde está nvngx_dlss.dll. Devuelve "" si DLSS se puede usar.
+func dlss_empezar(instancia: entero, fisico: entero, dispositivo: entero, datos: texto, carpeta_dlss: texto) -> texto:
+    vk = GetModuleHandleW(texto_ancho_dlss("vulkan-1.dll"))
+    gipa = GetProcAddress(vk, texto_c_dlss("vkGetInstanceProcAddr"))
+    gdpa = GetProcAddress(vk, texto_c_dlss("vkGetDeviceProcAddr"))
+    # NVSDK_NGX_FeatureCommonInfo: PathListInfo { const wchar_t** Path; unsigned int Length } y lo demás a cero.
+    rutas = bufer(8)
+    poner_i64(rutas, 0, texto_ancho_dlss(carpeta_dlss))
+    info = bufer(64)
+    poner_i64(info, 0, direccion(rutas, 0))
+    poner_i32(info, 8, 1)
+    f = ngx_funcion("NVSDK_NGX_VULKAN_Init")
+    si f == 0:
+        devolver "el controlador no tiene NVSDK_NGX_VULKAN_Init"
+    # El identificador de aplicación de pruebas de los ejemplos de NVIDIA.
+    # El núcleo del controlador tiene la firma corta (sin las funciones de Vulkan ni las rutas): la DLL de DLSS se busca
+    # en la carpeta del programa.
+    r = ngx_iniciar6(f, 231313132, texto_ancho_dlss(datos), instancia, fisico, dispositivo, NGX_VERSION)
+    si r != 1:
+        devolver "NGX no arranca (código {r})"
+    s = bufer(8)
+    r = ngx_capacidades(ngx_funcion("NVSDK_NGX_VULKAN_GetCapabilityParameters"), direccion(s, 0))
+    si r != 1:
+        devolver "NGX no da sus capacidades (código {r})"
+    ngx_parametros = leer_i64(s, 0)
+    disponible = ngx_leer_ent(ngx_parametros, "SuperSampling.Available")
+    si disponible != 1:
+        necesita = ngx_leer_ent(ngx_parametros, "SuperSampling.NeedsUpdatedDriver")
+        si necesita == 1:
+            devolver "DLSS necesita un controlador más nuevo"
+        devolver "DLSS no está disponible en esta gráfica (o falta nvngx_dlss.dll en " + carpeta_dlss + "; SuperSampling.Available = {disponible})"
+    ngx_listo = verdadero
+    devolver ""
+
+# La calidad de DLSS (NVSDK_NGX_PerfQuality_Value) por el nombre de la del motor.
+func calidad_dlss(calidad: texto) -> entero:
+    si calidad == "rendimiento":
+        devolver 0
+    si calidad == "equilibrado":
+        devolver 1
+    si calidad == "ultra_rendimiento":
+        devolver 3
+    si calidad == "nativa":
+        devolver 5
+    devolver 2
+
+# Crea (o vuelve a crear) DLSS para esos tamaños. Graba en `ordenes` (un búfer de órdenes empezado).
+func dlss_crear(ordenes: entero, ancho: entero, alto: entero, ancho_salida: entero, alto_salida: entero, calidad: texto) -> texto:
+    si no ngx_listo:
+        devolver "DLSS no ha arrancado"
+    si ngx_manejador != 0:
+        ngx_soltar(ngx_funcion("NVSDK_NGX_VULKAN_ReleaseFeature"), ngx_manejador)
+        ngx_manejador = 0
+    p = ngx_parametros
+    ngx_ent(p, "CreationNodeMask", 1)
+    ngx_ent(p, "VisibilityNodeMask", 1)
+    ngx_ent(p, "Width", ancho)
+    ngx_ent(p, "Height", alto)
+    ngx_ent(p, "OutWidth", ancho_salida)
+    ngx_ent(p, "OutHeight", alto_salida)
+    ngx_ent(p, "PerfQualityValue", calidad_dlss(calidad))
+    # NVSDK_NGX_DLSS_Feature_Flags: los vectores van a la resolución del trazado (MVLowRes, 2) y la profundidad, al
+    # revés (DepthInverted, 8: 1 cerca, 0 lejos). La imagen ya viene con su tono (no IsHDR).
+    ngx_ent(p, "DLSS.Feature.Create.Flags", 2 + 8)
+    ngx_ent(p, "DLSS.Enable.Output.Subrects", 0)
+    s = bufer(8)
+    r = ngx_crear(ngx_funcion("NVSDK_NGX_VULKAN_CreateFeature"), ordenes, 1, p, direccion(s, 0))
+    si r != 1:
+        devolver "DLSS no se puede crear (código {r})"
+    ngx_manejador = leer_i64(s, 0)
+    devolver ""
+
+# NVSDK_NGX_Resource_VK de una imagen (un nivel, una capa, color): vista, imagen, rango, formato, tamaño y si se escribe.
+func dlss_recurso(vista: entero, imagen: entero, formato: entero, ancho: entero, alto: entero, escribe: booleano) -> entero:
+    b = bufer(64)
+    poner_i64(b, 0, vista)
+    poner_i64(b, 8, imagen)
+    poner_i32(b, 16, 1)
+    poner_i32(b, 24, 1)
+    poner_i32(b, 32, 1)
+    poner_i32(b, 36, formato)
+    poner_i32(b, 40, ancho)
+    poner_i32(b, 44, alto)
+    # Type (NVSDK_NGX_RESOURCE_VK_TYPE_VK_IMAGEVIEW = 0) y ReadWrite.
+    poner_i32(b, 48, 0)
+    si escribe:
+        poner_u8(b, 52, 1)
+    devolver direccion(b, 0)
+
+# Escala la imagen del trazado a la de salida. Graba en `ordenes`. Los recursos, de dlss_recurso.
+func dlss_evaluar(ordenes: entero, color: entero, profundidad: entero, movimiento: entero, salida: entero, ancho: entero, alto: entero, temblor_x: decimal, temblor_y: decimal, reiniciar: booleano) -> entero:
+    p = ngx_parametros
+    ngx_ptr(p, "Color", color)
+    ngx_ptr(p, "Output", salida)
+    ngx_ptr(p, "Depth", profundidad)
+    ngx_ptr(p, "MotionVectors", movimiento)
+    ngx_dec(p, "Jitter.Offset.X", temblor_x)
+    ngx_dec(p, "Jitter.Offset.Y", temblor_y)
+    ngx_dec(p, "MV.Scale.X", 1.0)
+    ngx_dec(p, "MV.Scale.Y", 1.0)
+    ngx_ent(p, "Reset", 0)
+    si reiniciar:
+        ngx_ent(p, "Reset", 1)
+    ngx_ent(p, "DLSS.Render.Subrect.Dimensions.Width", ancho)
+    ngx_ent(p, "DLSS.Render.Subrect.Dimensions.Height", alto)
+    devolver ngx_evaluar(ngx_funcion("NVSDK_NGX_VULKAN_EvaluateFeature"), ordenes, ngx_manejador, p, 0)
+
+func dlss_motivo() -> texto:
+    devolver ngx_motivo

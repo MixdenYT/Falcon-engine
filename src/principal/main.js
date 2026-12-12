@@ -13,10 +13,6 @@ const { rutaDeUrl, rutaReal, permitida, puedeBorrar, paginaDe, urlExterna, permi
 const RAIZ_APP = path.resolve(__dirname, '..', '..');
 const ICONO = path.join(RAIZ_APP, 'recursos', 'icono.png');
 const VERSION = require(path.join(RAIZ_APP, 'package.json')).version;
-// Falcon RTX (falcon-rtx/): la escena 3D con trazado de rayos, DLSS y FSR. Lo compila el workflow de releases;
-// sin él (arm64, o sin compilar en desarrollo) el editor no ofrece el botón.
-const BINARIO_RTX = path.join(app.isPackaged ? path.join(process.resourcesPath, 'falcon-rtx') : path.join(RAIZ_APP, 'falcon-rtx', 'dist'),
-  process.platform === 'win32' ? 'falcon-rtx.exe' : 'falcon-rtx');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'falcon', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
@@ -224,7 +220,8 @@ ipcMain.handle('app:info', (e) => de(e, ...TODAS) && {
   electron: process.versions.electron, raizApp: RAIZ_APP,
   documentos: app.getPath('documents'), inicio: app.getPath('home'),
   usuario: require('node:os').userInfo().username,
-  rtx: fs.existsSync(BINARIO_RTX),
+  // El trazado de rayos en Rau (src/principal/rtx.js): si está, el editor ofrece «Probar con trazado de rayos».
+  rtx: !!require('./rtx.js').ejecutable(RAIZ_APP),
   nativo: NATIVO_RAU,
 });
 // El juego solo necesita los ajustes, no la lista de proyectos recientes.
@@ -312,6 +309,59 @@ ipcMain.handle('fs:copiar', async (e, origen, destino) => {
   if (!a) throw new Error(NO_PERMITIDA);
   await fsp.cp(a, b, { recursive: true, force: false, errorOnExist: false });
   return true;
+});
+// ---- IPC: complementos del proyecto (Ajustes del proyecto › Complementos) ----
+// DLSS de NVIDIA: nvngx_dlss.dll (59 MB) en <proyecto>/complementos/dlss, con su licencia y un aviso. Desde un SDK de
+// DLSS ya descargado (la carpeta la elige el usuario en un diálogo) o desde el repositorio oficial de NVIDIA
+// (github.com/NVIDIA/DLSS). El trazador de Rau lo usa con el NGX del controlador (examples/native-rtx/dlss.rau).
+const DLSS_REPO = 'https://github.com/NVIDIA/DLSS/raw/main/';
+const AVISO_DLSS = `DLSS de NVIDIA, instalado por Falcon Engine (Ajustes del proyecto › Complementos).
+
+nvngx_dlss.dll es del SDK de DLSS de NVIDIA (https://github.com/NVIDIA/DLSS) y se usa según su licencia
+(LICENSE.txt, en esta carpeta). Se puede incluir dentro de un juego, pero no repartir sola.
+La licencia pide que un juego que use DLSS muestre las marcas de NVIDIA (por ejemplo «NVIDIA DLSS») en la
+pantalla de inicio, en «Acerca de» si la tiene y en los créditos.
+Al exportar, Falcon pone la DLL junto al trazador de rayos.
+`;
+ipcMain.handle('complementos:dlss', async (e, op = {}) => {
+  if (!de(e, 'editor')) throw new Error(NO_PERMITIDA);
+  const proyecto = paraEscribir(e, String(op.proyecto || ''));
+  if (!fs.existsSync(archivoProyecto(proyecto))) throw new Error('No es la carpeta de un proyecto.');
+  const carpeta = path.join(proyecto, 'complementos', 'dlss'), destino = path.join(carpeta, 'nvngx_dlss.dll');
+  await fsp.mkdir(carpeta, { recursive: true });
+  const esDll = async (f) => { const fd = await fsp.open(f, 'r'); try { const b = Buffer.alloc(2); await fd.read(b, 0, 2, 0); return b.toString() === 'MZ'; } finally { await fd.close(); } };
+  if (op.sdk) {
+    // Del SDK descargado: la carpeta del repositorio entero o la que tiene la DLL.
+    const sdk = rutaPermitida(e, op.sdk);
+    if (!sdk) throw new Error(NO_PERMITIDA);
+    const dll = [path.join(sdk, 'nvngx_dlss.dll'), path.join(sdk, 'lib', 'Windows_x86_64', 'rel', 'nvngx_dlss.dll')].find((f) => fs.existsSync(f));
+    if (!dll || !(await esDll(dll))) throw new Error('En esa carpeta no está nvngx_dlss.dll (ni en lib/Windows_x86_64/rel).');
+    await fsp.copyFile(dll, destino);
+    const licencia = [path.join(sdk, 'LICENSE.txt'), path.join(path.dirname(dll), 'LICENSE.txt')].find((f) => fs.existsSync(f));
+    if (licencia) await fsp.copyFile(licencia, path.join(carpeta, 'LICENSE.txt'));
+  } else if (op.descargar) {
+    // De NVIDIA, a un temporal y después a su sitio (con el progreso para la ventana).
+    const bajar = async (nombre, a, progreso) => {
+      const r = await net.fetch(DLSS_REPO + nombre);
+      if (!r.ok) throw new Error(`NVIDIA no da ${nombre} (HTTP ${r.status}).`);
+      const total = Number(r.headers.get('content-length')) || 0, tmp = a + '.descargando';
+      const fd = await fsp.open(tmp, 'w');
+      let hecho = 0;
+      try {
+        for await (const trozo of r.body) {
+          await fd.write(trozo);
+          hecho += trozo.length;
+          if (progreso && !e.sender.isDestroyed()) e.sender.send('complementos:progreso', { hecho, total });
+        }
+      } finally { await fd.close(); }
+      await fsp.rename(tmp, a);
+    };
+    await bajar('LICENSE.txt', path.join(carpeta, 'LICENSE.txt'), false);
+    await bajar('lib/Windows_x86_64/rel/nvngx_dlss.dll', destino, true);
+    if (!(await esDll(destino))) { await fsp.rm(destino, { force: true }); throw new Error('Lo descargado no es una DLL.'); }
+  } else throw new Error('¿Desde dónde?');
+  await fsp.writeFile(path.join(carpeta, 'LEEME.txt'), AVISO_DLSS);
+  return { ok: true, tamano: (await fsp.stat(destino)).size };
 });
 // Archivo soltado en la ventana: el preload saca la ruta de un File real, que la página no puede inventar.
 ipcMain.on('fs:soltado', (e, ruta) => { if (de(e, 'editor', 'gestor') && typeof ruta === 'string' && ruta) conceder(e.sender, ruta, false); });
@@ -407,7 +457,7 @@ ipcMain.on('sistema:mostrar-en-carpeta', (e, ruta) => {
 });
 ipcMain.on('sistema:abrir-url', (e, url) => { if (de(e, 'gestor', 'editor') && urlExterna(url)) shell.openExternal(url); });
 
-require('./rtx.js').registrarRTX({ ipcMain, raiz: RAIZ_APP, proyectoDe: (e) => de(e, 'juego') && permisos.get(e.sender.id)?.proyecto });
+require('./rtx.js').registrarRTX({ ipcMain, raiz: RAIZ_APP, proyectoDe: (e) => de(e, 'juego') && permisos.get(e.sender.id)?.proyecto, datos: app.getPath('userData') });
 
 // ---- Prueba del juego en otra ventana ----
 // Se prueba el proyecto abierto en el editor (no el que diga la página), con un preload reducido y solo lectura.
@@ -427,7 +477,7 @@ ipcMain.handle('juego:probar', async (e, op = {}) => {
   });
   fijarPermisos(v.webContents, proyecto, [{ ruta: proyecto, escritura: false }]);
   sesionJuego = { ventana: v, editor };
-  v.loadURL(urlApp('src/juego/juego.html', { proyecto, escena: String(op.escena || ''), modo: 'prueba' }));
+  v.loadURL(urlApp('src/juego/juego.html', { proyecto, escena: String(op.escena || ''), modo: 'prueba', ...(op.rtx ? { rtx: '1' } : {}) }));
   v.on('closed', () => {
     if (sesionJuego && sesionJuego.ventana === v) {
       if (!editor.isDestroyed()) editor.send('juego:de', { tipo: 'cerrado' });
@@ -470,24 +520,6 @@ ipcMain.handle('juego:probar-nativo', async (e, op = {}) => {
   }
 });
 
-// Abre la escena en Falcon RTX, un programa aparte. Solo escenas .fscn del proyecto abierto en el editor.
-ipcMain.handle('juego:rtx', (e, op = {}) => {
-  const proyecto = de(e, 'editor') && permisos.get(e.sender.id)?.proyecto;
-  if (!proyecto || !fs.existsSync(BINARIO_RTX)) return false;
-  const escena = path.resolve(proyecto, String(op.escena || ''));
-  if (!/\.fscn$/i.test(escena) || !dentroDe(proyecto, escena) || !fs.existsSync(escena)) return false;
-  const editor = e.sender;
-  const hijo = require('node:child_process').spawn(BINARIO_RTX, [proyecto, escena], { cwd: path.dirname(BINARIO_RTX), windowsHide: false });
-  // Se guarda el final de lo que escribe para avisar en el editor si se cierra con error (sin Vulkan, escena 2D…).
-  let salida = '';
-  const guardar = (d) => { salida = (salida + d).slice(-2000); };
-  hijo.stdout.on('data', guardar);
-  hijo.stderr.on('data', guardar);
-  const avisar = (texto) => { if (!editor.isDestroyed()) editor.send('juego:de', { tipo: 'rtx', texto }); };
-  hijo.on('error', (err) => avisar('No se pudo abrir Falcon RTX: ' + err.message));
-  hijo.on('exit', (codigo) => { if (codigo) avisar(`Falcon RTX se cerró con un error (${codigo}): ` + salida.replace(/\x1b\[[0-9;]*m/g, '').trim().split('\n').slice(-3).join(' · ')); });
-  return true;
-});
 ipcMain.on('juego:a', (e, msg) => {
   if (!de(e, 'editor') || !msg) return;
   if (sesionJuego && !sesionJuego.ventana.isDestroyed()) {
@@ -579,6 +611,23 @@ async function modoCaptura() {
   if (args.guion) ventanaCaptura = v.webContents;
   await v.loadURL('falcon://app/' + args.pagina);
   const espera = (ms) => new Promise(r => setTimeout(r, ms));
+  // --grabar=carpeta[:fps]: mientras dura la prueba guarda la ventana (la de juego, si se abre) como 00001.png, 00002.png…
+  let grabando = null;
+  if (args.grabar) {
+    const [carpeta, fps = '10'] = args.grabar.split(/:(?=\d+$)/);
+    fs.mkdirSync(carpeta, { recursive: true });
+    let n = 0, ocupado = false;
+    grabando = setInterval(async () => {
+      if (ocupado) return;
+      ocupado = true;
+      try {
+        const w = args.ventana === 'juego' && sesionJuego ? sesionJuego.ventana : v;
+        const img = await w.webContents.capturePage();
+        fs.writeFileSync(path.join(carpeta, String(++n).padStart(5, '0') + '.png'), img.toPNG());
+      } catch {}
+      ocupado = false;
+    }, 1000 / Math.max(1, Number(fps)));
+  }
   await espera(Number(args.espera || 1200));
   if (args.guion) {
     const codigo = fs.readFileSync(args.guion, 'utf8');
@@ -588,6 +637,7 @@ async function modoCaptura() {
   }
   // Si el guion abrió la ventana de juego, capturamos esa.
   const objetivo = args.ventana === 'juego' && sesionJuego ? sesionJuego.ventana : v;
+  if (grabando) clearInterval(grabando);
   const img = await objetivo.webContents.capturePage();
   fs.writeFileSync(args.captura, img.toPNG());
   console.log('captura guardada', args.captura);

@@ -165,9 +165,9 @@ function pintarProbar() {
     <button class="btn-icono" data-a="stop" data-ayuda="Detener (F8)" disabled>${icono('stop', '', 13)}</button>
     <button class="btn-icono" data-a="escena" data-ayuda="Probar la escena actual (F6)">${icono('pantalla', '', 16)}</button>
     ${A.puedeProbarNativo() ? `<button class="btn-icono" data-a="nativo" data-ayuda="Probar el juego 100 % Rau, con trazado de rayos (Mayús F5)">${icono('rayos', '', 16)}</button>` : ''}
-    ${hayRtx() ? `<button class="btn-icono" data-a="rtx" data-ayuda="Ver con RTX: trazado de rayos, DLSS y FSR">${icono('rayos', '', 16)}</button>` : ''}</div>`);
+    ${hayRtx() ? `<button class="btn-icono" data-a="rtx" data-ayuda="Probar con trazado de rayos por hardware (Rau)">${icono('rayos', '', 16)}</button>` : ''}</div>`);
   g.querySelector('[data-accion=probar]').onclick = () => A.probar();
-  g.querySelector('[data-a=rtx]')?.addEventListener('click', () => A.verConRtx());
+  g.querySelector('[data-a=rtx]')?.addEventListener('click', () => A.probarConRtx());
   g.querySelector('[data-a=escena]').onclick = () => probarEscenaActual();
   const nativo = g.querySelector('[data-a=nativo]');
   // Compilar tarda unos segundos: el botón se apaga mientras tanto.
@@ -175,7 +175,7 @@ function pintarProbar() {
   z.append(g);
 }
 
-// Falcon RTX solo dibuja escenas 3D y no viene en todas las plataformas (ver BINARIO_RTX en main.js).
+// El trazado de rayos en Rau solo dibuja escenas 3D y, de momento, solo hay trazador para Windows x64 (src/principal/rtx.js).
 const hayRtx = () => !!est.info?.rtx && est.proyecto?.datos.tipo === '3D';
 
 function probarEscenaActual() {
@@ -327,7 +327,7 @@ function menus() {
       { texto: 'Probar la escena actual', icono: 'pantalla', atajo: 'F6', accion: probarEscenaActual },
       // El juego entero compilado con Rau a un .exe con trazado de rayos (solo 3D en Windows x64).
       ...(A.puedeProbarNativo() ? [{ texto: 'Probar 100 % Rau con trazado de rayos (beta)', icono: 'play', atajo: 'Mayús F5', accion: () => A.probarNativo() }] : []),
-      ...(hayRtx() ? [{ texto: 'Ver con RTX (trazado de rayos, DLSS y FSR)', icono: 'rayos', accion: () => A.verConRtx() }] : []),
+      ...(hayRtx() ? [{ texto: 'Probar con trazado de rayos', icono: 'rayos', accion: () => A.probarConRtx() }] : []),
       { texto: est.juego.pausado ? 'Seguir' : 'Pausar', icono: 'pausa', atajo: 'F7', desactivado: !est.juego.activo, accion: () => A.pausarJuego() },
       { texto: 'Detener', icono: 'stop', atajo: 'F8', desactivado: !est.juego.activo, accion: () => A.detener() },
       '-',

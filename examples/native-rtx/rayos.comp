@@ -9,7 +9,8 @@ layout(binding = 1, rgba8) uniform writeonly image2D imagen;
 layout(binding = 2) readonly buffer Vertices { float v[]; };
 // color.a: rugosidad · emision.a: metal · forma: normal (0 cara, 1 esfera, 2 cilindro, 3 cápsula), radio, media altura, primer vértice
 // textura: primer téxel (−1: sin textura), ancho, alto y metros por repetición (escala_textura)
-struct Pieza { vec4 color; vec4 emision; vec4 forma; vec4 textura; };
+// extra.x: cuánto se ve (1 opaca; menos, «transparente», como el cristal) · extra.y: 1 si es «recortada» (huecos por el alfa)
+struct Pieza { vec4 color; vec4 emision; vec4 forma; vec4 textura; vec4 extra; };
 layout(binding = 3) readonly buffer Piezas { Pieza piezas[]; };
 // pos.a: alcance (0: sin límite) · color.a: radio de lo que emite
 struct Luz { vec4 pos; vec4 color; };
@@ -18,8 +19,34 @@ layout(binding = 4) readonly buffer Luces { Luz luces[]; };
 layout(binding = 5) readonly buffer Rotulos { uint rotulo[]; };
 // Las texturas de las piezas, seguidas: RGBA8 en sRGB, fila a fila desde arriba.
 layout(binding = 6) readonly buffer Texeles { uint texel[]; };
+// La luz rebotada acumulada (rgb, irradiancia) y cuántos fotogramas lleva (a); y dónde estaba cada punto (xyz; w = 1 si
+// había algo). Las dos el doble de anchas: cada fotograma escribe en una mitad y lee de la otra (rayos.rau).
+layout(binding = 7, rgba16f) uniform image2D historia_gi;
+layout(binding = 8, rgba32f) uniform image2D historia_pos;
+// Cuánto se ve el sol desde cada punto, acumulado (r) y cuántos fotogramas lleva (g): las sombras suaves.
+layout(binding = 9, rgba16f) uniform image2D historia_sombra;
+// La matriz de cada pieza en el fotograma anterior (tres filas, como la de su instancia; ceros si no se sabe): de dónde
+// viene lo que se mueve.
+layout(binding = 10) readonly buffer Previas { vec4 previa[]; };
+// Los vectores de movimiento, para el antialiasing temporal (taa.comp): por píxel, dónde estaba en el fotograma anterior
+// (en sus píxeles) lo que se ve en él, menos dónde está ahora; -1e5 si no se sabe.
+// z: cuánto ha cambiado la luz aquí en este fotograma (0 a 1): el TAA se fía menos de lo acumulado.
+layout(binding = 11) writeonly buffer Movimiento { vec4 mov[]; };
+// Lo que han cambiado la sombra o la luz rebotada en este píxel (para el TAA).
+float cambio = 0.0;
+// Contra el retraso de la luz rebotada: la media rápida de su luminancia (r) y de su cuadrado (g); el doble de ancha.
+layout(binding = 12, rgba16f) uniform image2D historia_momentos;
+// Para DLSS (dlss.rau): la profundidad al revés (1 cerca, 0 el cielo) y los vectores de movimiento (lo que se ha movido
+// el punto visto, sin contar el temblor), en píxeles del trazado, de donde está a donde estaba.
+layout(binding = 13, r32f) uniform writeonly image2D profundidad;
+layout(binding = 14, rg32f) uniform writeonly image2D vectores;
 // ojo.w: tan(fov/2) · derecha.w: ancho · arriba.w: alto · delante.w: nº de luces · sol.w: luz ambiental
-layout(push_constant) uniform Datos { vec4 ojo; vec4 derecha; vec4 arriba; vec4 delante; vec4 sol; vec4 sol_color; vec4 cielo; vec4 horizonte; } d;
+// sol_color.w: exposición · cielo.w: número de fotograma · horizonte.w: 1 si van los rótulos
+// p_*: la cámara del fotograma anterior (p_ojo.w: su tan(fov/2), 0 si no hay; p_derecha.w y p_arriba.w: su tamaño)
+// p_delante.w: con antialiasing temporal (cada fotograma, el rayo sale de otro punto del píxel), el nivel del trazado:
+// 1 bajo, 2 medio, 3 alto (nivel_rtx); 0 sin TAA
+layout(push_constant) uniform Datos { vec4 ojo; vec4 derecha; vec4 arriba; vec4 delante; vec4 sol; vec4 sol_color; vec4 cielo; vec4 horizonte;
+                                      vec4 p_ojo; vec4 p_derecha; vec4 p_arriba; vec4 p_delante; } d;
 
 const float PI = 3.14159265;
 
@@ -28,11 +55,65 @@ struct Golpe { bool hay; vec3 P; vec3 N; int pieza; vec3 Po; vec3 No; vec3 esc; 
 
 vec3 vertice(int i) { return vec3(v[3 * i], v[3 * i + 1], v[3 * i + 2]); }
 
+uint texel_en(Pieza p, int x, int y) {
+    int w = int(p.textura.y), h = int(p.textura.z);
+    x = ((x % w) + w) % w;
+    y = ((y % h) + h) % h;
+    return texel[int(p.textura.x) + y * w + x];
+}
+
+// La textura (sRGB y alfa) en un punto, con las coordenadas de uvPorCara (src/motor/escena3d.js): por la cara
+// dominante, a escala real, con `escala_textura` metros por repetición. Filtrado bilineal y repetición.
+// Po y No: el punto y la normal en las medidas de la forma; esc: su escala en el mundo.
+vec4 muestra_textura(Pieza p, vec3 Po, vec3 No, vec3 esc) {
+    vec3 t = esc / max(p.textura.w, 0.01);
+    vec3 q = Po + 0.5, a = abs(No);
+    vec2 uv;
+    if (a.x >= a.y && a.x >= a.z) uv = vec2((No.x > 0.0 ? 1.0 - q.z : q.z) * t.z, q.y * t.y);
+    else if (a.y >= a.z) uv = vec2(q.x * t.x, (No.y > 0.0 ? 1.0 - q.z : q.z) * t.z);
+    else uv = vec2((No.z > 0.0 ? q.x : 1.0 - q.x) * t.x, q.y * t.y);
+    // three.js pone la v = 0 abajo de la imagen; aquí la primera fila es la de arriba.
+    vec2 f = vec2(fract(uv.x) * p.textura.y, (1.0 - fract(uv.y)) * p.textura.z) - 0.5;
+    ivec2 i = ivec2(floor(f));
+    vec2 k = f - vec2(i);
+    return mix(mix(unpackUnorm4x8(texel_en(p, i.x, i.y)), unpackUnorm4x8(texel_en(p, i.x + 1, i.y)), k.x),
+               mix(unpackUnorm4x8(texel_en(p, i.x, i.y + 1)), unpackUnorm4x8(texel_en(p, i.x + 1, i.y + 1)), k.x), k.y);
+}
+
+// La normal (sin normalizar) en las medidas de la forma: exacta en las curvas, la del triángulo en lo demás.
+vec3 normal_objeto(vec4 f, vec3 p, int primitiva) {
+    int clase = int(f.x);
+    if (clase == 1) return p;
+    if (clase == 2 && abs(p.y) < 0.4995) return vec3(p.x, 0.0, p.z);
+    if (clase == 3) return vec3(p.x, p.y - clamp(p.y, -f.z, f.z), p.z);
+    int i = int(f.w) + 3 * primitiva;
+    return cross(vertice(i + 1) - vertice(i), vertice(i + 2) - vertice(i));
+}
+
+// Si un candidato a impacto cae en un hueco de una pieza «recortada» (el alfa de su textura, por debajo de 0,5, como el
+// alphaTest de three.js). Lo demás es opaco y ni llega aquí.
+bool hueco_en(int pieza, vec3 po, int primitiva, mat4x3 m) {
+    Pieza p = piezas[pieza];
+    if (p.extra.y < 0.5 || p.textura.x < 0.0) return false;
+    vec3 no = normal_objeto(p.forma, po, primitiva);
+    return muestra_textura(p, po, no, vec3(length(m[0]), length(m[1]), length(m[2]))).a < 0.5;
+}
+
+// Para cada candidato (solo los hay en lo recortado, que no es opaco): se queda si no es un hueco.
+#define CANDIDATOS(q) while (rayQueryProceedEXT(q)) { \
+    if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT) { \
+        float tc = rayQueryGetIntersectionTEXT(q, false); \
+        vec3 pc = rayQueryGetIntersectionObjectRayOriginEXT(q, false) + rayQueryGetIntersectionObjectRayDirectionEXT(q, false) * tc; \
+        if (!hueco_en(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), pc, rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionObjectToWorldEXT(q, false))) \
+            rayQueryConfirmIntersectionEXT(q); \
+    } }
+
 Golpe trazar(vec3 o, vec3 dir) {
     Golpe g;
     rayQueryEXT q;
-    rayQueryInitializeEXT(q, escena, gl_RayFlagsOpaqueEXT, 0xFF, o, 0.001, dir, 500.0);
-    while (rayQueryProceedEXT(q)) {}
+    // Sin las caras de atrás, como three.js (FrontSide); las sombras (tapado) sí las ven, para que no se cuele la luz.
+    rayQueryInitializeEXT(q, escena, gl_RayFlagsCullBackFacingTrianglesEXT, 0xFF, o, 0.001, dir, 500.0);
+    CANDIDATOS(q)
     g.hay = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionTriangleEXT;
     if (!g.hay) return g;
     float t = rayQueryGetIntersectionTEXT(q, true);
@@ -41,54 +122,99 @@ Golpe trazar(vec3 o, vec3 dir) {
     vec4 f = piezas[g.pieza].forma;
     // El punto tocado, en las medidas de la forma: de ahí sale la normal exacta de las curvas.
     vec3 p = rayQueryGetIntersectionObjectRayOriginEXT(q, true) + rayQueryGetIntersectionObjectRayDirectionEXT(q, true) * t;
-    vec3 n;
-    int clase = int(f.x);
-    if (clase == 1) n = p;
-    else if (clase == 2 && abs(p.y) < 0.4995) n = vec3(p.x, 0.0, p.z);
-    else if (clase == 3) n = vec3(p.x, p.y - clamp(p.y, -f.z, f.z), p.z);
-    else {
-        int i = int(f.w) + 3 * rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
-        n = cross(vertice(i + 1) - vertice(i), vertice(i + 2) - vertice(i));
-    }
+    vec3 n = normal_objeto(f, p, rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
     g.Po = p;
     g.No = n;
     mat4x3 m = rayQueryGetIntersectionObjectToWorldEXT(q, true);
     g.esc = vec3(length(m[0]), length(m[1]), length(m[2]));
     // Al mundo con la inversa traspuesta (vale con escalas distintas en cada eje).
-    g.N = normalize(n * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true)));
+    // Un triángulo degenerado (de un modelo) no tiene normal: mira hacia el rayo, en vez de dar «no es un número»,
+    // que la historia de la luz rebotada iría contagiando a los vecinos.
+    vec3 nm = n * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true));
+    g.N = dot(nm, nm) > 1e-20 ? normalize(nm) : -dir;
     if (dot(g.N, dir) > 0.0) g.N = -g.N;
     return g;
 }
 
+// Solo tapa lo que da sombra (máscara 0xFE): las piezas con «sombras: falso» llevan 0x01 (rayos.rau, mascara_de).
+// Las máscaras de instancia: 0xFF lo normal, 0x01 lo que no da sombra (`sombras: falso`), 0x02 el cristal. Los rayos de
+// sombra solo miran 0xFC; el cristal lo mira transmite().
 bool tapado(vec3 o, vec3 dir, float hasta) {
     rayQueryEXT q;
-    rayQueryInitializeEXT(q, escena, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, 0xFF, o, 0.001, dir, hasta);
-    while (rayQueryProceedEXT(q)) {}
+    rayQueryInitializeEXT(q, escena, gl_RayFlagsTerminateOnFirstHitEXT, 0xFC, o, 0.001, dir, hasta);
+    CANDIDATOS(q)
     return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// Lo que deja pasar el cristal que hay entre `o` y `o + dir·hasta` (hasta tres capas): menos cuanto más opaco y teñido
+// de su color. Sin cristal en medio, 1 (y solo cuesta un rayo que no toca nada).
+vec3 transmite(vec3 o, vec3 dir, float hasta) {
+    vec3 T = vec3(1.0);
+    for (int capa = 0; capa < 3; capa++) {
+        rayQueryEXT q;
+        rayQueryInitializeEXT(q, escena, gl_RayFlagsCullBackFacingTrianglesEXT, 0x02, o, 0.001, dir, hasta);
+        while (rayQueryProceedEXT(q)) rayQueryConfirmIntersectionEXT(q);
+        if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) break;
+        Pieza c = piezas[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
+        float t = rayQueryGetIntersectionTEXT(q, true) + 0.003;
+        T *= mix(vec3(1.0), c.color.rgb, c.extra.x) * (1.0 - 0.5 * c.extra.x);
+        o += dir * t;
+        hasta -= t;
+    }
+    return T;
 }
 
 // El degradado del fondo del editor: cielo arriba, horizonte desde el 62 % hacia abajo.
 vec3 fondo(vec3 dir) { return mix(d.cielo.rgb, d.horizonte.rgb, clamp((1.0 - dir.y) / 2.0 / 0.62, 0.0, 1.0)); }
 
 // La luz que llega a un punto (irradiancia): sol, luces y cielo.
+// La luz que llega de la luz `i` (con su sombra).
+vec3 luz_de(int i, vec3 P, vec3 N, vec3 o) {
+    vec3 a = luces[i].pos.xyz - P;
+    float dist = length(a), radio = luces[i].color.a, alcance = luces[i].pos.a;
+    vec3 l = a / dist;
+    float nl = dot(N, l);
+    if (nl <= 0.0 || dist <= radio * 1.05 || (alcance > 0.0 && dist >= alcance)) return vec3(0.0);
+    // Como las bombillas de three.js: cae con el cuadrado de la distancia y se apaga al llegar a su alcance.
+    float fuerza = nl / max(dist * dist, 0.01);
+    if (alcance > 0.0) { float x = dist / alcance; x *= x; fuerza *= clamp(1.0 - x * x, 0.0, 1.0) * clamp(1.0 - x * x, 0.0, 1.0); }
+    if (fuerza < 0.002 || tapado(o, l, dist - radio)) return vec3(0.0);
+    return luces[i].color.rgb * fuerza;
+}
+
+// Números al azar (PCG): un estado por píxel y fotograma.
+uint azar(inout uint s) { s = s * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+float azar01(inout uint s) { return float(azar(s)) / 4294967296.0; }
+
+// Una luz con sombra suave: el rayo de sombra va a un punto al azar de la bombilla (una esfera de al menos 8 cm), uno por
+// fotograma; lo que se ve se acumula (sombra_sol, la «b» de historia_sombra). `sin_sombra` suma lo que llegaría sin nada
+// en medio, que es exacto (sin ruido) y sigue al instante a la luz que parpadea.
+vec3 luz_suave(int i, vec3 P, vec3 N, vec3 o, inout uint s, inout vec3 sin_sombra, bool con_sombra) {
+    vec3 a = luces[i].pos.xyz - P;
+    float dist = length(a), radio = luces[i].color.a, alcance = luces[i].pos.a;
+    vec3 l = a / dist;
+    float nl = dot(N, l);
+    if (nl <= 0.0 || dist <= radio * 1.05 || (alcance > 0.0 && dist >= alcance)) return vec3(0.0);
+    float fuerza = nl / max(dist * dist, 0.01);
+    if (alcance > 0.0) { float x = dist / alcance; x *= x; fuerza *= clamp(1.0 - x * x, 0.0, 1.0) * clamp(1.0 - x * x, 0.0, 1.0); }
+    if (fuerza < 0.002) return vec3(0.0);
+    vec3 c = luces[i].color.rgb * fuerza;
+    sin_sombra += c;
+    if (!con_sombra) return c;
+    vec3 t = normalize(cross(l, abs(l.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), b = cross(l, t);
+    float r = sqrt(azar01(s)) * max(radio, 0.08), ang = 2.0 * PI * azar01(s);
+    vec3 hacia = luces[i].pos.xyz + (t * cos(ang) + b * sin(ang)) * r - o;
+    float dh = length(hacia);
+    return tapado(o, hacia / dh, max(dh - radio, 0.01)) ? vec3(0.0) : c;
+}
+
 vec3 luz_en(vec3 P, vec3 N, bool con_oclusion) {
     vec3 o = P + N * 0.003;
     vec3 E = vec3(0.0);
     float nl = dot(N, d.sol.xyz);
     if (nl > 0.0 && !tapado(o, d.sol.xyz, 500.0)) E += d.sol_color.rgb * nl;
     int n = int(d.delante.w);
-    for (int i = 0; i < n; i++) {
-        vec3 a = luces[i].pos.xyz - P;
-        float dist = length(a), radio = luces[i].color.a, alcance = luces[i].pos.a;
-        vec3 l = a / dist;
-        nl = dot(N, l);
-        if (nl <= 0.0 || dist <= radio * 1.05 || (alcance > 0.0 && dist >= alcance)) continue;
-        // Como las bombillas de three.js: cae con el cuadrado de la distancia y se apaga al llegar a su alcance.
-        float fuerza = nl / max(dist * dist, 0.01);
-        if (alcance > 0.0) { float x = dist / alcance; x *= x; fuerza *= clamp(1.0 - x * x, 0.0, 1.0) * clamp(1.0 - x * x, 0.0, 1.0); }
-        if (fuerza < 0.002 || tapado(o, l, dist - radio)) continue;
-        E += luces[i].color.rgb * fuerza;
-    }
+    for (int i = 0; i < n; i++) E += luz_de(i, P, N, o);
     // La luz del cielo, tapada por lo que haya cerca.
     float abierto = 1.0;
     if (con_oclusion) {
@@ -104,30 +230,8 @@ vec3 luz_en(vec3 P, vec3 N, bool con_oclusion) {
     return E + hemisferio * d.sol.w * 2.2 * abierto;
 }
 
-uint texel_en(Pieza p, int x, int y) {
-    int w = int(p.textura.y), h = int(p.textura.z);
-    x = ((x % w) + w) % w;
-    y = ((y % h) + h) % h;
-    return texel[int(p.textura.x) + y * w + x];
-}
-
-// El color de la textura (lineal) en el punto tocado, con las coordenadas de uvPorCara (src/motor/escena3d.js): por la
-// cara dominante, a escala real, con `escala_textura` metros por repetición. Filtrado bilineal y repetición.
-vec3 color_textura(Pieza p, Golpe g) {
-    vec3 t = g.esc / max(p.textura.w, 0.01);
-    vec3 q = g.Po + 0.5, a = abs(g.No);
-    vec2 uv;
-    if (a.x >= a.y && a.x >= a.z) uv = vec2((g.No.x > 0.0 ? 1.0 - q.z : q.z) * t.z, q.y * t.y);
-    else if (a.y >= a.z) uv = vec2(q.x * t.x, (g.No.y > 0.0 ? 1.0 - q.z : q.z) * t.z);
-    else uv = vec2((g.No.z > 0.0 ? q.x : 1.0 - q.x) * t.x, q.y * t.y);
-    // three.js pone la v = 0 abajo de la imagen; aquí la primera fila es la de arriba.
-    vec2 f = vec2(fract(uv.x) * p.textura.y, (1.0 - fract(uv.y)) * p.textura.z) - 0.5;
-    ivec2 i = ivec2(floor(f));
-    vec2 k = f - vec2(i);
-    vec3 c = mix(mix(unpackUnorm4x8(texel_en(p, i.x, i.y)).rgb, unpackUnorm4x8(texel_en(p, i.x + 1, i.y)).rgb, k.x),
-                 mix(unpackUnorm4x8(texel_en(p, i.x, i.y + 1)).rgb, unpackUnorm4x8(texel_en(p, i.x + 1, i.y + 1)).rgb, k.x), k.y);
-    return pow(c, vec3(2.2));
-}
+// El color de la textura (lineal) en el punto tocado.
+vec3 color_textura(Pieza p, Golpe g) { return pow(muestra_textura(p, g.Po, g.No, g.esc).rgb, vec3(2.2)); }
 
 vec3 sombrear(Golpe g, bool con_oclusion) {
     Pieza p = piezas[g.pieza];
@@ -135,30 +239,336 @@ vec3 sombrear(Golpe g, bool con_oclusion) {
     return base * (1.0 - p.emision.a) / PI * luz_en(g.P, g.N, con_oclusion) + p.emision.rgb;
 }
 
+// ---------- La luz rebotada (iluminación global) ----------
+// Por píxel y fotograma, un rayo en una dirección al azar (más hacia la normal): lo que ve (su luz directa, la del cielo
+// y lo que brilla) es la luz que llega rebotada. Se acumula con la de los fotogramas anteriores, reproyectada con la
+// cámara de antes, hasta 64: el ruido de un solo rayo desaparece en un segundo y la imagen se queda quieta.
+
+
+// La luz del cielo (irradiancia) que llega a una superficie con esa normal, sin nada que la tape.
+vec3 cielo_en(vec3 N) { return mix(vec3(0.03, 0.021, 0.013), vec3(0.52, 0.67, 1.0), N.y * 0.5 + 0.5) * d.sol.w * 2.2; }
+
+// La luz directa (sol y luces), sin la del cielo.
+vec3 luz_directa(vec3 P, vec3 N) { return luz_en(P, N, false) - cielo_en(N); }
+
+// Una normal en un número (octaédrica, 11 + 11 bits, más 1 para que 0 sea «nada»): va en historia_pos.w.
+float clave_normal(vec3 n) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    vec2 o = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    uvec2 c = uvec2(clamp(o * 0.5 + 0.5, 0.0, 1.0) * 2047.0 + 0.5);
+    return 1.0 + float(c.x * 2048u + c.y);
+}
+vec3 normal_de(float clave) {
+    uint c = uint(clave - 1.0 + 0.5);
+    vec2 o = vec2(float(c / 2048u), float(c % 2048u)) / 2047.0 * 2.0 - 1.0;
+    vec3 n = vec3(o, 1.0 - abs(o.x) - abs(o.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return normalize(n);
+}
+
+// Dónde se veía `P` en el fotograma anterior (en píxeles), o (-1, -1).
+vec2 reproyectar_f(vec3 P) {
+    if (d.p_ojo.w <= 0.0) return vec2(-1.0);
+    vec3 v = P - d.p_ojo.xyz;
+    float z = dot(v, d.p_delante.xyz);
+    if (z <= 0.01) return vec2(-1.0);
+    vec2 n = vec2(dot(v, d.p_derecha.xyz) / (z * d.p_ojo.w * d.p_derecha.w / d.p_arriba.w), -dot(v, d.p_arriba.xyz) / (z * d.p_ojo.w));
+    vec2 q = (n * 0.5 + 0.5) * vec2(d.p_derecha.w, d.p_arriba.w);
+    if (q.x < 0.0 || q.y < 0.0 || q.x >= d.p_derecha.w || q.y >= d.p_arriba.w) return vec2(-1.0);
+    return q;
+}
+
+ivec2 reproyectar(vec3 P) {
+    vec2 q = reproyectar_f(P);
+    return q.x < 0.0 ? ivec2(-1) : ivec2(q);
+}
+
+// Dónde estaba en el fotograma anterior el punto tocado: el mismo punto de su pieza, con la matriz de antes (lo que se
+// mueve se sigue reproyectando bien; sin ella, su historia se tiraría en cada fotograma).
+vec3 antes_de(Golpe g) {
+    vec4 f0 = previa[3 * g.pieza], f1 = previa[3 * g.pieza + 1], f2 = previa[3 * g.pieza + 2];
+    if (dot(f0, f0) + dot(f1, f1) + dot(f2, f2) == 0.0) return g.P;
+    vec4 o = vec4(g.Po, 1.0);
+    return vec3(dot(f0, o), dot(f1, o), dot(f2, o));
+}
+
+// La secuencia de Halton (base b): puntos bien repartidos dentro del píxel, uno por fotograma.
+float halton(uint i, uint b) {
+    float f = 1.0, r = 0.0;
+    for (i += 1u; i > 0u; i /= b) {
+        f /= float(b);
+        r += f * float(i % b);
+    }
+    return r;
+}
+
+// ---------- Sombras suaves ----------
+// El sol no es un punto: ocupa un disco en el cielo (aquí, de radio 0,02 rad, algo más que el de verdad para que se
+// note la penumbra). Cada fotograma, un rayo de sombra hacia un punto al azar de ese disco; lo que se ve se acumula como
+// la luz rebotada, pero con poca historia (8 fotogramas) para que las sombras de lo que se mueve no dejen estela.
+// R: cuánto se ve ahora de la luz de las bombillas (0 a 1); en Racc, lo acumulado igual que el sol (b y a de la historia).
+float sombra_sol(Golpe g, vec3 Pa, ivec2 px, inout uint s, float distancia, float R, out float Racc) {
+    float nl = dot(g.N, d.sol.xyz);
+    float V = 0.0;
+    if (nl > 0.0) {
+        vec3 t = normalize(cross(d.sol.xyz, abs(d.sol.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), b = cross(d.sol.xyz, t);
+        float r = sqrt(azar01(s)) * 0.02, a = 2.0 * PI * azar01(s);
+        vec3 l = normalize(d.sol.xyz + t * (r * cos(a)) + b * (r * sin(a)));
+        V = tapado(g.P + g.N * 0.003, l, 500.0) ? 0.0 : 1.0;
+    }
+    int mitad = int(imageSize(historia_sombra).x) / 2;
+    int escribe = int(d.cielo.w) % 2, lee = 1 - escribe;
+    float suma = 0.0, pesos = 0.0, cuenta = 0.0, vecinos = 0.0, sumaR = 0.0, pesosR = 0.0, cuentaR = 0.0;
+    ivec2 q = reproyectar(Pa);
+    if (q.x >= 0) {
+        ivec2 limite = ivec2(d.p_derecha.w, d.p_arriba.w) - 1;
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+            ivec2 qq = clamp(q + ivec2(dx, dy), ivec2(0), limite) + ivec2(lee * mitad, 0);
+            vec4 pos = imageLoad(historia_pos, qq);
+            if (pos.w < 0.5 || distance(pos.xyz, Pa) > 0.02 + 0.01 * distancia || dot(normal_de(pos.w), g.N) < 0.85) continue;
+            vec4 h = imageLoad(historia_sombra, qq);
+            if (any(isnan(h)) || any(isinf(h))) continue;
+            float centro = dx == 0 && dy == 0 ? 2.0 : 1.0;
+            suma += h.r * centro * h.g;
+            pesos += centro * h.g;
+            cuenta += h.g;
+            sumaR += h.b * centro * h.a;
+            pesosR += centro * h.a;
+            cuentaR += h.a;
+            vecinos += 1.0;
+        }
+    }
+    float n = min((vecinos > 0.0 ? cuenta / vecinos : 0.0) + 1.0, 8.0);
+    float antes = pesos > 0.0 ? suma / pesos : V;
+    // La sombra de lo que se mueve: si donde se veía el sol ya no se ve (o al revés), casi sin historia, que no deje
+    // estela. En la penumbra (historia a medias) la diferencia es ruido y se sigue acumulando.
+    if (abs(V - antes) > 0.9) { n = min(n, 2.0); cambio = max(cambio, 0.7); }
+    float acumulada = mix(antes, V, 1.0 / n);
+    // Lo mismo con la luz de las bombillas.
+    float nR = min((vecinos > 0.0 ? cuentaR / vecinos : 0.0) + 1.0, 8.0);
+    float antesR = pesosR > 0.0 ? sumaR / pesosR : R;
+    if (abs(R - antesR) > 0.9) { nR = min(nR, 2.0); cambio = max(cambio, 0.7); }
+    Racc = mix(antesR, R, 1.0 / nR);
+    imageStore(historia_sombra, px + ivec2(escribe * mitad, 0), vec4(acumulada, n, Racc, nR));
+    return acumulada;
+}
+
+// La luz rebotada que llega a `g` (irradiancia), con la de los fotogramas anteriores.
+// El nivel de calidad del trazado (Ajustes › Gráficos, ajuste_grafico("rtx", …)): 1 bajo, 2 medio, 3 alto.
+// Va en p_delante.w con el antialiasing temporal (0: sin TAA, como alto).
+// 0: trazado desactivado (4 en p_delante.w): sin sombras trazadas, sin luz rebotada y sin reflejos (la luz clásica).
+int nivel_rtx() { int n = int(d.p_delante.w + 0.5); return n == 4 ? 0 : n <= 0 ? 3 : min(n, 3); }
+
+// Un rebote de luz: la irradiancia que llega a `g` por un rayo en una dirección de coseno.
+// Una dirección al azar en la semiesfera de N, con más peso cerca de la normal (coseno).
+vec3 direccion_coseno(vec3 N, inout uint s) {
+    vec3 t = normalize(cross(N, abs(N.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), b = cross(N, t);
+    float r = sqrt(azar01(s)), a = 2.0 * PI * azar01(s);
+    return normalize(t * (r * cos(a)) + b * (r * sin(a)) + N * sqrt(max(0.0, 1.0 - r * r)));
+}
+
+// El segundo rebote (nivel alto): lo que llega a `h` por un rayo más, con el sol y el cielo donde cae. Así entra en una
+// sala la luz que rebota dos veces, y el cielo que hay detrás de una pared deja de colarse.
+vec3 segundo_rebote(Golpe h, inout uint s) {
+    vec3 w = direccion_coseno(h.N, s);
+    Golpe k = trazar(h.P + h.N * 0.003, w);
+    if (!k.hay) return min(cielo_en(w), vec3(16.0));
+    Pieza q = piezas[k.pieza];
+    vec3 bq = q.textura.x >= 0.0 ? q.color.rgb * color_textura(q, k) : q.color.rgb;
+    vec3 Ek = 0.5 * cielo_en(k.N);
+    float nl = dot(k.N, d.sol.xyz);
+    if (nl > 0.0 && !tapado(k.P + k.N * 0.003, d.sol.xyz, 500.0)) Ek += d.sol_color.rgb * nl;
+    return min(bq * (1.0 - q.emision.a) * Ek + PI * q.emision.rgb, vec3(16.0));
+}
+
+vec3 rebote(Golpe g, inout uint s, bool dos) {
+    // Un rebote en una dirección de coseno (el peso de la normal ya va en cómo se elige).
+    vec3 w = direccion_coseno(g.N, s);
+    Golpe h = trazar(g.P + g.N * 0.003, w);
+    vec3 L;
+    if (h.hay) {
+        Pieza q = piezas[h.pieza];
+        vec3 bq = q.textura.x >= 0.0 ? q.color.rgb * color_textura(q, h) : q.color.rgb;
+        // Donde cae el rebote: el sol y UNA de las luces al azar (por su número, para que la media sea la de todas).
+        // Lo que le llega del cielo y de lo demás: con el segundo rebote (alto), trazado; si no, el cielo sin tapar.
+        vec3 oh = h.P + h.N * 0.003, Eh = dos ? segundo_rebote(h, s) : cielo_en(h.N);
+        float nl = dot(h.N, d.sol.xyz);
+        if (nl > 0.0 && !tapado(oh, d.sol.xyz, 500.0)) Eh += d.sol_color.rgb * nl;
+        int nluces = int(d.delante.w);
+        if (nluces > 0) Eh += luz_de(min(int(azar01(s) * float(nluces)), nluces - 1), h.P, h.N, oh) * float(nluces);
+        L = bq * (1.0 - q.emision.a) / PI * Eh + q.emision.rgb;
+    } else L = cielo_en(w) / PI;
+    // Con muestreo de coseno, la irradiancia es π × lo que se ve; sin destellos sueltos.
+    return min(PI * L, vec3(16.0));
+}
+
+vec3 indirecta(Golpe g, vec3 Pa, ivec2 px, inout uint s, float distancia) {
+    // Bajo: sin rayos, la luz del cielo sin tapar. Medio: un rebote por fotograma. Alto: dos, y cada uno con su
+    // segundo rebote (menos grano, y la luz que rebota dos veces).
+    int nivel = nivel_rtx();
+    vec3 E = nivel <= 1 ? cielo_en(g.N) : rebote(g, s, nivel >= 3);
+    if (nivel >= 3) E = 0.5 * (E + rebote(g, s, true));
+    // La historia: la de ese punto en el fotograma anterior, con la de sus vecinos (3×3) que estaban en la misma
+    // superficie (cerca y con la misma normal): el filtro espacial que quita el grano sin pasar de un objeto a otro.
+    int mitad = int(imageSize(historia_gi).x) / 2;
+    int escribe = int(d.cielo.w) % 2, lee = 1 - escribe;
+    vec3 suma = vec3(0.0);
+    vec2 momentos = vec2(0.0);
+    float pesos = 0.0, cuenta = 0.0, vecinos = 0.0, pesosM = 0.0;
+    ivec2 q = reproyectar(Pa);
+    if (q.x >= 0) {
+        ivec2 limite = ivec2(d.p_derecha.w, d.p_arriba.w) - 1;
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+            ivec2 qq = clamp(q + ivec2(dx, dy), ivec2(0), limite) + ivec2(lee * mitad, 0);
+            vec4 pos = imageLoad(historia_pos, qq);
+            if (pos.w < 0.5 || distance(pos.xyz, Pa) > 0.02 + 0.01 * distancia || dot(normal_de(pos.w), g.N) < 0.85) continue;
+            vec4 h = imageLoad(historia_gi, qq);
+            vec2 m = imageLoad(historia_momentos, qq).rg;
+            if (any(isnan(h)) || any(isinf(h)) || any(isnan(m)) || any(isinf(m))) continue;
+            float centro = dx == 0 && dy == 0 ? 2.0 : 1.0;
+            suma += h.rgb * centro * h.a;
+            pesos += centro * h.a;
+            cuenta += h.a;
+            momentos += m * centro;
+            pesosM += centro;
+            vecinos += 1.0;
+        }
+    }
+    vec3 antes = pesos > 0.0 ? suma / pesos : vec3(0.0);
+    float n = min((vecinos > 0.0 ? cuenta / vecinos : 0.0) + 1.0, 64.0);
+    // Contra el retraso: una media rápida (unos 4 fotogramas) de la luz que llega y su dispersión. Si lo acumulado se
+    // sale de ella (la luz ha cambiado de verdad: algo que tapaba se ha ido, se ha encendido una luz), se acerca y se
+    // acumula de nuevo. Sin esto, lo que se mueve deja un rastro de luz de 64 fotogramas.
+    float l = dot(E, vec3(0.2126, 0.7152, 0.0722));
+    vec2 m = pesosM > 0.0 ? mix(momentos / pesosM, vec2(l, l * l), 0.25) : vec2(l, l * l);
+    float sigma = sqrt(max(m.y - m.x * m.x, 0.0));
+    float la = dot(antes, vec3(0.2126, 0.7152, 0.0722)), bajo = max(m.x - 1.5 * sigma, 0.0), alto = m.x + 1.5 * sigma;
+    if (pesos > 0.0 && (la < bajo || la > alto)) {
+        float c = clamp(la, bajo, alto);
+        antes = la > 1e-4 ? antes * (c / la) : vec3(c);
+        n = min(n, 8.0);
+        cambio = max(cambio, clamp(abs(c - la) / max(c, 0.05), 0.0, 0.5));
+    }
+    vec3 acumulada = mix(antes, E, 1.0 / n);
+    imageStore(historia_gi, px + ivec2(escribe * mitad, 0), vec4(acumulada, n));
+    imageStore(historia_momentos, px + ivec2(escribe * mitad, 0), vec4(m, 0.0, 0.0));
+    imageStore(historia_pos, px + ivec2(escribe * mitad, 0), vec4(g.P, clave_normal(g.N)));
+    return acumulada;
+}
+
 void main() {
     ivec2 px = ivec2(gl_GlobalInvocationID.xy);
     if (px.x >= int(d.derecha.w) || px.y >= int(d.arriba.w)) return;
-    vec2 uv = ((vec2(px) + 0.5) / vec2(d.derecha.w, d.arriba.w) * 2.0 - 1.0) * d.ojo.w;
+    // Con antialiasing temporal, el rayo sale de un punto distinto del píxel en cada fotograma (16 de Halton 2, 3).
+    vec2 temblor = d.p_delante.w > 0.5 ? vec2(halton(uint(d.cielo.w) % 16u, 2u), halton(uint(d.cielo.w) % 16u, 3u)) - 0.5 : vec2(0.0);
+    vec2 uv = ((vec2(px) + 0.5 + temblor) / vec2(d.derecha.w, d.arriba.w) * 2.0 - 1.0) * d.ojo.w;
     vec3 dir = normalize(d.delante.xyz + d.derecha.xyz * uv.x * d.derecha.w / d.arriba.w - d.arriba.xyz * uv.y);
     Golpe g = trazar(d.ojo.xyz, dir);
+    // El cristal (lo «transparente»): se ve su superficie (luz directa y reflejo) por lo que tiene de opaco, y el rayo
+    // sigue recto para ver lo de detrás, como three.js con opacity (sin refracción). Hasta tres capas.
+    vec3 cristal = vec3(0.0);
+    float pasa = 1.0;
+    // Capas de cristal: 1 en bajo, 2 en medio, 3 en alto.
+    for (int capa = 0; capa < max(nivel_rtx(), 1) && g.hay && piezas[g.pieza].extra.x < 0.999; capa++) {
+        Pieza c = piezas[g.pieza];
+        vec3 base_c = c.textura.x >= 0.0 ? c.color.rgb * color_textura(c, g) : c.color.rgb;
+        vec3 superficie = base_c * (1.0 - c.emision.a) / PI * luz_en(g.P, g.N, false) + c.emision.rgb;
+        // El reflejo (Fresnel): en el cristal se ve aunque sea casi del todo transparente.
+        vec3 f0c = mix(vec3(0.04), base_c, c.emision.a);
+        float pulido_c = (1.0 - c.color.a) * (1.0 - c.color.a);
+        vec3 rc = reflect(dir, g.N);
+        vec3 fresnel_c = f0c + (1.0 - f0c) * pow(1.0 - max(dot(-dir, g.N), 0.0), 5.0);
+        // Con el trazado desactivado, sin el reflejo trazado (solo lo que tiene de opaco).
+        vec3 reflejo_c = vec3(0.0);
+        if (nivel_rtx() > 0) {
+            Golpe hr = trazar(g.P + g.N * 0.003, rc);
+            reflejo_c = (hr.hay ? sombrear(hr, false) : fondo(rc)) * fresnel_c * pulido_c;
+        }
+        cristal += pasa * (c.extra.x * superficie + reflejo_c);
+        pasa *= 1.0 - c.extra.x;
+        g = trazar(g.P + dir * 0.003, dir);
+    }
+    // En la silueta de lo curvo (se traza con triángulos y se sombrea con la normal exacta), la normal puede quedar de
+    // espaldas a la cámara: el píxel saldría negro, sombreado como la cara de detrás. Se inclina hasta verse de lado.
+    if (g.hay && dot(g.N, dir) > -0.02) g.N = normalize(g.N - dir * (dot(g.N, dir) + 0.02));
     vec3 color = fondo(dir);
-    if (g.hay) {
+    vec3 Pa = g.hay ? antes_de(g) : vec3(0.0);
+    // El vector de movimiento: lo tocado, o el cielo (solo gira con la cámara).
+    vec2 previo = reproyectar_f(g.hay ? Pa : d.p_ojo.xyz + dir * 10000.0);
+    // Lo que acaba de aparecer (estaba tapado por algo que se ha movido) no tiene historia: ninguno de los 3×3 puntos de
+    // allí en el fotograma anterior era de la misma superficie (o cielo, si es cielo). Sin esto el TAA deja estela gris.
+    if (previo.x >= 0.0) {
+        int mitad = int(imageSize(historia_pos).x) / 2, lee = 1 - int(d.cielo.w) % 2;
+        ivec2 limite = ivec2(d.p_derecha.w, d.p_arriba.w) - 1;
+        float tolerancia = 0.02 + 0.01 * distance(d.ojo.xyz, g.P);
+        bool visto = false;
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+            vec4 pos = imageLoad(historia_pos, clamp(ivec2(previo) + ivec2(dx, dy), ivec2(0), limite) + ivec2(lee * mitad, 0));
+            visto = visto || (g.hay ? pos.w > 0.5 && distance(pos.xyz, Pa) < tolerancia : pos.w < 0.5);
+        }
+        if (!visto) previo = vec2(-1.0);
+    }
+    vec2 movido = previo.x >= 0.0 ? previo - (vec2(px) + 0.5 + temblor) : vec2(-1e5);
+    uint semilla = uint(px.x) * 1973u + uint(px.y) * 9277u + uint(d.cielo.w) * 26699u;
+    if (!g.hay) {
+        // Cielo: aquí no hay historia que guardar.
+        int mitad = int(imageSize(historia_pos).x) / 2;
+        imageStore(historia_pos, px + ivec2((int(d.cielo.w) % 2) * mitad, 0), vec4(0.0));
+    } else {
         Pieza p = piezas[g.pieza];
-        color = sombrear(g, true);
+        // La luz directa (sol y luces, con sus sombras) más la rebotada (que ya trae la del cielo, tapada por lo que haya).
+        vec3 base = p.textura.x >= 0.0 ? p.color.rgb * color_textura(p, g) : p.color.rgb;
+        // El sol con su sombra suave (acumulada), las luces con la suya y la luz rebotada.
+        vec3 o = g.P + g.N * 0.003, Ed = vec3(0.0), sin_sombra = vec3(0.0), vista = vec3(0.0);
+        int nluces = int(d.delante.w);
+        // Con el trazado desactivado (nivel 0), sin rayos de sombra ni de luz rebotada.
+        bool trazado = nivel_rtx() > 0;
+        for (int i = 0; i < nluces; i++) vista += luz_suave(i, g.P, g.N, o, semilla, sin_sombra, trazado);
+        const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+        float R = dot(sin_sombra, LUMA) > 1e-6 ? clamp(dot(vista, LUMA) / dot(sin_sombra, LUMA), 0.0, 1.0) : 1.0, Racc;
+        float distancia = distance(d.ojo.xyz, g.P);
+        float nl_sol = max(dot(g.N, d.sol.xyz), 0.0), sol = 1.0;
+        Racc = 1.0;
+        if (trazado) sol = sombra_sol(g, Pa, px, semilla, distancia, R, Racc);
+        // El sol, con su sombra acumulada y teñido por el cristal que haya en medio; las bombillas, con la suya.
+        if (nl_sol > 0.0 && sol > 0.0) Ed += d.sol_color.rgb * nl_sol * sol * (trazado ? transmite(o, d.sol.xyz, 500.0) : vec3(1.0));
+        Ed += sin_sombra * Racc;
+        vec3 E = Ed + indirecta(g, Pa, px, semilla, distancia);
+        color = base * (1.0 - p.emision.a) / PI * E + p.emision.rgb;
         // Reflejo trazado: metales y superficies pulidas.
         float pulido = (1.0 - p.color.a) * (1.0 - p.color.a);
-        vec3 f0 = mix(vec3(0.04), p.color.rgb, p.emision.a);
-        if (pulido * max(f0.r, max(f0.g, f0.b)) > 0.01) {
+        // El color del reflejo de un metal es el suyo, con su textura (como el specularColor de three.js).
+        vec3 f0 = mix(vec3(0.04), base, p.emision.a);
+        if (trazado && pulido * max(f0.r, max(f0.g, f0.b)) > 0.01) {
             vec3 r = reflect(dir, g.N);
             vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(-dir, g.N), 0.0), 5.0);
             Golpe h = trazar(g.P + g.N * 0.003, r);
-            color += (h.hay ? sombrear(h, false) : fondo(r)) * fresnel * pulido;
+            // En alto, lo reflejado también con la luz del cielo tapada por lo que tiene cerca.
+            color += (h.hay ? sombrear(h, nivel_rtx() >= 3) : fondo(r)) * fresnel * pulido;
         }
     }
+    // Lo de detrás, por lo que deja pasar el cristal que haya delante.
+    color = cristal + pasa * color;
+    // La luz de la escena antes del tono (la que mide la exposición automática, como la de Lumbre).
+    float luz_escena = dot(color, vec3(0.2126, 0.7152, 0.0722));
     // Tonos como en el editor (ACES) y a sRGB.
-    color *= 1.0 / 0.6;
+    // sol_color.w: la exposición (1 en el juego nativo; con --enlace, la automática, como la de Lumbre).
+    color *= d.sol_color.w / 0.6;
     color = clamp(color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
+    vec3 srgb = pow(color, vec3(1.0 / 2.2));
+    // El cielo que se ve de frente es el fondo del editor y del juego (Escena3D.aplicarEntorno): un degradado en la
+    // pantalla, en sRGB y sin pasar por el tono, con el cielo arriba y el horizonte desde el 62 % de la altura.
+    if (!g.hay && pasa > 0.999) {
+        srgb = mix(pow(d.cielo.rgb, vec3(1.0 / 2.2)), pow(d.horizonte.rgb, vec3(1.0 / 2.2)), clamp((float(px.y) + 0.5) / d.arriba.w / 0.62, 0.0, 1.0));
+        luz_escena = dot(pow(srgb, vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));
+    }
     // Los rótulos van aquí sin FSR (horizonte.w = 1); con FSR los pone RCAS, ya a la resolución de la ventana.
     vec4 r = d.horizonte.w > 0.5 ? unpackUnorm4x8(rotulo[px.y * int(d.derecha.w) + px.x]) : vec4(0.0);
-    imageStore(imagen, px, vec4(pow(color, vec3(1.0 / 2.2)) * (1.0 - r.a) + r.rgb, 1.0));
+    // En el alfa, que no se pinta: log2 de esa luz, de 2^-12 a 2^4 (rayos.rau lo lee para la exposición automática).
+    // Donde hay interfaz (los rótulos), nada: el resplandor no la toca, como en el juego (allí va encima, después).
+    mov[px.y * int(d.derecha.w) + px.x] = vec4(movido, cambio, 0.0);
+    float zv = g.hay ? dot(g.P - d.ojo.xyz, d.delante.xyz) : 0.0;
+    imageStore(profundidad, px, vec4(g.hay ? clamp(0.1 / max(zv, 0.1), 0.0, 1.0) : 0.0));
+    imageStore(vectores, px, vec4(movido.x > -1e4 ? movido : vec2(0.0), 0.0, 0.0));
+    imageStore(imagen, px, vec4(srgb * (1.0 - r.a) + r.rgb, clamp((log2(max(luz_escena, 0.0002)) + 12.0) / 16.0, 0.0, 1.0) * (1.0 - r.a)));
 }

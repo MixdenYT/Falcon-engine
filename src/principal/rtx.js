@@ -1,70 +1,127 @@
-// Falcon RTX: el visor nativo (falcon-rtx/, trazado de rayos por hardware con DLSS y FSR) como proceso
-// hijo del juego. El juego le manda cada fotograma una línea de JSON por la entrada estándar y recibe el
-// teclado y el ratón por la salida (protocolo en falcon-rtx/README.md). La página solo puede pedir el
-// visor para su propio proyecto: el ejecutable y las rutas los decide este proceso.
+// Falcon RTX en el juego: el trazado de rayos escrito en Rau (examples/native-rtx/rayos.rau, compilado a
+// recursos/rau-rtx/falcon-rayos.exe) como proceso hijo sin ventana. El juego le manda en cada fotograma lo que ha
+// cambiado (una orden por línea por la entrada estándar) y una «f»; el trazador deja la imagen en un archivo temporal
+// y avisa con «ARCHIVO n ancho alto bytes». Este proceso la lee y se la pasa a la página, que la pinta en su lienzo,
+// debajo de la interfaz: sin ventanas nuevas. Protocolo: examples/native-rtx/README.md, «Enlace con el juego».
+// La página solo puede pedir el trazador para su propio proyecto: el ejecutable y las rutas los decide este proceso.
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 const { spawn } = require('node:child_process');
 
+/** El trazador de Rau, o null (de momento solo hay para Windows x64). */
 function ejecutable(raiz) {
-  const nombre = process.platform === 'win32' ? 'falcon-rtx.exe' : 'falcon-rtx';
-  // El instalador lo trae en resources/falcon-rtx (workflow de releases); en desarrollo, falcon-rtx/bin o falcon-rtx/dist.
-  const candidatos = [process.env.FALCON_RTX_EXE, process.resourcesPath && path.join(process.resourcesPath, 'falcon-rtx', nombre),
-    path.join(raiz, 'falcon-rtx', 'bin', nombre), path.join(raiz, 'falcon-rtx', 'dist', nombre)];
+  if (process.platform !== 'win32' || process.arch !== 'x64') return null;
+  const candidatos = [process.env.FALCON_RAU_RTX, path.join(raiz, 'recursos', 'rau-rtx', 'falcon-rayos.exe')];
   for (const c of candidatos) if (c && fs.existsSync(c)) return c;
   return null;
 }
 
+/**
+ * Con DLSS instalado en el proyecto (complementos/dlss/nvngx_dlss.dll, Ajustes del proyecto › Complementos): NGX solo
+ * busca la DLL en la carpeta del programa, así que el trazador se lanza desde una carpeta de los datos del editor con
+ * los dos (se copian solo si han cambiado). Si no se puede (el de antes sigue abierto), se usa el normal y DLSS no está.
+ */
+function conDlss(exe, proyecto, datos) {
+  const dll = path.join(proyecto, 'complementos', 'dlss', 'nvngx_dlss.dll');
+  if (!datos || !fs.existsSync(dll)) return exe;
+  const dir = path.join(datos, 'rau-rtx-dlss');
+  const copiar = (de, a) => {
+    const s = fs.statSync(de);
+    let d = null;
+    try { d = fs.statSync(a); } catch {}
+    if (!d || d.size !== s.size || d.mtimeMs < s.mtimeMs) fs.copyFileSync(de, a);
+  };
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    copiar(dll, path.join(dir, 'nvngx_dlss.dll'));
+    copiar(exe, path.join(dir, 'falcon-rayos.exe'));
+    return path.join(dir, 'falcon-rayos.exe');
+  } catch { return exe; }
+}
+
 /** `proyectoDe(evento)` devuelve la carpeta del proyecto de la página que llama, o nada si no puede pedirlo. */
-function registrarRTX({ ipcMain, raiz, proyectoDe }) {
-  const visores = new Map(); // id de webContents → proceso
+function registrarRTX({ ipcMain, raiz, proyectoDe, datos }) {
+  const trazadores = new Map(); // id de webContents → { p, archivo, fd }
   const parar = (id) => {
-    const p = visores.get(id);
-    if (!p) return;
-    visores.delete(id);
-    try { p.stdin.end('{"salir":true}\n'); } catch {}
-    setTimeout(() => { try { p.kill(); } catch {} }, 1500);
+    const t = trazadores.get(id);
+    if (!t) return;
+    trazadores.delete(id);
+    try { t.p.stdin.end('q\n'); } catch {}
+    setTimeout(() => {
+      try { t.p.kill(); } catch {}
+      try { if (t.fd >= 0) fs.closeSync(t.fd); } catch {}
+      fs.rm(t.archivo, { force: true }, () => {});
+    }, 1500);
   };
   ipcMain.handle('rtx:disponible', (e) => !!proyectoDe(e) && !!ejecutable(raiz));
   ipcMain.handle('rtx:iniciar', (e, op = {}) => {
     const proyecto = proyectoDe(e), exe = ejecutable(raiz);
     if (!proyecto) return { ok: false, motivo: 'No hay ningún proyecto abierto.' };
-    if (!exe) return { ok: false, motivo: 'Falcon RTX no está instalado (falta el ejecutable falcon-rtx).' };
+    if (!exe) return { ok: false, sinTrazador: true, motivo: 'El trazado de rayos en Rau, de momento, solo está para Windows x64.' };
     const escena = String(op.escena || ''), abs = path.resolve(proyecto, escena);
     if (!/\.fscn$/i.test(escena) || !abs.startsWith(path.resolve(proyecto) + path.sep) || !fs.existsSync(abs)) return { ok: false, motivo: 'La escena no es un archivo .fscn del proyecto.' };
+    // El tamaño de la imagen: el del lienzo del juego, dentro de lo que admite el trazador.
+    const ancho = Math.min(7680, Math.max(320, Math.round(Number(op.ancho) || 1280)));
+    const alto = Math.min(4320, Math.max(180, Math.round(Number(op.alto) || 720)));
     const wc = e.sender, id = wc.id;
     parar(id);
+    const archivo = path.join(os.tmpdir(), `falcon-rtx-${process.pid}-${id}-${Date.now()}.bin`);
     let p;
-    // Para pruebas: FALCON_RTX_CAPTURA=archivo.png hace que el visor guarde una imagen a los pocos segundos y salga.
-    const extra = process.env.FALCON_RTX_CAPTURA ? ['--captura=' + process.env.FALCON_RTX_CAPTURA] : [];
-    // FALCON_RTX_LOG=archivo.txt guarda lo que dice el visor (su registro va por la salida de errores).
-    const registro = process.env.FALCON_RTX_LOG ? fs.openSync(process.env.FALCON_RTX_LOG, 'w') : 'ignore';
-    try { p = spawn(exe, [proyecto, escena, '--enlace', ...extra], { cwd: path.dirname(exe), stdio: ['pipe', 'pipe', registro] }); }
+    const lanzar = conDlss(exe, proyecto, datos);
+    // Para depurar: FALCON_RTX_DEPURAR=1 escribe en la consola del proceso principal qué se lanza y lo que dice.
+    const depurar = process.env.FALCON_RTX_DEPURAR ? (t) => console.log('[rtx]', t) : null;
+    depurar?.(lanzar);
+    try { p = spawn(lanzar, [proyecto, escena, '--enlace', `--tamano=${ancho}x${alto}`, '--fotogramas=' + archivo], { cwd: path.dirname(lanzar), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (err) { return { ok: false, motivo: String(err.message || err) }; }
-    visores.set(id, p);
+    const t = { p, archivo, fd: -1 };
+    trazadores.set(id, t);
     const avisar = (m) => { if (!wc.isDestroyed()) wc.send('rtx:de', m); };
-    let resto = '';
+    let resto = '', registro = '';
     p.stdout.setEncoding('utf8');
     p.stdout.on('data', (d) => {
       resto += d;
       for (let i; (i = resto.indexOf('\n')) >= 0;) {
-        const linea = resto.slice(0, i);
+        const linea = resto.slice(0, i).trim();
         resto = resto.slice(i + 1);
-        try { avisar(JSON.parse(linea)); } catch {}
+        // «ARCHIVO n ancho alto bytes desde»: el fotograma está en el archivo a partir de `desde` (hay dos huecos alternos).
+        const f = /^ARCHIVO (\d+) (\d+) (\d+) (\d+)(?: (\d+))?$/.exec(linea);
+        if (f && trazadores.get(id) === t) {
+          const [, n, w, h, bytes, desde] = f.map(Number);
+          try {
+            if (t.fd < 0) t.fd = fs.openSync(archivo, 'r');
+            const datos = Buffer.allocUnsafe(bytes);
+            fs.readSync(t.fd, datos, 0, bytes, desde || 0);
+            if (!wc.isDestroyed()) wc.send('rtx:fotograma', { n, ancho: w, alto: h, datos });
+          } catch (err) { avisar({ registro: 'No se pudo leer el fotograma: ' + err.message }); }
+          continue;
+        }
+        const l = /^LISTO (\d+) (\d+)$/.exec(linea);
+        if (l) { avisar({ listo: true, ancho: +l[1], alto: +l[2] }); continue; }
+        if (linea) { depurar?.(linea); registro = (registro + linea + '\n').slice(-4000); avisar({ registro: linea }); }
       }
     });
+    p.stderr.setEncoding('utf8');
+    p.stderr.on('data', (d) => { registro = (registro + d).slice(-4000); });
     p.stdin.on('error', () => {});
-    p.on('error', () => {});
-    // Solo si es el visor en uso: al reabrirlo, la salida del anterior no debe cerrar el nuevo.
-    p.on('exit', () => { if (visores.get(id) === p) { visores.delete(id); avisar({ cerrado: true }); } });
+    p.on('error', (err) => avisar({ registro: 'No se pudo abrir el trazador: ' + err.message }));
+    // Solo si es el trazador en uso: al reabrirlo, la salida del anterior no debe cerrar el nuevo.
+    p.on('exit', (codigo) => {
+      if (trazadores.get(id) !== t) return;
+      trazadores.delete(id);
+      try { if (t.fd >= 0) fs.closeSync(t.fd); } catch {}
+      fs.rm(archivo, { force: true }, () => {});
+      avisar({ cerrado: true, codigo, registro: registro.trim().split('\n').slice(-4).join(' · ') });
+    });
     wc.once('destroyed', () => parar(id));
-    return { ok: true };
+    return { ok: true, ancho, alto };
   });
-  ipcMain.on('rtx:a', (e, linea) => {
-    const p = visores.get(e.sender.id);
-    if (p && typeof linea === 'string' && linea.length < 1e6 && !linea.includes('\n')) p.stdin.write(linea + '\n');
+  // Varias órdenes de una vez, una por línea. Solo llegan al trazador de esa misma página.
+  ipcMain.on('rtx:a', (e, texto) => {
+    const t = trazadores.get(e.sender.id);
+    if (t && typeof texto === 'string' && texto.length < 1e6) t.p.stdin.write(texto.endsWith('\n') ? texto : texto + '\n');
   });
   ipcMain.on('rtx:parar', (e) => parar(e.sender.id));
 }
 
-module.exports = { registrarRTX, ejecutable };
+module.exports = { registrarRTX, ejecutable, conDlss };

@@ -949,6 +949,22 @@ Junto al ejecutable van también estas bibliotecas, con sus licencias en `resour
 | zlib-rs | 0.6.9 | Zlib |
 | zmij | 1.0.23 | MIT |
 
+## Falcon RTX en Rau / Falcon RTX in Rau
+
+El trazador del juego (`recursos/rau-rtx/falcon-rayos.exe`, solo Windows x64) está escrito en Rau y lleva compilados
+dentro los shaders de **FSR 1** y del escalador de **FSR 3** del FidelityFX SDK 1.1.4 de AMD (licencia MIT, copyright
+Advanced Micro Devices, Inc.). La licencia completa va al lado, en `recursos/rau-rtx/LICENCIAS.txt`, y se copia con
+cada juego exportado. Las fuentes están en `examples/native-rtx/ffx`.
+
+The game tracer (`recursos/rau-rtx/falcon-rayos.exe`, Windows x64 only) is written in Rau and embeds the compiled
+**FSR 1** and **FSR 3 upscaler** shaders from AMD FidelityFX SDK 1.1.4 (MIT license, copyright Advanced Micro Devices,
+Inc.). The full license ships next to it in `recursos/rau-rtx/LICENCIAS.txt` and is copied with every exported game.
+
+**NVIDIA DLSS** (`nvngx_dlss.dll`) no va en el instalador: cada proyecto lo añade desde Ajustes del proyecto ›
+Complementos (desde el SDK o descargado de github.com/NVIDIA/DLSS), con la licencia de NVIDIA (`LICENSE.txt`) en
+`complementos/dlss`; al exportar va junto al trazador. / NVIDIA DLSS is not in the installer: each project adds it
+from Project settings › Complementos, with NVIDIA's license, and exports place it next to the tracer.
+
 ## Distribuciones / Distributions
 
 Conservar los textos LICENSE, NOTICE, copyright y atribuciones que suministren

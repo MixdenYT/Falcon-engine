@@ -127,10 +127,17 @@ func parte_de(j: Json, datos: Bufer, primitiva: entero, m: lista[decimal], caja:
         para i en rango(n):
             agregar(indices, i)
     # Solo triángulos (modo 4, el de por defecto).
+    # Con la matriz del nodo en espejo (determinante negativo), la cara delantera es la de giro horario (lo dice glTF):
+    # se intercambian dos vértices para que todas las caras delanteras giren igual (el trazado descarta las de atrás).
+    det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8])
     si entero(numero_en(j, primitiva, "mode", 4.0)) == 4:
-        para k en rango(largo(indices) // 3 * 3):
-            i = indices[k]
-            si i < n:
+        para t en rango(largo(indices) // 3):
+            tri = [indices[3 * t], indices[3 * t + 1], indices[3 * t + 2]]
+            si det < 0.0:
+                tri = [indices[3 * t], indices[3 * t + 2], indices[3 * t + 1]]
+            si tri[0] >= n o tri[1] >= n o tri[2] >= n:
+                continuar
+            para i en tri:
                 para f en rango(3):
                     v = m[4 * f] * pos[3 * i] + m[4 * f + 1] * pos[3 * i + 1] + m[4 * f + 2] * pos[3 * i + 2] + m[4 * f + 3]
                     agregar(triangulos, v)

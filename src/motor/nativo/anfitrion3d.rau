@@ -65,12 +65,20 @@ estructura Logica3D:
     trazado: booleano
     escalado: texto
     calidad: texto
+    # Los ajustes gráficos (ajuste_grafico): "desactivado", "bajo", "medio" o "alto" para el trazado (rtx), DLSS y
+    # FSR. El reescalado (escalado y calidad) sale de los dos últimos (aplicar_niveles_graficos).
+    nivel_rtx: texto
+    nivel_dlss: texto
+    nivel_fsr: texto
     ultimo_texto: texto
 
     func crear(este):
         este.trazado = verdadero
         este.escalado = "auto"
         este.calidad = "calidad"
+        este.nivel_rtx = "alto"
+        este.nivel_dlss = "desactivado"
+        este.nivel_fsr = "desactivado"
         este.nuevo("", "", "", 0)
 
     func nuevo(este, id: texto, nombre: texto, tipo: texto, padre: entero) -> entero:
@@ -684,10 +692,15 @@ func temblor_ahora(dt: decimal) -> decimal:
     devolver t
 
 externa func trazado_rayos() -> booleano:
-    devolver logica.trazado
+    devolver logica.nivel_rtx != "desactivado"
 
+# Como ajuste_grafico("rtx", …): apagarlo es desactivarlo; encenderlo, en alto si estaba desactivado.
 externa func trazado_rayos(activo: booleano) -> booleano:
     logica.trazado = activo
+    si no activo:
+        logica.nivel_rtx = "desactivado"
+    sino si logica.nivel_rtx == "desactivado":
+        logica.nivel_rtx = "alto"
     devolver activo
 
 externa func reescalado() -> texto:
@@ -695,12 +708,91 @@ externa func reescalado() -> texto:
 
 externa func reescalado(modo: texto) -> texto:
     logica.escalado = modo
+    logica.nivel_dlss = "desactivado"
+    logica.nivel_fsr = "desactivado"
+    si modo == "dlss":
+        logica.nivel_dlss = "alto"
+    si modo == "fsr":
+        logica.nivel_fsr = "alto"
     devolver modo
 
 externa func reescalado(modo: texto, calidad: texto) -> texto:
     logica.escalado = modo
     logica.calidad = calidad
     devolver modo
+
+# ---------- Ajustes gráficos (los de serie y los de los menús de ajustes de cada juego) ----------
+# Igual que en el juego con Electron (src/motor/mundo.js): DLSS y FSR no van a la vez y su nivel es la calidad del
+# reescalado (bajo rinde más, alto se ve mejor). En el juego 100 % Rau, con el trazado desactivado se dibuja sin sus
+# efectos (sin sombras trazadas, sin luz rebotada y sin reflejos): la luz clásica.
+func nivel_limpio(nivel: texto) -> texto:
+    n = minusculas(recortar(nivel))
+    si n == "desactivado" o n == "apagado" o n == "no" o n == "bajo" o n == "medio" o n == "alto":
+        si n == "apagado" o n == "no":
+            devolver "desactivado"
+        devolver n
+    devolver ""
+
+func ajuste_limpio(nombre: texto) -> texto:
+    n = minusculas(recortar(nombre))
+    si n == "fsr3" o n == "fsr 3" o n == "fsr_3":
+        devolver "fsr"
+    si n == "trazado" o n == "trazado_rayos" o n == "rayos":
+        devolver "rtx"
+    devolver n
+
+func calidad_de_nivel(nivel: texto) -> texto:
+    si nivel == "bajo":
+        devolver "rendimiento"
+    si nivel == "medio":
+        devolver "equilibrado"
+    devolver "calidad"
+
+func aplicar_niveles_graficos():
+    si logica.nivel_dlss != "desactivado":
+        logica.escalado = "dlss"
+        logica.calidad = calidad_de_nivel(logica.nivel_dlss)
+    sino si logica.nivel_fsr != "desactivado":
+        logica.escalado = "fsr"
+        logica.calidad = calidad_de_nivel(logica.nivel_fsr)
+    sino:
+        logica.escalado = "apagado"
+
+externa func niveles_graficos() -> lista[texto]:
+    devolver ["desactivado", "bajo", "medio", "alto"]
+
+externa func ajuste_grafico(nombre: texto) -> texto:
+    n = ajuste_limpio(nombre)
+    si n == "rtx":
+        devolver logica.nivel_rtx
+    si n == "dlss":
+        devolver logica.nivel_dlss
+    si n == "fsr":
+        devolver logica.nivel_fsr
+    devolver ""
+
+externa func ajuste_grafico(nombre: texto, nivel: texto) -> texto:
+    n = ajuste_limpio(nombre)
+    v = nivel_limpio(nivel)
+    si v == "":
+        devolver ajuste_grafico(nombre)
+    si n == "rtx":
+        logica.nivel_rtx = v
+    sino si n == "dlss":
+        logica.nivel_dlss = v
+        si v != "desactivado":
+            logica.nivel_fsr = "desactivado"
+    sino si n == "fsr":
+        logica.nivel_fsr = v
+        si v != "desactivado":
+            logica.nivel_dlss = "desactivado"
+    aplicar_niveles_graficos()
+    devolver ajuste_grafico(nombre)
+
+# En el juego 100 % Rau lo dice el propio visor: si DLSS no arranca, usa FSR (y lo escribe en la consola).
+externa func ajuste_grafico_disponible(nombre: texto) -> booleano:
+    n = ajuste_limpio(nombre)
+    devolver n == "rtx" o n == "dlss" o n == "fsr"
 
 externa func calidad_grafica() -> texto:
     devolver "ultra"

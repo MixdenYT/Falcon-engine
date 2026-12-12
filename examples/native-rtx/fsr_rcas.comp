@@ -27,5 +27,6 @@ void main() {
     float r, g, b;
     FsrRcasF(r, g, b, ip, con);
     vec4 t = unpackUnorm4x8(rotulo[ip.y * uint(d.tam.z) + ip.x]);
-    imageStore(salida, ivec2(ip), vec4(vec3(r, g, b) * (1.0 - t.a) + t.rgb, 1.0));
+    // El alfa sigue siendo la luz de la escena (nada donde hay rótulos), como lo deja rayos.comp sin FSR.
+    imageStore(salida, ivec2(ip), vec4(vec3(r, g, b) * (1.0 - t.a) + t.rgb, imageLoad(entrada, ivec2(ip)).a * (1.0 - t.a)));
 }

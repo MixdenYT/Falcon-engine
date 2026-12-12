@@ -80,6 +80,88 @@ Para repetirlo: `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` antes de ejecut
 
 Prueba: `pruebas/nativo-rtx.test.js` (se salta sin compilador de Rau o sin trazado de rayos).
 
+## Enlace con el juego (trazado de rayos dentro de la partida)
+
+Con `--enlace` el mismo ejecutable traza la escena de un juego que corre en Falcon (Electron), **dentro de la ventana del juego**: no abre ventana (la suya, la que necesita Vulkan, está oculta). El juego lleva la lógica, la física, el sonido, la interfaz y la entrada; aquí solo se traza. Lo usan «Probar con trazado de rayos» del editor, F10 en el juego y `trazado_rayos(verdadero)` en un script.
+
+- **Quién lo arranca:** `src/principal/rtx.js`, con `recursos/rau-rtx/falcon-rayos.exe` (este programa compilado; va en el instalador y en los juegos exportados para Windows x64).
+- **Quién le habla:** `src/motor/rtx.js` (`EnlaceRTX`), una vez por fotograma desde `Mundo3D.dibujar`, que pinta la imagen en su lienzo debajo de la interfaz; el arma de primera persona la pone three.js encima (`pintarVistaRTX`).
+- **El árbol de nodos** sale del `.fscn` al arrancar (`nodos_desde_escena`), así que sirve para cualquier proyecto sin compilar nada.
+
+Del juego al trazador, por la entrada estándar, una orden por línea (los nodos van por el `id` del `.fscn`; solo se manda lo que cambia):
+
+| Orden | Qué hace |
+|---|---|
+| `t id px py pz rx ry rz sx sy sz` | Transformación local del nodo (grados) |
+| `v id 1\|0` | Si se ve |
+| `s id clave texto` · `n id clave número` · `b id clave 1\|0` | Propiedades: `color`, `emision`, `cielo`, `horizonte` · `intensidad`, `intensidad_emision`, `ambiente` · `sombras` |
+| `k id_nuevo id_original` | Lo que ha creado `crear()`: copia el nodo y lo que cuelga de él (los nombres de la copia acaban en `~número`) |
+| `c ox oy oz dx dy dz rx ry rz ux uy uz fov` | La cámara: ojo, delante, derecha, arriba y campo de visión vertical |
+| `a modo calidad` | Reescalado (`auto`, `fsr`, `dlss`, `apagado`; `calidad`, `equilibrado`, `rendimiento`, `ultra_rendimiento`) |
+| `f` | Traza un fotograma |
+| `q` (o fin de la entrada) | Se acaba |
+
+Del trazador al juego, por la salida estándar: `LISTO ancho alto` al arrancar y, por cada `f`, `ARCHIVO n ancho alto bytes desde`: los píxeles (RGBA de 8 bits, fila a fila desde arriba) están en el archivo de `--fotogramas=ruta` a partir del byte `desde`. Hay dos huecos que se alternan (`desde` = (n mod 2) × bytes), así el juego puede tener pedido el fotograma siguiente mientras lee este (dos en vuelo). El alfa no se pinta: lleva el log2 de la luz de la escena (para la exposición y el resplandor). Sin `--fotogramas`, la línea es `FOTOGRAMA …` y los píxeles van detrás por la misma salida. Medido en una RTX 4070 a 1280×720 con todo (luz rebotada, sombras suaves, cristal, TAA): ida y vuelta de 11 a 14 ms con dos en vuelo; las seis plantillas 3D, a 60 fotogramas por segundo.
+
+Las piezas con `sombras: falso` (la llama de una antorcha) se ven pero no tapan la luz: máscara de instancia 0x01, y los rayos de sombra solo miran 0xFE.
+
+Para que se vea como con Lumbre:
+- **Caras de atrás:** los rayos de cámara las descartan (la cara delantera es la de giro antihorario, como en three.js y glTF): desde dentro de una malla cerrada (la cámara metida en el jugador) se ve a través. Las sombras las siguen viendo.
+- **Cielo:** el degradado de pantalla del fondo del editor (`Escena3D.aplicarEntorno`), sin pasar por el tono.
+- **Exposición automática** (con `--enlace`; la del entorno: `exposicion`, `exposicion_automatica`): la misma fórmula que Lumbre, con la media geométrica de la luz de la escena antes del tono, que el shader deja en el alfa de la imagen.
+- **Resplandor** (`resplandor`, `intensidad_resplandor` del entorno): lo que pasa de 1 se difumina con dos pasos de cómputo (`resplandor_h.comp`, `resplandor_v.comp`) con el esquema de FSR.
+- **El arma de primera persona** la dibuja three.js encima de la imagen trazada (no es un nodo de la escena).
+
+Calidad (todo en `rayos.comp` salvo el TAA):
+- **Luz rebotada (GI):** un rebote por píxel y fotograma en una dirección de coseno, con el sol y una luz al azar donde cae; se acumula hasta 64 fotogramas, reproyectado, con los 3×3 vecinos de la misma superficie (posición y normal; `historia_gi` y `historia_pos`). Ya no hay luz ambiental de relleno: el cielo llega solo por donde se ve.
+- **Sombras suaves del sol:** el sol es un disco de 0,02 rad; un rayo de sombra al azar por píxel, acumulado hasta 8 fotogramas (`historia_sombra`). Si donde se veía el sol deja de verse (o al revés), casi sin historia: la sombra de lo que se mueve no deja estela.
+- **Cristal y recortes:** superficie «transparente» con su opacidad (nodo `opa` del `.mat`, 0,5 si no tiene): se ve su luz por lo que tiene de opaco más el reflejo de Fresnel, y el rayo sigue recto (hasta tres capas, sin refracción, como three.js); no tapa la luz. «Recortada»: los huecos son donde el alfa de su textura baja de 0,5 (como el `alphaTest` de three.js), en los rayos de cámara y en los de sombra (instancia sin opaco y `rayQueryConfirmIntersectionEXT`).
+- **Metales:** el color del reflejo es el de su textura, no el del tinte.
+- **Luces con sombra suave:** cada bombilla es una esfera (al menos 8 cm); un rayo de sombra a un punto al azar por fotograma, y lo que se ve se acumula como el sol (sin estela: se reinicia si cambia de verdad). Lo que llegaría sin nada en medio es exacto, así que el parpadeo de una antorcha se ve al momento.
+- **Cristal que tiñe la sombra:** el cristal tiene su máscara (0x02); los rayos de sombra solo miran 0xFC y `transmite()` cuenta lo que deja pasar el cristal (hasta tres capas), teñido de su color.
+- **Contra el retraso de la luz rebotada:** una media rápida de su luminancia y de su cuadrado (`historia_momentos`); si lo acumulado se sale de ella, se acerca y se acumula de nuevo, y se avisa al TAA (`mov.z`) para que se fíe más de lo nuevo.
+- **Vectores de movimiento y TAA:** cada pieza guarda la matriz del fotograma anterior (búfer `previas`), así que lo tocado se reproyecta con la cámara de antes y con su propio movimiento; lo que acaba de destaparse (ningún vecino de la misma superficie en el fotograma anterior) no tiene historia. Con el enlace, cada píxel se traza desde otro punto (Halton 2,3, 16 posiciones) y `taa.comp` lo junta con lo acumulado (Catmull-Rom, recorte por varianza en YCoCg, 10 % de lo nuevo); `taa_copia.comp` lo devuelve a la imagen. Va antes de FSR. La luz rebotada y las sombras usan los mismos vectores.
+
+### Ajustes gráficos: Desactivado, Bajo, Medio y Alto
+
+Tres ajustes, cada uno con cuatro niveles: `rtx` (el trazado), `dlss` y `fsr` (FSR 3). Los de serie se eligen en
+Ajustes del proyecto › Gráficos (`graficos` en el proyecto), el jugador los cambia con F10 y cada juego puede hacer su
+propio menú de ajustes con `ajuste_grafico(nombre, nivel)`, `ajuste_grafico_disponible(nombre)` y `niveles_graficos()`
+(en el juego con Electron, `src/motor/mundo.js`; en el 100 % Rau, `anfitrion3d.rau`; hay una receta en el editor de
+scripts). DLSS y FSR no van a la vez, y en ellos el nivel es la calidad del reescalado: bajo = rendimiento, medio =
+equilibrado, alto = calidad. El del trazado llega al shader en `p_delante.w` (`nivel_rtx`; la orden `g` del enlace o
+`--rtx=`): bajo sin rayos de luz rebotada (la del cielo, sin tapar) y una capa de cristal; medio, un rebote y dos capas;
+alto, dos rebotes por píxel cada uno con su segundo rebote, reflejos con la luz del cielo tapada y tres capas. En el
+juego con Electron, «Desactivado» deja el trazado y se ve con Lumbre; en el 100 % Rau (4 en `p_delante.w`, nivel 0), sin
+efectos de trazado de rayos: ni sombras trazadas, ni luz rebotada, ni reflejos (luz directa sin tapar y la del cielo).
+
+### FSR 3 de AMD (el escalador temporal)
+
+El escalador de FSR 3 del FidelityFX SDK 1.1.4 (MIT, en `ffx/fsr3upscaler` y `ffx/spd`): sus ocho pases de Vulkan sin
+cambios, compilados en una permutación por `herramientas/fsr3-shaders.mjs`, que también saca del SPIR-V los enlaces de
+cada pase (`fsr3_spv.rau`). Lo que en el SDK hace `ffx_fsr3upscaler.cpp` está en Rau en `rayos.rau` («FSR 3»): los
+recursos (con los que el SDK deja a la aplicación: la profundidad y los vectores dilatados y la profundidad
+reconstruida), los muestreadores, las constantes (std140), el orden y los borrados de cada fotograma. Entradas: las de
+DLSS (la imagen trazada con el temblor, la profundidad al revés y los vectores de movimiento); `dlss_final.comp` le
+devuelve el alfa y pone los rótulos. Necesita `shaderStorageImageExtendedFormats` y `shaderStorageImage…WithoutFormat`
+(se encienden al crear el dispositivo). Si no se puede preparar, FSR 1. Notas del port: el SDK crea la historia de la
+luminancia en RGBA16F pero el shader la declara RGBA8 (aquí, RGBA8); el temblor va con el signo contrario al de DLSS
+(medido: con el otro los bordes salen dentados). Medido a 1280×720, «calidad» (853×480): 332 fotogramas por segundo en
+el juego nativo, a la par de DLSS en nitidez. La generación de fotogramas de FSR 3 no está.
+
+### DLSS de NVIDIA (`dlss.rau`)
+
+Sin la biblioteca de C++ del SDK: el controlador trae el núcleo de NGX (`_nvngx.dll`; su carpeta está en el registro, `HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore\FullPath`) y exporta la API de C de Vulkan. `dlss.rau` lo carga con `LoadLibraryW`, pide las funciones con `GetProcAddress` y las llama por su dirección (`rau:indirecta`); los parámetros (`NVSDK_NGX_Parameter`, una clase de C++) se rellenan por su tabla virtual (MSVC pone las sobrecargas juntas y al revés: `Set(void*)` es la 0, `Set(int)` la 3, `Set(float)` la 6, `Get(int*)` la 11). Ojo: la exportación `NVSDK_NGX_VULKAN_Init` del controlador es la corta (id, carpeta, instancia, física, dispositivo, versión).
+
+- **Extensiones:** las que pide NGX se encienden al crear la instancia y el dispositivo (hoy: `VK_NVX_binary_import`, `VK_NVX_image_view_handle`, `VK_KHR_push_descriptor`…).
+- **Entradas:** la imagen trazada (`interna`, con el temblor de Halton), la profundidad al revés (R32, 1 cerca) y los vectores de movimiento (RG32, en píxeles del trazado, de donde está a donde estaba) que escribe `rayos.comp`. DLSS escribe en `imagen` y `dlss_final.comp` le devuelve el alfa (la luz de la escena) y pone los rótulos.
+- **La DLL:** `nvngx_dlss.dll` (59 MB, del SDK de NVIDIA) no va en el motor: la instala cada proyecto en `complementos/dlss` (Ajustes del proyecto › Complementos, desde un SDK descargado o de github.com/NVIDIA/DLSS). NGX solo la busca en la carpeta del programa: el editor lanza el trazador desde una carpeta de sus datos con los dos (`src/principal/rtx.js`, `conDlss`) y al exportar va junto al `.exe` (con su licencia y el aviso de atribución).
+- **Con `--dlss=calidad`** (o `reescalado("dlss")`, o la orden `a dlss calidad`); si no puede (sin DLL, sin NGX, otra gráfica), usa FSR 1 y dice por qué (el menú F10 lo enseña).
+
+Medido en una RTX 4070 a 1280×720, DLSS «calidad» (853×480): 292 fotogramas por segundo en el juego nativo, imagen más limpia que FSR 1 con TAA.
+
+Prueba: `pruebas/rtx.test.js` (las órdenes, y el trazador de verdad con la escena de prueba).
+
 ## Qué falta para jugar así
 
 Lo que está a medias lleva `shortcut:` en el código.
@@ -91,7 +173,7 @@ Lo que está a medias lleva `shortcut:` en el código.
   - **`crear("Nombre", x, y, z)`**: copia un nodo de la escena (lo normal, uno escondido como plantilla) con sus hijos, propiedades, grupos y scripts (con sus valores exportados), y avisa `empieza`; el visor clona sus piezas en huecos de la TLAS (1024 de sobra, sin trazar hasta que se usan). No instancia otras escenas, no copia luces y las copias no son sólidas para el jugador;
   - **personajes que mueve su script** (enemigos): `perseguir`, `mover`, `saltar` y `en_el_suelo`: andan con el mismo solucionador que el jugador (`Solucionador3D` de `fisica3d.rau`: chocan, suben escalones, caen) y miran hacia donde van; `ve_a` comprueba la línea de visión contra las cajas sólidas de la escena. No esquivan las paredes (no hay búsqueda de caminos).
 - **Lo que no se dibuja:** el grafo completo de los `.mat` (se leen el tinte, la textura de color, la rugosidad, el metal y la emisión; no el relieve ni otras operaciones), las coordenadas UV y las texturas propias de los `.glb`, pieles y animaciones, `.gltf` de texto, huecos (CSG), el cono de los focos y, de la interfaz, las fuentes propias.
-- **Iluminación global** (rebotes de luz) y sombras suaves: necesitan muestreo y limpieza de ruido.
-- **DLSS desde Rau.** FSR 1 ya está (arriba). DLSS: `nvngx_dlss.dll` exporta `NVSDK_NGX_VULKAN_Init`, `CreateFeature` y `EvaluateFeature`, así que en principio se puede llamar con la misma FFI, pero necesita vectores de movimiento y profundidad que el trazado todavía no da. Sin probar; tampoco es la vía que documenta NVIDIA. FSR 2/3 (temporales) necesitan lo mismo.
+- **Lo que falta de la luz:** las luces puntuales dan sombra dura; la luz rebotada de lo que se mueve deja un rastro tenue (acumula 64 fotogramas); el cristal no tiñe la sombra (no tapa nada) ni refracta.
+- **DLSS:** hecho (ver «DLSS de NVIDIA»). Falta usar la profundidad y los vectores también para FSR 2/3 y la generación de fotogramas.
 - **Redibujar al tamaño nuevo de la ventana.** La ventana se puede agrandar, maximizar o minimizar (la cadena de intercambio se rehace; `--maximizar=segundos` lo prueba), pero la imagen se sigue trazando al tamaño elegido al arrancar y se escala.
 - **Exportar** ya lo hace (plataforma «Windows x86_64 · 100 % Rau (beta)», solo juegos 3D): una carpeta con `Nombre.exe` (con su icono y versión) y el proyecto en `juego/`, que es donde lo busca el `.exe` si se abre sin argumentos. Falta: que el motor empaquetado lleve el compilador de Rau (hoy se exporta así desde el código fuente), pantalla completa y la marca de agua de la versión de prueba en la imagen (hoy va en el título de la ventana).

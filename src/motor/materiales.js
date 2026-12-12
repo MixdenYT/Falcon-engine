@@ -131,7 +131,12 @@ export function construirMaterial(THREE, mat, cargarTextura) {
   } else if (v.emision && ilum === 'sin_luz' && v.emision.t === 'color') m.color.setRGB(...v.emision.c, THREE.SRGBColorSpace);
   const sup = mat.superficie || 'opaca';
   if (v.opacidad?.t === 'num' && v.opacidad.v < 1) { m.opacity = v.opacidad.v; m.transparent = true; }
-  if (v.opacidad?.t === 'texalfa') { m.alphaMap = cargarTextura(v.opacidad.archivo, {}); m.transparent = sup !== 'recortada'; }
+  if (v.opacidad?.t === 'texalfa') {
+    // three.js lee el alphaMap por su canal verde: si el alfa es el de la misma textura del color, ya lo pone el map
+    // (y las sombras lo copian); un alphaMap aparte sigue siendo una máscara en gris.
+    if (!(m.map && cb.archivo === v.opacidad.archivo)) m.alphaMap = cargarTextura(v.opacidad.archivo, {});
+    m.transparent = sup !== 'recortada';
+  }
   if (sup === 'transparente') { m.transparent = true; m.depthWrite = false; if (m.opacity === 1) m.opacity = 0.5; }
   if (sup === 'recortada') { m.alphaTest = 0.5; m.transparent = false; }
   m.side = mat.dos_caras ? THREE.DoubleSide : THREE.FrontSide;

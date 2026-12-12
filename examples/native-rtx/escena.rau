@@ -78,6 +78,12 @@ estructura Escena:
     pieza_tam: lista[decimal]
     tex_actual: entero
     tam_actual: decimal
+    # Las superficies (la del material, como en src/motor/materiales.js): cuánto se ve de la pieza (1 opaca, menos si es
+    # «transparente») y si es «recortada» (los huecos de su textura, por su alfa).
+    pieza_opacidad: lista[decimal]
+    pieza_recorte: lista[booleano]
+    opacidad_actual: decimal
+    recorte_actual: booleano
 
     func crear(este):
         este.sol_dir = [0.3, 0.8, 0.5]
@@ -141,10 +147,14 @@ func escalado(c: lista[decimal], k: decimal) -> lista[decimal]:
 func material(e: Escena, proyecto: texto, ruta: texto) -> lista[decimal]:
     si tiene(e.materiales, ruta):
         devolver e.materiales[ruta]
-    m = [0.8, 0.8, 0.8, 0.7, 0.0, 0.0, 0.0, 0.0]
+    # Color (3), rugosidad, metal, emisión (3), opacidad y recortada (1 o 0).
+    m = [0.8, 0.8, 0.8, 0.7, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
     si existe_archivo(proyecto + "/" + ruta):
         j = leer_json(leer_archivo(proyecto + "/" + ruta))
         fuerza = numero_en(j, 0, "intensidad_emision", 1.4)
+        superficie = texto_en(j, 0, "superficie", "opaca")
+        si superficie == "recortada":
+            m[9] = 1.0
         para n en hijos(j, campo(j, campo(j, 0, "grafo"), "nodos")):
             id = texto_en(j, n, "id", "")
             si texto_en(j, n, "tipo", "") == "textura" y texto_en(j, n, "archivo", "") != "":
@@ -162,6 +172,13 @@ func material(e: Escena, proyecto: texto, ruta: texto) -> lista[decimal]:
                 c = color_lineal(texto_en(j, n, "valor", "#000000"))
                 para k en rango(3):
                     m[5 + k] = c[k] * fuerza
+            sino si id == "opa":
+                m[8] = minimo(maximo(numero_en(j, n, "valor", 1.0), 0.0), 1.0)
+        # Como three.js: «transparente» sin opacidad propia es medio transparente.
+        si superficie == "transparente" y m[8] >= 1.0:
+            m[8] = 0.5
+        si superficie == "recortada":
+            m[8] = 1.0
     e.materiales[ruta] = m
     devolver m
 
@@ -191,6 +208,8 @@ func textura_de_material(e: Escena, proyecto: texto, ruta: texto) -> entero:
 func pieza_nueva(e: Escena, pieza: Pieza, id: texto, local: lista[decimal], propia: booleano, visible: booleano):
     agregar(e.piezas, pieza)
     agregar(e.pieza_textura, e.tex_actual)
+    agregar(e.pieza_opacidad, e.opacidad_actual)
+    agregar(e.pieza_recorte, e.recorte_actual)
     agregar(e.pieza_tam, e.tam_actual)
     agregar(e.pieza_id, id)
     agregar(e.pieza_local, local)
@@ -213,6 +232,8 @@ func visitar(j: Json, n: entero, padre: lista[decimal], e: Escena, proyecto: tex
     id = texto_en(j, n, "id", "")
     p = campo(j, n, "props")
     e.tex_actual = -1
+    e.opacidad_actual = 1.0
+    e.recorte_actual = falso
     g = por(padre, transformar(vector_en(j, p, "posicion", 0.0), vector_en(j, p, "rotacion", 0.0), vector_en(j, p, "escala", 1.0)))
     tipo = texto_en(j, n, "tipo", "")
     si tipo == "Malla3D" y texto_en(j, p, "modo", "solido") != "hueco":
@@ -227,6 +248,8 @@ func visitar(j: Json, n: entero, padre: lista[decimal], e: Escena, proyecto: tex
             m[5 + k] = em[k]
         si texto_en(j, p, "material", "") != "":
             m = material(e, proyecto, texto_en(j, p, "material", ""))
+            e.opacidad_actual = m[8]
+            e.recorte_actual = m[9] > 0.5
         color = [m[0], m[1], m[2]]
         emision = [m[5], m[6], m[7]]
         propio = texto_en(j, p, "material", "") == ""
@@ -272,9 +295,13 @@ func visitar(j: Json, n: entero, padre: lista[decimal], e: Escena, proyecto: tex
                             si ranura_nombre[q] == e.modelo_material[f]:
                                 mat_parte = ranura_mat[q]
                     e.tex_actual = -1
+                    e.opacidad_actual = 1.0
+                    e.recorte_actual = falso
                     si mat_parte != "":
                         e.tex_actual = textura_de_material(e, proyecto, mat_parte)
                         mp = material(e, proyecto, mat_parte)
+                        e.opacidad_actual = mp[8]
+                        e.recorte_actual = mp[9] > 0.5
                         c_parte = [mp[0], mp[1], mp[2]]
                         r_parte = mp[3]
                         m_parte = mp[4]

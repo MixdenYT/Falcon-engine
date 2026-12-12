@@ -1,5 +1,5 @@
 // Acciones del editor compartidas por todas las disposiciones.
-import { MODOS_ESCALADO } from '../motor/rtx.js';
+import { complementosDe, NIVELES_GRAFICOS, AJUSTES_GRAFICOS, nivelesDe, limpiarNiveles, escaladoDe } from '../motor/rtx.js';
 import { est, bus, log, abrirDocumento, documento, activarDocumento, cerrarDocumento, refrescarArchivos, anotarEvento, tipoDocumento } from './estado.js';
 import { claseParaArchivo } from './rau.js';
 import { crearNodo, buscarNodo, recorrer } from '../motor/tipos.js';
@@ -43,7 +43,7 @@ export async function guardarTodo() {
 export function haySinGuardar() { return est.docs.some(d => d.sucio); }
 
 // ---------- Probar ----------
-export async function probar(escena) {
+export async function probar(escena, { rtx = false } = {}) {
   await guardarTodo();
   const p = est.proyecto;
   let rel = escena || p.datos.escena_principal;
@@ -55,7 +55,7 @@ export async function probar(escena) {
     await p.guardar();
     log(`Escena principal: ${a}`);
   }
-  await falcon.juego.probar({ proyecto: p.ruta, escena: rel, nombre: p.datos.nombre, resolucion: p.datos.resolucion });
+  await falcon.juego.probar({ proyecto: p.ruta, escena: rel, nombre: p.datos.nombre, resolucion: p.datos.resolucion, rtx });
   est.juego = { activo: true, pausado: false };
   anotarEvento('probado');
   log('▶ Juego iniciado en una ventana aparte', 'ok', { canal: 'depurador' });
@@ -88,13 +88,12 @@ export async function probarNativo() {
   log('▶ Juego 100 % Rau abierto en su propia ventana (WASD, Espacio, Mayús y E; clic atrapa el ratón)', 'ok', { canal: 'depurador' });
 }
 
-// La escena en Falcon RTX: trazado de rayos con DLSS en las RTX, FSR 4 en las Radeon que lo tienen y FSR 3.1 en las demás.
-export async function verConRtx() {
-  await guardarTodo();
-  const rel = est.activo && est.activo.tipo === 'escena' ? est.activo.rel : est.proyecto.datos.escena_principal;
-  if (!rel) { avisar('Abre una escena 3D para verla con RTX.', 'aviso'); return; }
-  if (await falcon.juego.rtx({ escena: rel })) log(`Falcon RTX: abriendo ${rel} con trazado de rayos`, 'ok');
-  else avisar('No se pudo abrir Falcon RTX con esta escena.', 'error');
+// Probar el juego con trazado de rayos por hardware (el trazador de Rau): en la misma ventana de prueba, con la
+// escena abierta si es 3D. El jugador lo puede quitar y poner con F10.
+export async function probarConRtx() {
+  const d = est.activo && est.activo.tipo === 'escena' && est.activo.datos?.tipo === '3D' ? est.activo.rel : undefined;
+  await probar(d, { rtx: true });
+  log('Trazado de rayos por hardware en Rau (F10 para cambiarlo)', 'info', { canal: 'depurador' });
 }
 
 export function detener() { falcon.juego.enviar({ tipo: 'detener' }); }
@@ -368,7 +367,7 @@ export async function dialogoAjustesProyecto() {
   const d = structuredClone(p.datos);
   const escenas = est.archivos.filter(a => a.rel.endsWith('.fscn')).map(a => a.rel);
   const c = el(`<div>
-    <div class="segmentado peq" style="margin-bottom:16px"><button data-t="general" class="activo">General</button><button data-t="controles">Controles</button><button data-t="sonido">Sonido</button><button data-t="graficos">Gráficos</button></div>
+    <div class="segmentado peq" style="margin-bottom:16px"><button data-t="general" class="activo">General</button><button data-t="controles">Controles</button><button data-t="sonido">Sonido</button><button data-t="graficos">Gráficos</button><button data-t="complementos">Complementos</button></div>
     <div data-p="general">
       <div class="fila"><label class="etiqueta-campo">Nombre del juego</label><input class="campo" data-k="nombre" value="${esc(d.nombre)}"></div>
       <div class="fila"><label class="etiqueta-campo">Escena principal</label><select class="campo" data-k="escena_principal">${escenas.map(e => `<option ${e === d.escena_principal ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></div>
@@ -386,16 +385,20 @@ export async function dialogoAjustesProyecto() {
       <p style="color:var(--texto-2);margin:-4px 0 14px;font-size:13px;line-height:1.5">Si la desactivas, todas las escenas usan la iluminación clásica (más ligera). Las sombras, la oclusión ambiental y el resplandor siguen funcionando. Con Lumbre activada, el jugador también puede apagarla en el menú de gráficos (<span class="kbd">F10</span>).</p>
       <div class="fila"><label class="etiqueta-campo">Calidad gráfica por defecto (escenas 3D)</label>
         <select class="campo" data-k="calidad_grafica">${[['automatica', 'Automática · según la tarjeta gráfica del jugador'], ...['baja', 'media', 'alta', 'ultra'].map(k => [k, `${CALIDADES[k].nombre} · ${CALIDADES[k].descripcion}`])].map(([k, t]) => `<option value="${k}" ${(d.calidad_grafica || 'automatica') === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
-      <div class="fila">${interruptor(!!d.trazado_rayos, 'Empezar con Falcon RTX: trazado de rayos por hardware, con DLSS o FSR', 'trazado_rayos')}</div>
-      <p style="color:var(--texto-2);margin:-4px 0 14px;font-size:13px;line-height:1.5">El juego se dibuja en el visor nativo (sombras, reflejos y luz de los objetos que brillan, con rayos). Si el equipo del jugador no puede, sigue con Lumbre. El jugador lo cambia en el menú de gráficos (<span class="kbd">F10</span>) y tus scripts con <code>trazado_rayos(verdadero)</code>.</p>
-      <div class="fila"><label class="etiqueta-campo">Reescalado de Falcon RTX</label>
-        <select class="campo" data-k="reescalado">${Object.entries(MODOS_ESCALADO).map(([k, t]) => `<option value="${k}" ${(d.reescalado || 'auto') === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
+      <label class="etiqueta-campo">Falcon RTX · ajustes de serie</label>
+      <div class="niveles-rtx"></div>
+      <p class="sin-rtx oculto" style="color:var(--aviso);margin:0 0 10px;font-size:13px">Falcon RTX no está instalado en este proyecto: instálalo en la pestaña Complementos.</p>
+      <p style="color:var(--texto-2);margin:0 0 14px;font-size:13px;line-height:1.5">Con los que empieza el juego. Con el trazado desactivado se ve con Lumbre (en el juego 100 % Rau, sin sombras trazadas, luz rebotada ni reflejos); DLSS y FSR 3 trazan a menos resolución y la escalan (bajo rinde más, alto se ve mejor) y no van a la vez. El jugador los cambia en el menú de gráficos (<span class="kbd">F10</span>) y en tu propio menú de ajustes con <code>ajuste_grafico("dlss", "alto")</code>.</p>
       <div class="lector" style="font-size:13px;color:var(--texto-2);line-height:1.6">
         <p style="margin:0 0 8px">La iluminación global <b style="color:var(--verde)">Lumbre</b> se activa en el nodo <b>Entorno</b> de cada escena 3D y necesita calidad Media o superior. En Baja se usa la iluminación clásica, que funciona en cualquier equipo.</p>
         <table><tr><td>Baja</td><td>Sin iluminación global ni posproceso</td></tr><tr><td>Media</td><td>Lumbre con pocas sondas, oclusión a media resolución, resplandor y reflejos</td></tr><tr><td>Alta</td><td>Lumbre con más sondas y 2 rebotes, oclusión completa, sombras de 2048</td></tr><tr><td>Ultra</td><td>Sondas densas, actualización rápida, sombras de 4096 y resolución nativa</td></tr></table>
         <p style="margin:10px 0 0">Esta gráfica: <b class="mono gpu-detectada">…</b></p>
         <p style="margin:4px 0 0">El jugador puede cambiar la calidad con <span class="kbd">F10</span> y en «Automática» baja sola si el juego va lento.</p>
       </div>
+    </div>
+    <div data-p="complementos" class="oculto">
+      <p style="color:var(--texto-2);margin:0 0 12px;font-size:13px;line-height:1.5">Lo que tu juego lleva para dibujarse con trazado de rayos. Se instala en este proyecto y va con él al exportar (para Windows x64).</p>
+      <div class="complementos"></div>
     </div>
     <div data-p="sonido" class="oculto">
       ${['general', 'musica', 'efectos'].map(k => `<div class="fila"><label class="etiqueta-campo">Volumen ${k === 'general' ? 'general' : k === 'musica' ? 'de la música' : 'de los efectos'}</label><input type="range" class="deslizador" min="0" max="1" step="0.01" data-vol="${k}" value="${esc(d.volumen?.[k] ?? 1)}" style="--p:${Number(d.volumen?.[k] ?? 1) * 100}%"></div>`).join('')}
@@ -413,6 +416,7 @@ export async function dialogoAjustesProyecto() {
     });
   };
   pintarAcciones();
+  pintarComplementos(c, d, p);
   detectarGPU().then(t => { const g = c.querySelector('.gpu-detectada'); if (g) g.textContent = t; });
   c.querySelector('[data-a=nueva-accion]').onclick = async () => {
     const n = await pedirTexto({ titulo: 'Nueva acción', etiqueta: 'Nombre (por ejemplo «disparar»)', valor: '', validar: (v) => !/^[\p{L}_][\p{L}\p{N}_]*$/u.test(v) ? 'Usa solo letras, números y _' : d.acciones[v] ? 'Ya existe' : null });
@@ -430,13 +434,135 @@ export async function dialogoAjustesProyecto() {
   d.filtro_pixel = c.querySelector('[data-campo=filtro_pixel]').checked;
   d.calidad_grafica = v('calidad_grafica');
   d.lumbre = c.querySelector('[data-campo=lumbre]').checked;
-  d.trazado_rayos = c.querySelector('[data-campo=trazado_rayos]').checked;
-  d.reescalado = v('reescalado');
+  // Los ajustes de Falcon RTX (pintarComplementos los deja en d.graficos) y, para lo de antes, su traducción.
+  d.graficos = limpiarNiveles(d.graficos || nivelesDe(d), complementosDe(d));
+  d.trazado_rayos = d.graficos.rtx !== 'desactivado';
+  d.reescalado = escaladoDe(d.graficos).modo;
   d.volumen = Object.fromEntries($$('[data-vol]', c).map(i => [i.dataset.vol, Number(i.value)]));
   p.datos = d;
   await p.guardar();
   bus.emit('proyecto:ajustes');
   log('Ajustes del proyecto guardados', 'ok');
+}
+
+// ---------- Complementos (Ajustes del proyecto) ----------
+// Falcon RTX y FSR van con el motor: instalarlos o quitarlos es decir si el proyecto los usa (y si se exportan con él).
+// DLSS no: es de NVIDIA (59 MB) y se copia al proyecto, en complementos/dlss, desde un SDK descargado o desde NVIDIA.
+const LICENCIA_DLSS = 'https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt';
+const DLL_DLSS = 'complementos/dlss/nvngx_dlss.dll';
+
+function pintarComplementos(c, d, p) {
+  d.complementos = { ...complementosDe(d), ...(d.complementos || {}) };
+  const caja = c.querySelector('.complementos');
+  const estado = { dlssMB: 0, trabajando: '' };
+  // Gráficos: los ajustes de serie de Falcon RTX (rtx, dlss y fsr, de «desactivado» a «alto»), según lo instalado.
+  d.graficos = limpiarNiveles(d.graficos || nivelesDe(d), complementosDe(d));
+  const pintarGraficos = () => {
+    const k = complementosDe(d);
+    d.graficos = limpiarNiveles(d.graficos, k);
+    const filas = c.querySelector('.niveles-rtx');
+    filas.innerHTML = Object.entries(AJUSTES_GRAFICOS).map(([a, nombre]) => `
+      <div class="fila-nivel ${k[a] ? '' : 'apagada'}" data-ajuste="${a}">
+        <span>${esc(nombre)}${k[a] ? '' : ' <small>· no instalado</small>'}</span>
+        <div class="segmentado peq" role="radiogroup" aria-label="${esc(nombre)}">${Object.entries(NIVELES_GRAFICOS).map(([n, t]) =>
+          `<button role="radio" aria-checked="${d.graficos[a] === n}" class="${d.graficos[a] === n ? 'activo' : ''}" data-nivel="${n}" ${k[a] ? '' : 'disabled'}>${esc(t)}</button>`).join('')}</div>
+      </div>`).join('');
+    $$('[data-nivel]', filas).forEach((b) => b.onclick = () => {
+      const a = b.closest('[data-ajuste]').dataset.ajuste, n = b.dataset.nivel;
+      const g = { ...d.graficos, [a]: n };
+      // DLSS y FSR no van a la vez.
+      if (a === 'dlss' && n !== 'desactivado') g.fsr = 'desactivado';
+      if (a === 'fsr' && n !== 'desactivado') g.dlss = 'desactivado';
+      d.graficos = g;
+      pintarGraficos();
+    });
+    c.querySelector('.sin-rtx').classList.toggle('oculto', k.rtx);
+  };
+  const tarjeta = ({ id, ic, titulo, texto, requisitos, instalado, acciones, nota = '' }) => `
+    <div class="complemento tarjeta ${instalado ? 'instalado' : ''}" data-complemento="${id}">
+      <div class="ico">${icono(ic, '', 20)}</div>
+      <div class="crece">
+        <div class="cabeza"><b>${esc(titulo)}</b>${instalado ? '<span class="insignia verde">Instalado</span>' : ''}</div>
+        <p>${esc(texto)}</p>
+        <p class="req">${esc(requisitos)}</p>
+        ${nota}
+      </div>
+      <div class="botones-complemento">${acciones}</div>
+    </div>`;
+  const pintar = () => {
+    const k = complementosDe(d);
+    const boton = (a, t, tipo = 'secundario', desactivado = false) => `<button class="btn ${tipo} peq" data-accion="${a}" ${desactivado || estado.trabajando ? 'disabled' : ''}>${esc(t)}</button>`;
+    caja.innerHTML = [
+      tarjeta({ id: 'rtx', ic: 'rayos', titulo: 'Falcon RTX', instalado: k.rtx,
+        texto: 'Trazado de rayos por hardware escrito en Rau: sombras suaves, luz rebotada, reflejos y cristal.',
+        requisitos: 'Va con el motor · 2,5 MB · Windows x64 con una gráfica con trazado de rayos',
+        acciones: k.rtx ? boton('quitar-rtx', 'Quitar') : boton('instalar-rtx', 'Instalar', 'principal') }),
+      tarjeta({ id: 'fsr', ic: 'escalar', titulo: 'FSR 3 · AMD FidelityFX', instalado: k.fsr,
+        texto: 'Traza a menos resolución y la reconstruye con los fotogramas anteriores, y la afila. Para cualquier gráfica.',
+        requisitos: 'Va con el motor · licencia MIT · necesita Falcon RTX',
+        acciones: k.fsr ? boton('quitar-fsr', 'Quitar') : boton('instalar-fsr', 'Instalar', 'principal', !k.rtx) }),
+      tarjeta({ id: 'dlss', ic: 'estrella', titulo: 'DLSS · NVIDIA', instalado: k.dlss,
+        texto: 'Reescalado con IA de NVIDIA: más fotogramas con casi la calidad nativa y sin dientes de sierra.',
+        requisitos: `${k.dlss && estado.dlssMB ? `${estado.dlssMB} MB en el proyecto` : '59 MB (nvngx_dlss.dll)'} · solo NVIDIA RTX · necesita Falcon RTX`,
+        nota: `<p class="nota">${estado.trabajando ? esc(estado.trabajando) : `${k.dlss ? 'Según su' : 'Al instalarlo aceptas su'} <a href="#" data-accion="licencia-dlss">licencia</a>, el juego tiene que mostrar «NVIDIA DLSS» al empezar y en los créditos.`}</p>`,
+        acciones: k.dlss ? boton('quitar-dlss', 'Quitar') : `${boton('dlss-sdk', 'Desde el SDK…', 'secundario', !k.rtx)}${boton('dlss-descargar', 'Descargar de NVIDIA', 'principal', !k.rtx)}` }),
+    ].join('');
+    $$('[data-accion]', caja).forEach((b) => b.onclick = (ev) => { ev.preventDefault(); accion(b.dataset.accion); });
+    pintarGraficos();
+  };
+  const guardarDlss = async (si) => {
+    d.complementos.dlss = si;
+    p.datos.complementos = { ...complementosDe(p.datos), ...(p.datos.complementos || {}), dlss: si };
+    await p.guardar();
+  };
+  const leerTamano = async () => {
+    const i = await falcon.fs.info(p.abs(DLL_DLSS)).catch(() => ({}));
+    estado.dlssMB = i.existe ? Math.round(i.tamano / 1048576) : 0;
+    // Lo que manda es la DLL: si está, DLSS está instalado (y al revés).
+    if (!!i.existe !== !!d.complementos.dlss) await guardarDlss(!!i.existe);
+    pintar();
+  };
+  const instalarDlss = async (op) => {
+    estado.trabajando = op.descargar ? 'Descargando DLSS de NVIDIA…' : 'Copiando DLSS desde el SDK…';
+    pintar();
+    const quitar = falcon.complementos.alProgreso(({ hecho, total }) => {
+      const nota = caja.querySelector('[data-complemento=dlss] .nota');
+      if (nota) nota.textContent = `Descargando DLSS de NVIDIA… ${total ? Math.round(hecho / total * 100) + ' %' : Math.round(hecho / 1048576) + ' MB'}`;
+    });
+    try {
+      await falcon.complementos.dlss({ proyecto: p.ruta, ...op });
+      log('DLSS instalado en el proyecto (complementos/dlss)', 'ok');
+      avisar('DLSS instalado en el proyecto');
+    } catch (e) {
+      avisar('No se pudo instalar DLSS: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error', 6000);
+    } finally { quitar(); estado.trabajando = ''; }
+    await refrescarArchivos();
+    await leerTamano();
+  };
+  const accion = async (a) => {
+    if (a === 'instalar-rtx' || a === 'quitar-rtx') d.complementos.rtx = a === 'instalar-rtx';
+    if (a === 'instalar-fsr' || a === 'quitar-fsr') d.complementos.fsr = a === 'instalar-fsr';
+    if (a === 'licencia-dlss') return falcon.sistema.abrirUrl(LICENCIA_DLSS);
+    if (a === 'dlss-sdk') {
+      const carpeta = await falcon.dialogo.carpeta({ titulo: 'La carpeta del SDK de DLSS (o la que tiene nvngx_dlss.dll)' });
+      if (carpeta) await instalarDlss({ sdk: carpeta });
+      return;
+    }
+    if (a === 'dlss-descargar') {
+      const si = await confirmar({ titulo: 'Descargar DLSS de NVIDIA', mensaje: 'Se descargarán unos 59 MB de github.com/NVIDIA/DLSS (nvngx_dlss.dll y su licencia) a la carpeta complementos/dlss del proyecto. Al instalarlo aceptas la licencia del SDK de DLSS de NVIDIA.', aceptar: 'Descargar' });
+      if (si) await instalarDlss({ descargar: true });
+      return;
+    }
+    if (a === 'quitar-dlss') {
+      if (!(await confirmar({ titulo: 'Quitar DLSS', mensaje: 'La carpeta complementos/dlss del proyecto irá a la papelera. El juego usará FSR o la resolución nativa.', aceptar: 'Quitar', peligro: true }))) return;
+      await falcon.fs.borrar(p.abs('complementos/dlss'));
+      await refrescarArchivos();
+      return leerTamano();
+    }
+    pintar();
+  };
+  pintar();
+  leerTamano();
 }
 
 // Nombre de la gráfica de este equipo y el nivel que elegiría «Automática».

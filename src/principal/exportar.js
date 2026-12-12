@@ -36,6 +36,21 @@ const FUENTES = ['manrope', 'jetbrains-mono'];
 // Carpetas del proyecto que no van en el juego exportado.
 const OMITIR_PROYECTO = new Set(['capturas', 'exportado', 'exportaciones', '.git']);
 
+/** Los complementos del proyecto (Ajustes del proyecto › Complementos): RTX y FSR salvo que se quiten; DLSS si está. */
+function complementos(datos, proyectoDir) {
+  const c = datos.complementos || {}, rtx = c.rtx !== false;
+  const dll = path.join(proyectoDir, 'complementos', 'dlss', 'nvngx_dlss.dll');
+  return { rtx, dlss: rtx && fs.existsSync(dll) ? path.dirname(dll) : null };
+}
+
+/** DLSS junto al trazador (NGX solo busca nvngx_dlss.dll en la carpeta del programa), con su licencia y su aviso. */
+async function copiarDlss(carpetaDlss, a) {
+  for (const n of ['nvngx_dlss.dll', 'LICENSE.txt', 'LEEME.txt']) {
+    const de = path.join(carpetaDlss, n);
+    if (fs.existsSync(de)) await copiar(de, path.join(a, n === 'nvngx_dlss.dll' ? n : n.replace('.txt', '-DLSS.txt')));
+  }
+}
+
 /**
  * Compila juntos los scripts .rau y los Blueprints del proyecto (una vez para todas las plataformas). Devuelve
  * `{ modulo, descripcion }` (ver `compilarParaExportar` en src/rau/puente.js) o null si no hay ninguno.
@@ -224,9 +239,13 @@ async function exportarSinAsar(op) {
       const de = path.join(op.raizApp, rel);
       if (fs.existsSync(de)) await copiar(de, path.join(app, rel));
     }
-    // Falcon RTX (visor nativo con trazado de rayos, DLSS y FSR): va con el juego en Windows x64 si está compilado.
-    const rtx = path.join(op.raizApp, 'falcon-rtx', 'bin');
-    if (clave === 'win32-x64' && fs.existsSync(path.join(rtx, 'falcon-rtx.exe'))) await copiar(rtx, path.join(app, 'falcon-rtx', 'bin'));
+    // El trazado de rayos en Rau (recursos/rau-rtx, ver src/principal/rtx.js): va con el juego en Windows x64 si el
+    // proyecto lo tiene instalado, y con él DLSS (si también lo tiene).
+    const rtx = path.join(op.raizApp, 'recursos', 'rau-rtx'), comp = complementos(datos, proyectoDir);
+    if (clave === 'win32-x64' && comp.rtx && fs.existsSync(path.join(rtx, 'falcon-rayos.exe'))) {
+      await copiar(rtx, path.join(app, 'recursos', 'rau-rtx'));
+      if (comp.dlss) await copiarDlss(comp.dlss, path.join(app, 'recursos', 'rau-rtx'));
+    }
     for (const f of FUENTES) {
       const base = path.join(op.raizApp, 'node_modules', '@fontsource', f);
       for (const n of await fsp.readdir(base)) if (/^latin(-ext)?-\d+\.css$/.test(n)) await copiar(path.join(base, n), path.join(app, 'node_modules', '@fontsource', f, n));
@@ -286,6 +305,8 @@ function filtroProyecto(proyectoDir, op) {
     const rel = path.relative(proyectoDir, s).split(path.sep).join('/');
     if (OMITIR_PROYECTO.has(rel)) return false;
     if (rel.startsWith('.falcon/') && rel !== '.falcon/importacion.json') return false;
+    // DLSS va junto al trazador (copiarDlss), no dos veces.
+    if (rel === 'complementos/dlss') return false;
     if (n.endsWith('.tmp-falcon')) return false;
     if (path.resolve(s) === path.resolve(op.destino)) return false;
     return true;
@@ -338,6 +359,11 @@ async function exportarNativoRau(op, { clave, datos, nombre, version, proyectoDi
   // shortcut: la versión de prueba se marca en el título de la ventana (lo lee el .exe), no con marca de agua; ponerla
   // en la imagen con rotulos.rau si hace falta que se vea en capturas y vídeos.
   await fsp.writeFile(path.join(carpeta, 'juego', '.exportado.json'), JSON.stringify({ pantalla_completa: !!op.pantallaCompleta, fecha: Date.now(), prueba: !op.licenciaPublicacion }));
+  // Las licencias (FSR va dentro del .exe) y DLSS junto al .exe, si el proyecto lo tiene instalado.
+  const licencias = path.join(op.raizApp, 'recursos', 'rau-rtx', 'LICENCIAS.txt');
+  if (fs.existsSync(licencias)) await copiar(licencias, path.join(carpeta, 'LICENCIAS.txt'));
+  const comp = complementos(datos, proyectoDir);
+  if (comp.dlss) { avance('dlss', 'Añadiendo DLSS de NVIDIA…', 80); await copiarDlss(comp.dlss, carpeta); }
 
   avance('icono', 'Poniendo nombre e icono al ejecutable…', 85);
   try { await editarExeWindows(exe, { nombre, version, icono: op.icono }); }

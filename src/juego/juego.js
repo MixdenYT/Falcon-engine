@@ -1,5 +1,5 @@
 // Ventana de prueba del juego (y reproductor de los juegos exportados).
-import { MODOS_ESCALADO, CALIDADES_ESCALADO } from '../motor/rtx.js';
+import { complementosDe, NIVELES_GRAFICOS, AJUSTES_GRAFICOS } from '../motor/rtx.js';
 import { icono, logo } from '../ui/iconos.js';
 import { el, esc, $, $$, controlesVentana, barraArrastrable, menuBajo, activarGlobos } from '../ui/componentes.js';
 import { Proyecto, sinExtension } from '../motor/proyecto.js';
@@ -12,6 +12,13 @@ const claveCalidad = () => 'falcon-calidad:' + (proyecto?.datos?.nombre || 'jueg
 function calidadGuardada() { try { return localStorage.getItem(claveCalidad()); } catch { return null; } }
 function guardarCalidad(v) { try { localStorage.setItem(claveCalidad(), v); } catch {} }
 function preferencia(k) { try { return localStorage.getItem(`falcon-${k}:` + (proyecto?.datos?.nombre || 'juego')); } catch { return null; } }
+// Los niveles que dejó el jugador (JSON), o null; los de antes (rtx sí/no y el reescalado), traducidos.
+function nivelesGuardados() {
+  try { const n = JSON.parse(preferencia('graficos') || 'null'); if (n && typeof n === 'object') return n; } catch {}
+  const rtx = preferencia('rtx'), modo = preferencia('escalado');
+  if (!rtx && !modo) return null;
+  return { rtx: rtx === 'no' ? 'desactivado' : 'alto', dlss: modo === 'dlss' ? 'alto' : 'desactivado', fsr: modo === 'fsr' ? 'alto' : 'desactivado' };
+}
 function guardarPreferencia(k, v) { try { localStorage.setItem(`falcon-${k}:` + (proyecto?.datos?.nombre || 'juego'), v); } catch {} }
 const claveLumbre = () => 'falcon-lumbre:' + (proyecto?.datos?.nombre || 'juego');
 function lumbreGuardada() { try { return localStorage.getItem(claveLumbre()) !== 'no'; } catch { return true; } }
@@ -50,11 +57,11 @@ async function iniciar() {
     alMostrar: () => {},
     calidad: calidadGuardada() || proyecto.datos.calidad_grafica || 'automatica',
     lumbre: lumbreGuardada(),
-    // Falcon RTX: lo que eligió el jugador la última vez (si no, lo que diga el proyecto).
-    trazado: { si: true, no: false }[preferencia('rtx')],
-    escalado: preferencia('escalado'),
-    calidadEscalado: preferencia('calidad-escalado'),
-    alGraficos: () => { guardarPreferencia('rtx', mundo.trazado ? 'si' : 'no'); guardarPreferencia('escalado', mundo.escalado.modo); guardarPreferencia('calidad-escalado', mundo.escalado.calidad); pintarCalidad(); },
+    // Los ajustes gráficos de Falcon RTX (rtx, dlss y fsr): lo que eligió el jugador la última vez (F10 o el menú de
+    // ajustes del juego) y, si nada, los de serie del proyecto. «Probar con trazado de rayos» (?rtx=1) lo enciende.
+    trazado: q.get('rtx') === '1' ? true : undefined,
+    niveles: nivelesGuardados(),
+    alGraficos: () => { guardarPreferencia('graficos', JSON.stringify(mundo.niveles)); pintarCalidad(); },
     alCalidad: () => pintarCalidad(),
   });
   window.__falconJuego = mundo;   // para los guiones de verificación (--guion)
@@ -312,8 +319,10 @@ function pintarCalidad() {
   b.classList.toggle('oculto', !mundo.d3);
   if (!mundo.d3) return;
   const nivel = mundo.calidadNivel ? CALIDADES[mundo.calidadNivel].nombre : '';
-  b.querySelector('span').textContent = mundo.calidadOpcion === 'automatica' ? `Calidad: ${nivel} (auto)` : `Calidad: ${nivel}`;
-  b.dataset.ayuda = (mundo.d3.lumbre ? mundo.d3.lumbre.descripcion() : '') + ' · F10';
+  const rtx = mundo.d3.rtx?.activo;
+  // Con el trazado de rayos la barra lo dice; la calidad de Lumbre no se usa mientras tanto.
+  b.querySelector('span').textContent = rtx ? 'Trazado de rayos (Rau)' : mundo.calidadOpcion === 'automatica' ? `Calidad: ${nivel} (auto)` : `Calidad: ${nivel}`;
+  b.dataset.ayuda = (rtx ? mundo.d3.rtx.descripcion() : mundo.d3.lumbre ? mundo.d3.lumbre.descripcion() : '') + ' · F10';
 }
 
 // Menú de gráficos para el jugador (F10), también en los juegos exportados.
@@ -341,12 +350,15 @@ function menuGraficos() {
       lista.append(b);
     };
     const siguiente = (lista, actual) => { const k = Object.keys(lista); return k[(k.indexOf(actual) + 1) % k.length]; };
-    boton(mundo.trazado, `Falcon RTX (trazado de rayos por hardware): ${mundo.trazado ? 'activado' : 'desactivado'}`, () => mundo.fijarTrazado(!mundo.trazado));
-    if (mundo.trazado) {
-      boton(mundo.escalado.modo !== 'apagado', `Reescalado: ${MODOS_ESCALADO[mundo.escalado.modo]}`, () => mundo.fijarEscalado(siguiente(MODOS_ESCALADO, mundo.escalado.modo)));
-      boton(false, `Calidad del reescalado: ${CALIDADES_ESCALADO[mundo.escalado.calidad]}`, () => mundo.fijarEscalado(mundo.escalado.modo, siguiente(CALIDADES_ESCALADO, mundo.escalado.calidad)));
-      d.querySelector('p').textContent = mundo.d3.rtx.descripcion();
+    // Los ajustes gráficos de Falcon RTX (Desactivado, Bajo, Medio, Alto): solo lo que el proyecto tiene instalado
+    // (Ajustes del proyecto › Complementos); DLSS y FSR, con el trazado encendido. Cada clic pasa al nivel siguiente.
+    const comp = complementosDe(mundo.proyecto.datos);
+    for (const a of Object.keys(AJUSTES_GRAFICOS)) {
+      if (!comp[a] || mundo.rtxDisponible === false || (a !== 'rtx' && !mundo.trazado)) continue;
+      const nivel = mundo.niveles[a];
+      boton(nivel !== 'desactivado', `${AJUSTES_GRAFICOS[a]}: ${NIVELES_GRAFICOS[nivel]}`, () => mundo.fijarNivel(a, siguiente(NIVELES_GRAFICOS, nivel)));
     }
+    if (mundo.trazado) d.querySelector('p').textContent = mundo.d3.rtx.descripcion();
     lista.lastChild.style.marginBottom = '8px';
     for (const o of opcionesCalidad()) {
       const b = el(`<button class="btn ${o.marcado ? 'contorno' : 'secundario'}" style="justify-content:flex-start;height:42px">${o.marcado ? icono('check', '', 15) : '<span style="width:15px"></span>'}${esc(o.texto)}</button>`);

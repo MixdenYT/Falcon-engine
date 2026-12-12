@@ -165,7 +165,7 @@ test('los scripts de Rau del proyecto corren dentro del .exe nativo', { skip: si
       '    exportar mensaje = "sin cambiar"',
       '    pulsado = falso',
       '',
-      '    # FSR 1 desde el script: el resto de la prueba (textura, rótulo, final) pasa por EASU y RCAS.',
+      '    # FSR desde el script (FSR 3): el resto de la prueba (textura, rótulo, final) pasa por sus pases y por dlss_final.',
       '    cuando empieza():',
       '        reescalado("fsr", "rendimiento")',
       '',
@@ -244,7 +244,7 @@ test('los scripts de Rau del proyecto corren dentro del .exe nativo', { skip: si
     if (r.status !== 0 && /vkCreateDevice|vkCreateInstance/.test(r.stdout)) return t.skip('esta gráfica no tiene trazado de rayos por hardware');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /texto de la lógica: desde el inspector\n/);
-    assert.match(r.stdout, /reescalado: FSR 1 rendimiento, de 640×360 a 1280×720/);
+    assert.match(r.stdout, /reescalado: FSR 3 rendimiento, de 640×360 a 1280×720/);
     // Los choques: la moneda recibe `toca` con el jugador, una sola vez, y `tocando()` lo ve.
     assert.equal(r.stdout.match(/toca: Jugador · tocando 1/g)?.length, 1, r.stdout);
     // El sonido: el WAV se reproduce (MCI no da error) y el archivo roto avisa con su nombre.
@@ -309,5 +309,46 @@ test('entrada.rau: teclas del proyecto y mando (XInput) con la distribución de 
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /todo bien/);
     assert.doesNotMatch(r.stdout, /MAL/);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// Los ajustes gráficos de 4 niveles en el .exe 100 % Rau: los de serie del proyecto («graficos») y los que cambia un
+// script (el menú de ajustes de un juego). Sin nvngx_dlss.dll, DLSS se pide y se usa FSR (y lo dice).
+test('juego nativo: ajustes gráficos de serie y desde un script', { skip: sinEjemplo || (process.platform !== 'win32' && 'solo en Windows'), timeout: 300000 }, (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'falcon-ajustes-')), proyecto = join(tmp, 'proyecto');
+  try {
+    cpSync(join(raiz, 'examples/native-rtx/escena-de-prueba'), proyecto, { recursive: true });
+    const pj = join(proyecto, 'proyecto.falcon'), datos = JSON.parse(readFileSync(pj, 'utf8'));
+    datos.graficos = { rtx: 'bajo', dlss: 'desactivado', fsr: 'medio' };
+    writeFileSync(pj, JSON.stringify(datos, null, 1));
+    mkdirSync(join(proyecto, 'scripts'));
+    writeFileSync(join(proyecto, 'scripts/ajustes.rau'), [
+      'clase Ajustes extiende Nodo3D:',
+      '    cuando empieza():',
+      '        imprimir("serie: " + ajuste_grafico("rtx") + " " + ajuste_grafico("fsr") + " " + reescalado())',
+      '        ajuste_grafico("rtx", "alto")',
+      '        imprimir("dlss: " + ajuste_grafico("dlss", "alto") + ", fsr: " + ajuste_grafico("fsr") + ", " + reescalado())',
+      '        imprimir("niveles: " + texto(largo(niveles_graficos())))',
+      '        imprimir("apagado: " + ajuste_grafico("rtx", "desactivado") + " " + texto(trazado_rayos()))',
+      '        ajuste_grafico("rtx", "alto")',
+      '',
+    ].join('\n'));
+    const fscn = join(proyecto, 'escenas/prueba.fscn'), escena = JSON.parse(readFileSync(fscn, 'utf8'));
+    escena.raiz.script = 'scripts/ajustes.rau';
+    writeFileSync(fscn, JSON.stringify(escena, null, 1));
+    const c = spawnSync(process.execPath, [join(raiz, 'herramientas/rtx-nativo.mjs'), '--proyecto=' + proyecto], { encoding: 'utf8', env: { ...process.env, GLSLANG: '' } });
+    if (c.status !== 0 && /Falta el compilador/.test(c.stderr)) return t.skip('falta el compilador de Rau para Windows x64 (RAU_DIR / RAU)');
+    assert.equal(c.status, 0, c.stdout + c.stderr);
+    const exe = join(raiz, 'examples/native-rtx/build/falcon-rayos.exe');
+    const r = spawnSync(exe, [proyecto, '--segundos=1', '--sin-vsync'], { encoding: 'utf8', timeout: 60000 });
+    if (r.status !== 0 && /vkCreateDevice|vkCreateInstance/.test(r.stdout)) return t.skip('esta gráfica no tiene trazado de rayos por hardware');
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /serie: bajo medio fsr/);
+    assert.match(r.stdout, /dlss: alto, fsr: desactivado, dlss/);
+    assert.match(r.stdout, /niveles: 4/);
+    // Desactivado es desactivado (sin efectos de trazado de rayos), también en el 100 % Rau.
+    assert.match(r.stdout, /apagado: desactivado falso/);
+    // Sin la DLL, DLSS cae a FSR y lo dice.
+    assert.match(r.stdout, /DLSS: .*\((se usa|sigue con) FSR\)|reescalado: FSR/);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

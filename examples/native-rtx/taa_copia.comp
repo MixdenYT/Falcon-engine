@@ -1,0 +1,20 @@
+#version 460
+// El antialiasing temporal, paso 2: lo acumulado por taa.comp vuelve a la imagen del fotograma (con su alfa, la luz de la
+// escena que leen el resplandor y la exposición automática). Va aparte porque taa.comp lee los vecinos de esa imagen.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform image2D actual;
+layout(binding = 1, rgba16f) uniform readonly image2D historia;
+// El texto en pantalla (rotulos.rau, premultiplicado y en sRGB), encima de lo acumulado si extra.z = 1 (el juego
+// nativo sin FSR; con FSR los pone RCAS y en el enlace los pinta el juego).
+layout(binding = 2) readonly buffer Rotulos { uint rotulo[]; };
+layout(push_constant) uniform Datos { vec4 tam; vec4 extra; } d;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(d.tam.x) || p.y >= int(d.tam.y)) return;
+    int mitad = imageSize(historia).x / 2;
+    vec4 c = imageLoad(actual, p);
+    vec3 h = imageLoad(historia, p + ivec2((int(d.tam.z) % 2) * mitad, 0)).rgb;
+    vec4 r = d.extra.z > 0.5 ? unpackUnorm4x8(rotulo[p.y * int(d.tam.x) + p.x]) : vec4(0.0);
+    imageStore(actual, p, vec4(h * (1.0 - r.a) + r.rgb, c.a * (1.0 - r.a)));
+}

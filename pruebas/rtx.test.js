@@ -1,40 +1,67 @@
-// Falcon RTX: lo que el juego le manda al visor nativo (src/motor/rtx.js) y la API de Rau que lo gobierna.
+// El trazado de rayos en el juego: lo que el juego le manda al trazador de Rau (src/motor/rtx.js), el trazador de verdad
+// en modo enlace (recursos/rau-rtx/falcon-rayos.exe, de examples/native-rtx/rayos.rau) y la API de Rau que lo gobierna.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { mensajeRTX, MODOS_ESCALADO, CALIDADES_ESCALADO } from '../src/motor/rtx.js';
+import { existsSync, mkdtempSync, openSync, readSync, closeSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { ordenesRTX, ordenCamara, MODOS_ESCALADO, CALIDADES_ESCALADO, complementosDe, modosEscalado, nivelesDe } from '../src/motor/rtx.js';
+import { createRequire } from 'node:module';
+import { writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { API_MOTOR } from '../src/rau/api-motor.js';
 
-const objeto = (x, extra = {}) => ({ position: { x, y: 0, z: 0 }, quaternion: { x: 0, y: 0, z: 0, w: 1 }, scale: { x: 1, y: 1, z: 1 }, visible: true, userData: {}, ...extra });
-const malla = (color, emissive) => { const o = objeto(0); o.isMesh = true; o.material = { color, emissive, emissiveIntensity: 2, roughness: 0.5, metalness: 0 }; o.traverse = (f) => f(o); return o; };
+const raizFalcon = fileURLToPath(new URL('..', import.meta.url));
+const nodo = (idOrigen, tipo, props = {}, extra = {}) => ({ idOrigen, tipo, visible: true, eliminado: false, props: { posicion: [0, 0, 0], rotacion: [0, 0, 0], escala: [1, 1, 1], ...props }, ...extra });
 
-test('mensajeRTX manda solo lo que cambia', () => {
-  // En el juego los nodos tienen un número; el visor los conoce por el identificador del archivo (idOrigen).
-  const nodos = new Map([[1, { idOrigen: 'a', tipo: 'Malla3D', props: { sombras: true } }], [2, { idOrigen: 'l', tipo: 'Luz3D', props: { intensidad: 3 } }]]);
-  const a = malla({ r: 1, g: 0.5, b: 0 }, { r: 0.5, g: 0, b: 0 });
-  const objetos = new Map([[1, a], [2, objeto(2, { userData: { luz: { color: { r: 1, g: 1, b: 1 } } } })]]);
+test('ordenesRTX manda solo lo que cambia, una orden por línea', () => {
+  const a = nodo('a', 'Malla3D', { color: '#FF8800', emision: '#000000', intensidad_emision: 2, sombras: true });
+  const l = nodo('l', 'Luz3D', { color: '#FFFFFF', intensidad: 3 });
+  const nodos = new Map([[1, a], [2, l]]);
   const previo = new Map();
-  const m1 = mensajeRTX(nodos, objetos, previo);
-  assert.deepEqual(m1.t.a, [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]);
-  assert.deepEqual(m1.mat.a, [1, 0.5, 0, 0.5, 0, 1, 0, 0]);   // la emisión va multiplicada por su fuerza
-  assert.deepEqual(m1.luz.l, [1, 1, 1, 3]);
-  assert.equal(m1.sombras.a, true);
-  assert.deepEqual(mensajeRTX(nodos, objetos, previo), {}, 'sin cambios no se manda nada');
-  a.position.x = 4;
-  nodos.get(1).props.sombras = false;
-  assert.deepEqual(mensajeRTX(nodos, objetos, previo), { t: { a: [4, 0, 0, 0, 0, 0, 1, 1, 1, 1] }, sombras: { a: false } });
+  const o1 = ordenesRTX(nodos, previo);
+  assert.ok(o1.includes('t a 0 0 0 0 0 0 1 1 1'));
+  assert.ok(o1.includes('v a 1'));
+  assert.ok(o1.includes('s a color #FF8800'));
+  assert.ok(o1.includes('n a intensidad_emision 2'));
+  assert.ok(o1.includes('b a sombras 1'));
+  assert.ok(o1.includes('n l intensidad 3'));
+  assert.deepEqual(ordenesRTX(nodos, previo), [], 'sin cambios no se manda nada');
+  a.props.posicion = [4, 0, 0];
+  a.props.sombras = false;
+  assert.deepEqual(ordenesRTX(nodos, previo), ['t a 4 0 0 0 0 0 1 1 1', 'b a sombras 0']);
 });
 
-test('lo oculto o eliminado sale del trazado de rayos', () => {
-  const nodos = new Map([['a', { tipo: 'Malla3D', visible: false, props: { sombras: true } }]]);
-  const objetos = new Map([['a', malla({ r: 1, g: 1, b: 1 })]]);
+test('lo oculto, lo eliminado y el cuerpo en primera persona salen del trazado', () => {
+  const a = nodo('a', 'Malla3D'), j = nodo('j', 'Personaje3D');
+  const nodos = new Map([[1, a], [2, j]]);
   const previo = new Map();
-  const m = mensajeRTX(nodos, objetos, previo);
-  assert.equal(m.vis.a, false);
-  assert.equal(m.sombras.a, false);
-  objetos.delete('a');
-  assert.deepEqual(mensajeRTX(nodos, objetos, previo), { vis: { a: false }, sombras: { a: false } });
-  assert.deepEqual(mensajeRTX(nodos, objetos, previo), {});
+  ordenesRTX(nodos, previo);
+  a.visible = false;
+  assert.deepEqual(ordenesRTX(nodos, previo, new Set([j])), ['v a 0', 'v j 0']);
+  nodos.delete(1);
+  assert.deepEqual(ordenesRTX(nodos, previo, new Set([j])), ['v a 0'], 'lo eliminado del juego deja de trazarse');
+  nodos.delete(2);
+  assert.deepEqual(ordenesRTX(nodos, previo), ['v j 0']);
+});
+
+test('lo que crea crear() va con su propio nombre y una orden «k» antes', () => {
+  const plantilla = nodo('m', 'Malla3D');
+  const copia = nodo('m', 'Malla3D', { posicion: [2, 1, 0] }, { id: 7, raizCopia: true, padre: null });
+  const hijo = nodo('h', 'Malla3D', {}, { id: 8, padre: copia });
+  const o = ordenesRTX(new Map([[1, plantilla], [7, copia], [8, hijo]]), new Map());
+  assert.equal(o[0], 'k m~7 m', 'la copia, antes que nada');
+  assert.ok(o.includes('t m~7 2 1 0 0 0 0 1 1 1'));
+  assert.ok(o.includes('t h~7 0 0 0 0 0 0 1 1 1'), 'lo que cuelga de la copia lleva su sufijo');
+  assert.ok(o.includes('t m 0 0 0 0 0 0 1 1 1'), 'el original sigue con su nombre');
+});
+
+test('ordenCamara: el ojo, delante, derecha, arriba y el campo de visión', () => {
+  // Una cámara de three.js mirando a −z desde (1, 2, 3): la matriz por columnas.
+  const cam = { fov: 60, matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1] }, updateWorldMatrix() {} };
+  assert.equal(ordenCamara(cam), 'c 1 2 3 0 0 -1 1 0 0 0 1 0 60');
 });
 
 test('Rau tiene trazado_rayos, reescalado y las propiedades de sombra y luz propia', () => {
@@ -42,9 +69,59 @@ test('Rau tiene trazado_rayos, reescalado y las propiedades de sombra y luz prop
   for (const p of ['sombras', 'emision', 'intensidad_emision']) assert.ok(('Nodo.' + p) in API_MOTOR.propiedades, p);
 });
 
-test('los modos de reescalado son los que entiende el visor (falcon-rtx/src/enlace.rs)', async () => {
-  const rs = await readFile(new URL('../falcon-rtx/src/enlace.rs', import.meta.url), 'utf8');
-  for (const k of [...Object.keys(MODOS_ESCALADO), ...Object.keys(CALIDADES_ESCALADO)]) assert.ok(rs.includes(`"${k}"`), k);
+test('las órdenes y los modos de reescalado son los que entiende el trazador (rayos.rau)', async (t) => {
+  const archivo = new URL('../examples/native-rtx/rayos.rau', import.meta.url);
+  if (!existsSync(archivo)) return t.skip('sin examples/native-rtx (checkout parcial del workflow de releases)');
+  const rau = await readFile(archivo, 'utf8');
+  for (const o of ['f', 't', 'v', 'n', 's', 'b', 'k', 'c', 'a']) assert.ok(rau.includes(`orden_e == "${o}"`), 'orden ' + o);
+  const escala = rau.slice(rau.indexOf('func escala_fsr'), rau.indexOf('func poner_titulo'));
+  for (const k of Object.keys(CALIDADES_ESCALADO).filter(k => k !== 'calidad' && k !== 'nativa')) assert.ok(escala.includes(`"${k}"`), k);
+  for (const k of Object.keys(MODOS_ESCALADO).filter(k => k !== 'apagado')) assert.ok(rau.includes(`logica.escalado == "${k}"`), k);
+});
+
+// ---- El trazador de verdad: arranca con una escena, recibe órdenes y devuelve fotogramas ----
+const trazador = join(raizFalcon, 'recursos', 'rau-rtx', 'falcon-rayos.exe');
+const motivoSalto = process.platform !== 'win32' ? 'solo en Windows' : !existsSync(trazador) ? 'falta recursos/rau-rtx/falcon-rayos.exe' : false;
+
+test('falcon-rayos.exe --enlace: traza la escena de prueba, sigue las órdenes del juego y no abre ventanas', { skip: motivoSalto, timeout: 60000 }, async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'falcon-enlace-')), archivo = join(tmp, 'f.bin');
+  const proyecto = join(raizFalcon, 'examples', 'native-rtx', 'escena-de-prueba');
+  if (!existsSync(join(proyecto, 'proyecto.falcon'))) return t.skip('falta la escena de prueba (examples/native-rtx)');
+  const W = 320, H = 180;
+  const p = spawn(trazador, [proyecto, '--enlace', `--tamano=${W}x${H}`, '--fotogramas=' + archivo], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  let texto = '';
+  const fotogramas = [];
+  const fin = new Promise((ok) => p.on('exit', ok));
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', (d) => {
+    texto += d;
+    for (let i; (i = texto.indexOf('\n')) >= 0;) {
+      const linea = texto.slice(0, i).trim();
+      texto = texto.slice(i + 1);
+      const m = /^ARCHIVO (\d+) (\d+) (\d+) (\d+) (\d+)$/.exec(linea);
+      if (m) {
+        const px = Buffer.alloc(+m[4]);
+        // Dos huecos alternos en el archivo: el fotograma está a partir del que dice la cabecera.
+        assert.equal(+m[5], (+m[1] % 2) * +m[4], 'hueco alterno');
+        const fd = openSync(archivo, 'r'); readSync(fd, px, 0, px.length, +m[5]); closeSync(fd);
+        fotogramas.push(px);
+        // Dos fotogramas con la cámara mirando a la escena; con el segundo, se acaba.
+        if (fotogramas.length === 1) p.stdin.write('c 0 3 12 0 -0.24 -0.97 1 0 0 0 0.97 -0.24 60\nf\n');
+        else p.stdin.end('q\n');
+      }
+      if (linea.startsWith('LISTO')) p.stdin.write('c 0 3 12 0 -0.24 -0.97 1 0 0 0 0.97 -0.24 60\nf\n');
+      if (/vkCreateDevice|vkCreateInstance|ray_query/.test(linea)) t.skip('esta gráfica no tiene trazado de rayos por hardware');
+    }
+  });
+  const codigo = await fin;
+  rmSync(tmp, { recursive: true, force: true });
+  if (t.skipped) return;
+  assert.equal(codigo, 0, 'sale bien al recibir «q»');
+  assert.equal(fotogramas.length, 2, 'un fotograma por cada «f»');
+  assert.equal(fotogramas[0].length, W * H * 4, 'RGBA de 8 bits');
+  // Hay escena (no es todo el mismo color) y la orden de la cámara se nota.
+  const distintos = (px) => new Set(Array.from({ length: 200 }, (_, i) => px.readUInt32LE(4 * Math.floor(i * W * H / 200)))).size;
+  assert.ok(distintos(fotogramas[0]) > 10, 'el primer fotograma tiene escena');
 });
 
 // ---- Un script de Rau de verdad gobierna el trazado de rayos, el reescalado, la sombra y la luz propia ----
@@ -83,4 +160,73 @@ test('desde Rau: reescalado, trazado_rayos, sombras y emision', async () => {
   assert.deepEqual(m.escalado, { modo: 'dlss', calidad: 'equilibrado' });
   assert.deepEqual(salida, ['dlss', 'falso']);
   assert.throws(() => m.interp.globales.vars.get('reescalado')('turbo'), /no es un modo de reescalado/);
+});
+
+test('complementos del proyecto: RTX y FSR van con el motor salvo que se quiten; DLSS solo si está instalado', () => {
+  assert.deepEqual(complementosDe({}), { rtx: true, fsr: true, dlss: false });
+  assert.deepEqual(complementosDe({ complementos: { dlss: true } }), { rtx: true, fsr: true, dlss: true });
+  // Sin Falcon RTX no hay ni FSR ni DLSS (van dentro del trazador).
+  assert.deepEqual(complementosDe({ complementos: { rtx: false, dlss: true } }), { rtx: false, fsr: false, dlss: false });
+  assert.deepEqual(Object.keys(modosEscalado({})), ['auto', 'fsr', 'apagado']);
+  assert.deepEqual(Object.keys(modosEscalado({ complementos: { dlss: true, fsr: false } })), ['auto', 'dlss', 'apagado']);
+});
+
+test('con DLSS en el proyecto, el trazador se lanza desde una carpeta con nvngx_dlss.dll a su lado', () => {
+  const { conDlss } = createRequire(import.meta.url)('../src/principal/rtx.js');
+  const base = mkdtempSync(join(tmpdir(), 'falcon-dlss-'));
+  try {
+    const exe = join(base, 'falcon-rayos.exe'), proyecto = join(base, 'proyecto'), datos = join(base, 'datos');
+    writeFileSync(exe, 'MZ trazador');
+    mkdirSync(proyecto);
+    // Sin DLSS instalado: el de siempre.
+    assert.equal(conDlss(exe, proyecto, datos), exe);
+    mkdirSync(join(proyecto, 'complementos', 'dlss'), { recursive: true });
+    writeFileSync(join(proyecto, 'complementos', 'dlss', 'nvngx_dlss.dll'), 'MZ dlss');
+    const lanzar = conDlss(exe, proyecto, datos);
+    assert.equal(lanzar, join(datos, 'rau-rtx-dlss', 'falcon-rayos.exe'));
+    assert.ok(existsSync(join(datos, 'rau-rtx-dlss', 'nvngx_dlss.dll')));
+    // Un trazador nuevo (más grande) se vuelve a copiar.
+    writeFileSync(exe, 'MZ trazador nuevo y más grande');
+    conDlss(exe, proyecto, datos);
+    assert.equal(statSync(lanzar).size, statSync(exe).size);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test('ajustes gráficos de 4 niveles desde Rau: el menú de ajustes de un juego', async () => {
+  const salida = [];
+  // Con DLSS instalado; de serie, trazado medio y FSR 3 bajo.
+  const datos = { nombre: 'Ajustes', complementos: { dlss: true }, graficos: { rtx: 'medio', dlss: 'desactivado', fsr: 'bajo' } };
+  const m = new Mundo({ proyecto: { datos }, lienzo: {}, alMostrar: (t) => salida.push(t) });
+  assert.deepEqual(m.niveles, { rtx: 'medio', dlss: 'desactivado', fsr: 'bajo' });
+  assert.deepEqual(m.escalado, { modo: 'fsr', calidad: 'rendimiento' });
+  const raiz = nodoDe('Nodo3D', 'Escena');
+  raiz.hijos.push(nodoDe('Nodo3D', 'Menu', {}, { script: 'scripts/menu.rau' }));
+  m.raiz = new NodoVivo(m, raiz, null);
+  m.indiceSucio = true;
+  m.textos = new Map([['scripts/menu.rau', `clase Menu extiende Nodo3D:
+    cuando empieza():
+        imprimir(ajuste_grafico("fsr"))
+        imprimir(ajuste_grafico("DLSS", "Alto"))
+        imprimir(ajuste_grafico("fsr"))
+        imprimir(ajuste_grafico("FSR 3", "medio"))
+        imprimir(ajuste_grafico("dlss"))
+        imprimir(texto(ajuste_grafico_disponible("dlss")))
+        imprimir(texto(largo(niveles_graficos())))
+`]]);
+  m.audio = { sonar() {}, pararNodo() {}, reproducirNodo() {} };
+  await m.compilarRau();
+  m.iniciarScripts(m.raiz);
+  // Encender DLSS apaga FSR y al revés; el nivel es la calidad del reescalado.
+  assert.deepEqual(salida, ['bajo', 'alto', 'desactivado', 'medio', 'desactivado', 'verdadero', '4']);
+  assert.deepEqual(m.escalado, { modo: 'fsr', calidad: 'equilibrado' });
+  assert.throws(() => m.interp.globales.vars.get('ajuste_grafico')('turbo'), /no es un ajuste gráfico/);
+  assert.throws(() => m.interp.globales.vars.get('ajuste_grafico')('rtx', 'ultra'), /no es un nivel gráfico/);
+  // En un equipo sin trazador (Linux, ARM) los ajustes no se ofrecen.
+  m.rtxDisponible = false;
+  assert.equal(m.interp.globales.vars.get('ajuste_grafico_disponible')('dlss'), false);
+  // Sin DLSS instalado se queda desactivado.
+  const sin = new Mundo({ proyecto: { datos: { nombre: 'Sin DLSS' } }, lienzo: {}, alMostrar: () => {} });
+  assert.equal(sin.fijarNivel('dlss', 'alto'), 'desactivado');
+  // Los proyectos de antes: trazado sí/no y el reescalado, traducidos.
+  assert.deepEqual(nivelesDe({ trazado_rayos: true, reescalado: 'fsr' }), { rtx: 'alto', dlss: 'desactivado', fsr: 'alto' });
 });

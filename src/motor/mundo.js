@@ -1,6 +1,6 @@
 // El mundo del juego en ejecución: nodos vivos, scripts (Rau y Águila), física, eventos y la API que usan los dos.
 
-import { MODOS_ESCALADO, CALIDADES_ESCALADO } from './rtx.js';
+import { MODOS_ESCALADO, CALIDADES_ESCALADO, complementosDe, NIVELES_GRAFICOS, nivelesDe, limpiarNiveles, escaladoDe, nivelesDeEscalado, ajusteLimpio, nivelLimpio } from './rtx.js';
 import { crearInterprete, InstanciaScript, aTexto, tipoDe, ErrorAguila, FuncionAguila, analizar } from '../aguila/index.js';
 import { claseBlueprint, generadoDe } from './blueprints.js';
 import { tipo as tipoNodo, nombresMiembros } from './tipos.js';
@@ -321,9 +321,18 @@ export class Mundo {
     // Calidad gráfica (3D): «automatica» o un nivel. El jugador puede cambiarla.
     this.calidadOpcion = op.calidad || this.proyecto.datos.calidad_grafica || 'automatica';
     this.preferenciaLumbre = op.lumbre !== false;
-    // Falcon RTX (visor nativo: trazado de rayos por hardware, DLSS y FSR). Lo elige el jugador (F10) o un script.
-    this.trazado = !!(op.trazado ?? this.proyecto.datos.trazado_rayos);
-    this.escalado = { modo: MODOS_ESCALADO[op.escalado] ? op.escalado : MODOS_ESCALADO[this.proyecto.datos.reescalado] ? this.proyecto.datos.reescalado : 'auto', calidad: CALIDADES_ESCALADO[op.calidadEscalado] ? op.calidadEscalado : 'calidad' };
+    // Falcon RTX: los ajustes gráficos (rtx, dlss y fsr, de «desactivado» a «alto»). Los del jugador (F10 o el menú de
+    // ajustes del juego) o los de serie del proyecto, con lo que tiene instalado (Ajustes del proyecto › Complementos).
+    // «Probar con trazado de rayos» (op.trazado) lo enciende aunque de serie esté desactivado.
+    let niveles = op.niveles || nivelesDe(this.proyecto.datos);
+    if (op.trazado === true && nivelLimpio(niveles.rtx) !== 'bajo' && nivelLimpio(niveles.rtx) !== 'medio') niveles = { ...niveles, rtx: 'alto' };
+    if (op.trazado === false) niveles = { ...niveles, rtx: 'desactivado' };
+    this.niveles = limpiarNiveles(niveles, complementosDe(this.proyecto.datos));
+    this.trazado = this.niveles.rtx !== 'desactivado';
+    this.escalado = escaladoDe(this.niveles);
+    // ¿Hay trazador en este equipo? (de momento solo Windows x64). Mientras no se sabe, o fuera de la app, sí.
+    this.rtxDisponible = null;
+    globalThis.falcon?.rtx?.disponible?.().then((s) => { this.rtxDisponible = !!s; }, () => {});
     this.calidadNivel = null;
     this.crearInterprete();
   }
@@ -388,7 +397,8 @@ export class Mundo {
       return m.calidadNivel || 'baja';
     });
     g('trazado_rayos', (si) => {
-      if (si !== undefined && si !== null) void m.fijarTrazado(!!si);
+      // Sin Falcon RTX instalado en el proyecto (Ajustes del proyecto › Complementos) no se enciende: sigue con Lumbre.
+      if (si !== undefined && si !== null && (!si || complementosDe(m.proyecto.datos).rtx)) void m.fijarTrazado(!!si);
       return !!m.trazado;
     });
     g('reescalado', (modo, calidad) => {
@@ -401,6 +411,21 @@ export class Mundo {
       }
       return m.escalado.modo;
     });
+    g('ajuste_grafico', (nombre, nivel) => {
+      const a = ajusteLimpio(nombre);
+      if (!a) throw Object.assign(new Error(`«${nombre}» no es un ajuste gráfico.`), { esErrorAguilaNativo: true, explicacion: 'Usa "rtx", "dlss" o "fsr".' });
+      if (nivel === undefined || nivel === null) return m.niveles[a];
+      const v = nivelLimpio(nivel);
+      if (!v) throw Object.assign(new Error(`«${nivel}» no es un nivel gráfico.`), { esErrorAguilaNativo: true, explicacion: 'Usa "desactivado", "bajo", "medio" o "alto".' });
+      return m.fijarNivel(a, v);
+    });
+    g('ajuste_grafico_disponible', (nombre) => {
+      const a = ajusteLimpio(nombre), c = complementosDe(m.proyecto.datos);
+      if (!a || !c[a] || m.rtxDisponible === false) return false;
+      // DLSS: si el trazador ya ha dicho que no puede (otra gráfica, sin controlador), no.
+      return !(a === 'dlss' && m.d3?.rtx?.motivoDlss);
+    });
+    g('niveles_graficos', () => Object.keys(NIVELES_GRAFICOS));
     g('distancia', (a, b, c, d) => {
       if (typeof a === 'number') return Math.hypot(c - a, d - b);
       return m.distancia(a, b);
@@ -424,10 +449,13 @@ export class Mundo {
   // juego sigue con Lumbre y se avisa.
   async fijarTrazado(si) {
     this.trazado = !!si;
+    // trazado_rayos(verdadero), la función de antes: si estaba desactivado, en alto.
+    if (si && this.niveles.rtx === 'desactivado') this.niveles = limpiarNiveles({ ...this.niveles, rtx: 'alto' }, complementosDe(this.proyecto.datos));
+    if (!si) this.niveles = { ...this.niveles, rtx: 'desactivado' };
     const rtx = this.d3 && this.d3.rtx;
     if (rtx) {
       if (!si) rtx.parar();
-      else if (!(await rtx.iniciar(this.escenaRel, { rt: true, escalado: this.escalado.modo, calidad: this.escalado.calidad }))) {
+      else if (!(await rtx.iniciar(this.escenaRel, { rt: true, escalado: this.escalado.modo, calidad: this.escalado.calidad, nivel: this.niveles.rtx }))) {
         this.trazado = false;
         this.informar({ tipo: 'mostrar', texto: rtx.motivo });
       }
@@ -437,8 +465,31 @@ export class Mundo {
   }
   fijarEscalado(modo, calidad = this.escalado.calidad) {
     this.escalado = { modo, calidad };
-    if (this.d3 && this.d3.rtx) this.d3.rtx.ajustar({ escalado: modo, calidad });
+    // reescalado(modo, calidad), la función de antes: los niveles de DLSS y FSR que le corresponden.
+    this.niveles = { ...this.niveles, ...nivelesDeEscalado(modo, calidad) };
+    if (this.d3 && this.d3.rtx) this.d3.rtx.ajustar({ escalado: modo, calidad, nivel: this.niveles.rtx });
     this.op.alGraficos && this.op.alGraficos();
+  }
+
+  /**
+   * Un ajuste gráfico («rtx», «dlss» o «fsr») a un nivel («desactivado», «bajo», «medio» o «alto»). DLSS y FSR no van
+   * a la vez (encender uno apaga el otro) y lo que el proyecto no tiene instalado se queda desactivado. Devuelve el
+   * nivel que queda.
+   */
+  fijarNivel(nombre, nivel) {
+    const n = { ...this.niveles, [nombre]: nivel };
+    if (nombre === 'dlss' && nivel !== 'desactivado') n.fsr = 'desactivado';
+    if (nombre === 'fsr' && nivel !== 'desactivado') n.dlss = 'desactivado';
+    const antes = this.niveles;
+    this.niveles = limpiarNiveles(n, complementosDe(this.proyecto.datos));
+    this.escalado = escaladoDe(this.niveles);
+    const traza = this.niveles.rtx !== 'desactivado';
+    if (traza !== (antes.rtx !== 'desactivado')) void this.fijarTrazado(traza);
+    else {
+      if (this.d3 && this.d3.rtx && traza) this.d3.rtx.ajustar({ escalado: this.escalado.modo, calidad: this.escalado.calidad, nivel: this.niveles.rtx });
+      this.op.alGraficos && this.op.alGraficos();
+    }
+    return this.niveles[nombre];
   }
 
   claveGuardado(k) { return 'falcon:' + (this.proyecto.datos.nombre || 'juego') + ':' + k; }
@@ -1257,6 +1308,8 @@ export class Mundo {
     const copia = structuredClone(datos);
     const nuevo = new NodoVivo(this, copia, padre);
     nuevo.visible = true;
+    // Sus nodos llevan los identificadores del original: el trazado de rayos (src/motor/rtx.js) los distingue por esto.
+    nuevo.raizCopia = true;
     padre.hijos.push(nuevo);
     this.fijarPosicion(nuevo, x, y, z);
     this.indiceSucio = true;

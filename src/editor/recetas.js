@@ -54,6 +54,11 @@ export const RECETAS = [
     codigo: 'cuando empieza():\n    esperar(2.0)\n    yo.visible = falso',
   },
   {
+    id: 'ajuste_grafico', dim: '3D', base: 'Boton', titulo: 'Botón de ajustes gráficos (RTX, DLSS, FSR 3)',
+    descripcion: 'Para tu menú de ajustes: pon este script en un Botón y cada clic pasa DLSS al nivel siguiente (Desactivado, Bajo, Medio, Alto) y lo escribe en el botón. Cambia «dlss» por «rtx» (trazado de rayos) o «fsr» (FSR 3). Si el proyecto no lo tiene instalado, el botón se esconde.',
+    codigo: 'cuando empieza():\n    yo.visible = ajuste_grafico_disponible("dlss")\n    yo.texto = "DLSS: " + ajuste_grafico("dlss")\n\ncuando hace_clic():\n    niveles = niveles_graficos()\n    siguiente = niveles[0]\n    para i en rango(largo(niveles) - 1):\n        si niveles[i] == ajuste_grafico("dlss"):\n            siguiente = niveles[i + 1]\n    yo.texto = "DLSS: " + ajuste_grafico("dlss", siguiente)',
+  },
+  {
     id: 'musica', base: 'Nodo', titulo: 'Música de fondo',
     descripcion: 'Al empezar el juego suena la música en bucle. Cambia «cancion» por el nombre de tu archivo (de la carpeta música).',
     codigo: 'cuando empieza():\n    musica("cancion")',

@@ -77,16 +77,21 @@ contextBridge.exposeInMainWorld('falcon', {
     enviar: (linea) => ipcRenderer.send('rtx:a', linea),
     parar: () => ipcRenderer.send('rtx:parar'),
     alRecibir: escuchar('rtx:de'),
+    alFotograma: escuchar('rtx:fotograma'),             // la imagen trazada, para pintarla en el lienzo
   },
   juego: {
     probar: (op) => ipcRenderer.invoke('juego:probar', op),
     probarNativo: (op) => ipcRenderer.invoke('juego:probar-nativo', op),   // el .exe 100 % Rau
-    rtx: (op) => ipcRenderer.invoke('juego:rtx', op),        // la escena en Falcon RTX
     enviar: (msg) => ipcRenderer.send('juego:a', msg),       // editor → juego
     alRecibir: escuchar('juego:a'),                           // en el juego
     informar: (msg) => ipcRenderer.send('juego:de', msg),     // juego → editor
     alInformar: escuchar('juego:de'),                         // en el editor
     captura: (rutaProyecto) => ipcRenderer.invoke('juego:captura', rutaProyecto),
+  },
+  // Complementos del proyecto (Ajustes del proyecto › Complementos): DLSS desde un SDK descargado o desde NVIDIA.
+  complementos: {
+    dlss: (op) => ipcRenderer.invoke('complementos:dlss', op),
+    alProgreso: escuchar('complementos:progreso'),
   },
   exportar: (op) => ipcRenderer.invoke('exportar', op),
   alProgresoExportar: escuchar('exportar:progreso'),

@@ -70,5 +70,17 @@ await prueba('las mallas del mismo color comparten material y se separan al camb
   igual([liberado, es.materialesComunes.size], [true, 0]);
 });
 
+await prueba('lo recortado por el alfa de su propia textura no usa alphaMap (three.js lo leería del verde)', async () => {
+  const THREE = await import('three');
+  const { construirMaterial } = await import('../src/motor/materiales.js');
+  const cargar = (archivo) => Object.assign(new THREE.Texture(), { name: archivo });
+  const grafo = (alfa) => ({ nodos: [{ id: 'salida', tipo: 'salida' }, { id: 'tex', tipo: 'textura', archivo: 't/reja.png' }, { id: 'mascara', tipo: 'textura', archivo: 't/mascara.png' }],
+    conexiones: [{ de: 'tex', salida: 'color', a: 'salida', entrada: 'color_base' }, { de: alfa, salida: 'alfa', a: 'salida', entrada: 'opacidad' }] });
+  const misma = construirMaterial(THREE, { superficie: 'recortada', grafo: grafo('tex') }, cargar);
+  const otra = construirMaterial(THREE, { superficie: 'recortada', grafo: grafo('mascara') }, cargar);
+  igual([misma.map?.name, misma.alphaMap, misma.alphaTest], ['t/reja.png', null, 0.5]);
+  igual(otra.alphaMap?.name, 't/mascara.png');
+});
+
 console.log(`Texturas: ${ok} pruebas correctas, ${mal} fallidas`);
 if (mal) process.exitCode = 1;

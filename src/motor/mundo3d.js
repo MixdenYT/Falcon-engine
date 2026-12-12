@@ -61,10 +61,71 @@ export class Mundo3D {
     // Si el juego va con Falcon RTX, el visor se abre (o se vuelve a abrir) con la escena nueva.
     this.rtx ||= new EnlaceRTX(this);
     const esc = this.m.escalado;
-    if (this.m.trazado && !(await this.rtx.iniciar(this.m.escenaRel, { rt: true, escalado: esc.modo, calidad: esc.calidad }))) {
+    if (this.m.trazado && !(await this.rtx.iniciar(this.m.escenaRel, { rt: true, escalado: esc.modo, calidad: esc.calidad, nivel: this.m.niveles?.rtx }))) {
       this.m.trazado = false;
-      this.m.informar({ tipo: 'mostrar', texto: this.rtx.motivo });
+      // En un sistema sin trazador (Linux, ARM) el juego empieza con Lumbre sin avisar a quien juega.
+      if (this.rtx.sinTrazador) this.m.rtxDisponible = false;
+      else this.m.informar({ tipo: 'mostrar', texto: this.rtx.motivo });
     }
+  }
+
+  /** El tamaño de la imagen que traza Rau: el del lienzo en píxeles de verdad. */
+  tamanoRTX() {
+    const r = window.devicePixelRatio || 1;
+    return [Math.max(320, Math.round(this.lienzo.clientWidth * r)), Math.max(180, Math.round(this.lienzo.clientHeight * r))];
+  }
+
+  /** Pinta en el lienzo el último fotograma que ha trazado Rau (una textura en un rectángulo que lo cubre entero). */
+  pintarRTX() {
+    const f = this.rtx.fotograma, r = this.renderer;
+    r.setRenderTarget(null);
+    if (!f) { r.setClearColor(0x000000, 1); r.clear(); return; }
+    if (!this._rtx || this._rtx.ancho !== f.ancho || this._rtx.alto !== f.alto) {
+      this._rtx?.textura.dispose();
+      const textura = new THREE.DataTexture(new Uint8Array(f.ancho * f.alto * 4), f.ancho, f.alto, THREE.RGBAFormat);
+      textura.magFilter = textura.minFilter = THREE.LinearFilter;
+      textura.generateMipmaps = false;
+      if (!this._rtx) {
+        // La imagen ya viene con su curva de color (la misma que va a la pantalla): se copia tal cual.
+        const material = new THREE.ShaderMaterial({
+          uniforms: { mapa: { value: textura } },
+          vertexShader: 'varying vec2 v; void main() { v = vec2(uv.x, 1.0 - uv.y); gl_Position = vec4(position.xy, 0.0, 1.0); }',
+          fragmentShader: 'uniform sampler2D mapa; varying vec2 v; void main() { gl_FragColor = vec4(texture2D(mapa, v).rgb, 1.0); }',
+          depthTest: false, depthWrite: false, toneMapped: false,
+        });
+        const escena = new THREE.Scene();
+        escena.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
+        this._rtx = { escena, camara: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), material };
+      }
+      this._rtx.material.uniforms.mapa.value = textura;
+      Object.assign(this._rtx, { textura, ancho: f.ancho, alto: f.alto });
+    }
+    if (this.rtx.nuevo) {
+      const d = f.datos;
+      this._rtx.textura.image.data = d instanceof Uint8Array ? d : new Uint8Array(d);
+      this._rtx.textura.needsUpdate = true;
+      this.rtx.nuevo = false;
+    }
+    r.render(this._rtx.escena, this._rtx.camara);
+  }
+
+  /**
+   * El arma y los brazos de primera persona no son nodos de la escena (los pone Tactico3D delante de la cámara): con el
+   * trazado de rayos se dibujan con three.js encima de la imagen trazada, con su propia profundidad. Van en la capa 31
+   * (la 1 es la del cuerpo del jugador en primera persona, CAPA_CUERPO), igual que las luces (que en three.js también
+   * se filtran por capas), y solo esa capa se dibuja en esta pasada.
+   */
+  pintarVistaRTX(cam) {
+    const vista = this.tactico?.vista;
+    if (!vista || !vista.visible) return;
+    const r = this.renderer, esc = this.escena.scene;
+    vista.traverse(o => o.layers.enable(31));
+    esc.traverse(o => { if (o.isLight) o.layers.enable(31); });
+    const fondo = esc.background, niebla = esc.fog, capas = cam.layers.mask, borrar = r.autoClear;
+    esc.background = null; esc.fog = null; cam.layers.set(31); r.autoClear = false;
+    r.clearDepth();
+    r.render(esc, cam);
+    esc.background = fondo; esc.fog = niebla; cam.layers.mask = capas; r.autoClear = borrar;
   }
 
   prepararRaton() {
@@ -656,12 +717,29 @@ export class Mundo3D {
     if (m.camara.tiempoTemblor > 0 && !m.pausado) m.camara.tiempoTemblor -= dtR * (m.velocidad || 1);
     const prev = cam.position.clone();
     if (t) cam.position.add(new THREE.Vector3((Math.random() - 0.5) * t * 60, (Math.random() - 0.5) * t * 60, 0));
+    // Con el trazado de rayos, la escena la traza Rau y la imagen se pinta aquí mismo, debajo de la interfaz. Hasta que
+    // llega el primer fotograma (el trazador tarda un momento en arrancar) se sigue viendo con Lumbre, sin negro.
     if (this.rtx?.activo) {
-      // La escena la dibuja el visor nativo en su ventana; aquí queda el lienzo en negro con la interfaz.
+      // three.js ya no dibuja la escena, y es su render el que pone al día las matrices de los objetos: la física, los
+      // rayos de visión y el táctico las usan, así que se actualizan aquí igual que lo haría él.
+      this.escena.scene.updateMatrixWorld();
       this.rtx.enviar(cam);
-      if (!this._rtxNegro) { this.renderer.setRenderTarget(null); this.renderer.clear(); this._rtxNegro = true; }
+    }
+    if (this.rtx?.activo && this.rtx.fotograma) {
+      this.pintarRTX();
+      this.pintarVistaRTX(cam);
+      // Si el lienzo cambia de tamaño (la ventana se agranda, pantalla completa), el trazador arranca otra vez con el nuevo.
+      const [w, h] = this.tamanoRTX(), [tw, th] = this.rtx.tamano;
+      if ((w !== tw || h !== th) && !this._rtxRehaciendo) {
+        this._rtxRehaciendo = true;
+        clearTimeout(this._rtxEspera);
+        this._rtxEspera = setTimeout(async () => {
+          const e = this.m.escalado;
+          if (this.rtx.activo) await this.rtx.iniciar(this.m.escenaRel, { rt: true, escalado: e.modo, calidad: e.calidad, nivel: this.m.niveles?.rtx });
+          this._rtxRehaciendo = false;
+        }, 300);
+      }
     } else if (this.lumbre) {
-      this._rtxNegro = false;
       this.lumbre.actualizar(cam, dtR, ancho, alto);
       this.lumbre.renderizar(cam, ancho, alto);
       // Mientras Lumbre calcula las sondas por primera vez el juego va más lento: no se mide.

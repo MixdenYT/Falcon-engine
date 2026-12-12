@@ -1,0 +1,66 @@
+#version 460
+// El antialiasing temporal (TAA). Cada fotograma, rayos.comp traza cada píxel desde un punto distinto dentro de él (una
+// secuencia de Halton) y deja dónde estaba lo que ve en el fotograma anterior (los vectores de movimiento, con la cámara y
+// con la matriz de antes de cada pieza). Aquí se junta con lo acumulado: los bordes y las texturas de lejos dejan de
+// dentar y de parpadear. Lo acumulado se recorta al color de los vecinos de ahora (en YCoCg), así lo que aparece de
+// detrás de algo que se mueve no arrastra estela.
+// Mismo esquema de descriptores que FSR (rayos.rau, «El antialiasing temporal»).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform readonly image2D actual;
+// El doble de ancha: en una mitad escribe este fotograma y de la otra lee lo del anterior (se alternan).
+layout(binding = 1, rgba16f) uniform image2D historia;
+// Por píxel: dónde estaba (en píxeles del fotograma anterior), menos dónde está (-1e5 si no se sabe), y cuánto ha
+// cambiado la luz allí (z: una sombra que se va, la luz rebotada que se rehace).
+layout(binding = 2) readonly buffer Movimiento { vec4 mov[]; };
+// tam.xy: tamaño del trazado · tam.z: el número de fotograma · tam.w: 1 si hay fotograma anterior · extra.xy: su tamaño
+layout(push_constant) uniform Datos { vec4 tam; vec4 extra; } d;
+
+vec3 a_ycocg(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 de_ycocg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+
+vec3 historia_en(ivec2 q, int lee, int mitad) {
+    q = clamp(q, ivec2(0), ivec2(d.extra.xy) - 1);
+    return imageLoad(historia, q + ivec2(lee * mitad, 0)).rgb;
+}
+
+// Lo acumulado en un punto cualquiera, con Catmull-Rom (4×4): con bilineal se emborronaría un poco más cada fotograma.
+vec3 muestra(vec2 q, int lee, int mitad) {
+    vec2 f = q - 0.5;
+    ivec2 i = ivec2(floor(f));
+    vec2 t = f - vec2(i);
+    vec2 w[4] = vec2[](t * (-0.5 + t * (1.0 - 0.5 * t)), 1.0 + t * t * (-2.5 + 1.5 * t), t * (0.5 + t * (2.0 - 1.5 * t)), t * t * (-0.5 + 0.5 * t));
+    vec3 s = vec3(0.0);
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) s += historia_en(i + ivec2(x - 1, y - 1), lee, mitad) * (w[x].x * w[y].y);
+    return max(s, vec3(0.0));
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(d.tam.x) || p.y >= int(d.tam.y)) return;
+    int mitad = imageSize(historia).x / 2;
+    int escribe = int(d.tam.z) % 2, lee = 1 - escribe;
+    vec3 c = imageLoad(actual, p).rgb;
+    // Los vecinos de ahora: su media y su dispersión (recorte por varianza) dentro de su mínimo y su máximo.
+    vec3 m1 = vec3(0.0), m2 = vec3(0.0), menor = vec3(1e9), mayor = vec3(-1e9);
+    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+        vec3 y = a_ycocg(imageLoad(actual, clamp(p + ivec2(dx, dy), ivec2(0), ivec2(d.tam.xy) - 1)).rgb);
+        m1 += y;
+        m2 += y * y;
+        menor = min(menor, y);
+        mayor = max(mayor, y);
+    }
+    vec3 media = m1 / 9.0, sigma = sqrt(max(m2 / 9.0 - media * media, 0.0));
+    vec3 bajo = max(menor, media - 1.25 * sigma), alto = min(mayor, media + 1.25 * sigma);
+    vec3 r = c;
+    vec4 m4 = mov[p.y * int(d.tam.x) + p.x];
+    vec2 mv = m4.xy;
+    vec2 q = vec2(p) + 0.5 + mv;
+    if (d.tam.w > 0.5 && mv.x > -1e4 && all(greaterThanEqual(q, vec2(0.0))) && all(lessThan(q, d.extra.xy))) {
+        vec3 h = clamp(a_ycocg(muestra(q, lee, mitad)), bajo, alto);
+        // Lo nuevo pesa un 10 %; algo más si se mueve deprisa (menos borroso al girar).
+        // Donde la luz acaba de cambiar, más aún: una sombra que se mueve sobre el suelo no deja su fantasma.
+        float a = max(mix(0.1, 0.25, clamp(length(mv) / 16.0, 0.0, 1.0)), m4.z);
+        r = de_ycocg(mix(h, a_ycocg(c), a));
+    }
+    imageStore(historia, p + ivec2(escribe * mitad, 0), vec4(r, 1.0));
+}

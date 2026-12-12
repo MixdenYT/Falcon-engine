@@ -1,0 +1,27 @@
+#version 460
+// El resplandor, paso 2: lo del paso 1 difuminado en vertical y sumado a la imagen (en lineal), sin tocar el alfa
+// (la luz de la escena, que sigue haciendo falta para la exposición automática).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform readonly image2D entrada;
+layout(binding = 1, rgba8) uniform image2D salida;
+layout(binding = 2) readonly buffer Rotulos { uint rotulo[]; };
+// tam.xy: ancho y alto · extra: intensidad, exposición, paso en píxeles
+layout(push_constant) uniform Datos { vec4 tam; vec4 extra; } d;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(d.tam.x) || p.y >= int(d.tam.y)) return;
+    int paso = int(d.extra.z);
+    vec3 s = vec3(0.0);
+    float w = 0.0;
+    for (int i = -12; i <= 12; i++) {
+        float k = exp(-float(i * i) / 50.0);
+        s += imageLoad(entrada, clamp(p + ivec2(0, i * paso), ivec2(0), ivec2(d.tam.xy) - 1)).rgb * k;
+        w += k;
+    }
+    // Sin nada que sumar, el píxel se queda como está (sin la ida y vuelta a lineal en 8 bits).
+    if (s.r + s.g + s.b < 0.0001 * w) return;
+    vec4 base = imageLoad(salida, p);
+    vec3 lineal = pow(base.rgb, vec3(2.2)) + s / w * d.extra.x;
+    imageStore(salida, p, vec4(pow(min(lineal, vec3(1.0)), vec3(1.0 / 2.2)), base.a));
+}

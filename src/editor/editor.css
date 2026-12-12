@@ -591,3 +591,22 @@ canvas.soltar-encima { box-shadow: none !important; outline: 2px solid var(--ver
 .botones-recorrido { display: flex; gap: 8px; align-items: center; }
 .menos-movimiento .foco-recorrido, .menos-movimiento .tarjeta-recorrido { transition: none; }
 @media (prefers-reduced-motion: reduce) { .foco-recorrido, .tarjeta-recorrido { transition: none; } }
+
+/* Ajustes del proyecto › Complementos (Falcon RTX, FSR, DLSS) */
+.complementos { display: flex; flex-direction: column; gap: 10px; }
+.complemento { display: flex; gap: 14px; align-items: flex-start; padding: 12px 14px; }
+.complemento .ico { width: 38px; height: 38px; border-radius: 10px; background: var(--panel-elevado); color: var(--texto-2); display: grid; place-items: center; flex: none; }
+.complemento.instalado .ico { background: var(--verde-tenue); color: var(--verde); }
+.complemento .cabeza { display: flex; align-items: center; gap: 8px; }
+.complemento .cabeza b { font-size: 14px; font-weight: 800; }
+.complemento p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--texto-2); }
+.complemento p.req { color: var(--texto-3); font-size: 12px; }
+.complemento p.nota { color: var(--texto-2); font-size: 12px; }
+.complemento p.nota a { color: var(--verde); }
+.complemento .botones-complemento { display: flex; flex-direction: column; gap: 6px; flex: none; min-width: 132px; }
+
+/* Ajustes del proyecto › Gráficos: los niveles de Falcon RTX (rtx, dlss, fsr) */
+.niveles-rtx { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 10px; }
+.fila-nivel { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 700; }
+.fila-nivel.apagada { color: var(--texto-3); }
+.fila-nivel small { font-weight: 500; }

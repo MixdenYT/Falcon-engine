@@ -13,6 +13,8 @@ import { deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const raiz = fileURLToPath(new URL('..', import.meta.url));
+// El workflow de releases descarga solo src/, pruebas/, herramientas/…: sin examples/native-rtx no hay nada que probar.
+const sinEjemplo = !existsSync(join(raiz, 'examples', 'native-rtx', 'rayos.rau')) && 'este checkout no trae examples/native-rtx';
 
 /** Un PNG de `ancho` × `alto` de un solo color [r, g, b] (RGB de 8 bits, sin filtro). */
 function pngLiso(ancho, alto, rgb) {
@@ -38,7 +40,7 @@ function wavDePrueba() {
   return b;
 }
 
-test('un .exe hecho solo con Rau traza rayos por hardware con Vulkan', { skip: process.platform !== 'win32' && 'solo en Windows' }, (t) => {
+test('un .exe hecho solo con Rau traza rayos por hardware con Vulkan', { skip: sinEjemplo || (process.platform !== 'win32' && 'solo en Windows') }, (t) => {
   const c = spawnSync(process.execPath, [join(raiz, 'herramientas/rtx-nativo.mjs')], { encoding: 'utf8', env: { ...process.env, GLSLANG: '' } });
   if (c.status !== 0) return t.skip('falta el compilador de Rau para Windows x64 (RAU_DIR / RAU)');
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-rtx-')), bmp = join(tmp, 'rayos.bmp');
@@ -63,7 +65,7 @@ test('un .exe hecho solo con Rau traza rayos por hardware con Vulkan', { skip: p
 
 // «Exportar» con la plataforma 100 % Rau deja una carpeta con el .exe y el proyecto en `juego/`; el .exe se abre sin
 // argumentos (como lo abre un jugador), también desde una ruta con espacios y tildes.
-test('exportar un juego 3D 100 % en Rau: .exe nativo + juego/', { skip: process.platform !== 'win32' && 'solo en Windows', timeout: 300000 }, async (t) => {
+test('exportar un juego 3D 100 % en Rau: .exe nativo + juego/', { skip: sinEjemplo || (process.platform !== 'win32' && 'solo en Windows'), timeout: 300000 }, async (t) => {
   const { exportarJuego } = createRequire(import.meta.url)('../src/principal/exportar.js');
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-exportar-rau-')), destino = join(tmp, 'Mis juegos con tilde á');
   try {
@@ -89,7 +91,7 @@ test('exportar un juego 3D 100 % en Rau: .exe nativo + juego/', { skip: process.
 
 // Varias escenas, señales y datos guardados en el .exe nativo: la escena 1 guarda, emite una señal (la recibe otro
 // script) y va a «nivel2» con sus puntos; la escena 2, lanzada como la lanza el .exe, los recibe y lee lo guardado.
-test('juego nativo: cambiar de escena, señales y guardar', { skip: process.platform !== 'win32' && 'solo en Windows', timeout: 300000 }, (t) => {
+test('juego nativo: cambiar de escena, señales y guardar', { skip: sinEjemplo || (process.platform !== 'win32' && 'solo en Windows'), timeout: 300000 }, (t) => {
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-escenas-')), proyecto = join(tmp, 'proyecto');
   try {
     cpSync(join(raiz, 'examples/native-rtx/escena-de-prueba'), proyecto, { recursive: true });
@@ -135,7 +137,7 @@ test('juego nativo: cambiar de escena, señales y guardar', { skip: process.plat
 });
 
 // Lo que el anfitrión nativo acepta pero no hace (animaciones…) compila, y se avisa; lo que sí hace (crear) no.
-test('la lógica nativa avisa de lo que el juego 100 % Rau todavía no hace', async () => {
+test('la lógica nativa avisa de lo que el juego 100 % Rau todavía no hace', { skip: sinEjemplo }, async () => {
   const { generarLogica3d } = await import('../herramientas/logica-nativa-3d.mjs');
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-avisos-')), proyecto = join(tmp, 'proyecto');
   try {
@@ -153,7 +155,7 @@ test('la lógica nativa avisa de lo que el juego 100 % Rau todavía no hace', as
 
 // La lógica del juego también es Rau: un script del proyecto, con un valor puesto en el Inspector, corre dentro del
 // ejecutable y responde a una acción pulsada.
-test('los scripts de Rau del proyecto corren dentro del .exe nativo', { skip: process.platform !== 'win32' && 'solo en Windows' }, (t) => {
+test('los scripts de Rau del proyecto corren dentro del .exe nativo', { skip: sinEjemplo || (process.platform !== 'win32' && 'solo en Windows') }, (t) => {
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-logica-')), proyecto = join(tmp, 'proyecto');
   try {
     cpSync(join(raiz, 'examples/native-rtx/escena-de-prueba'), proyecto, { recursive: true });
@@ -296,7 +298,7 @@ test('los scripts de Rau del proyecto corren dentro del .exe nativo', { skip: pr
 });
 
 // Las acciones del juego nativo (teclas y mando, examples/native-rtx/entrada.rau), con el intérprete de Rau.
-test('entrada.rau: teclas del proyecto y mando (XInput) con la distribución de la Gamepad API', async (t) => {
+test('entrada.rau: teclas del proyecto y mando (XInput) con la distribución de la Gamepad API', { skip: sinEjemplo }, async (t) => {
   const { compiladorRau } = await import('../herramientas/rtx-nativo.mjs');
   const rau = compiladorRau();
   if (!rau) return t.skip('falta el compilador de Rau (RAU_DIR / RAU)');

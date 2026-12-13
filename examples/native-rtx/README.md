@@ -98,12 +98,26 @@ Del juego al trazador, por la entrada estándar, una orden por línea (los nodos
 | `k id_nuevo id_original` | Lo que ha creado `crear()`: copia el nodo y lo que cuelga de él (los nombres de la copia acaban en `~número`) |
 | `c ox oy oz dx dy dz rx ry rz ux uy uz fov` | La cámara: ojo, delante, derecha, arriba y campo de visión vertical |
 | `a modo calidad` | Reescalado (`auto`, `fsr`, `dlss`, `apagado`; `calidad`, `equilibrado`, `rendimiento`, `ultra_rendimiento`) |
+| `M clave ruta` | Una malla del juego (un modelo `.glb`, un personaje): se lee una vez de ese archivo |
+| `i id clave nodo` | Una instancia de esa malla en lugar de las piezas del nodo (la cápsula de un `Personaje3D` con modelo) |
+| `H ruta` · `h id n desde` | El archivo de los huesos, y que la instancia `id` tiene `n` matrices nuevas a partir de ese byte |
 | `f` | Traza un fotograma |
 | `q` (o fin de la entrada) | Se acaba |
 
 Del trazador al juego, por la salida estándar: `LISTO ancho alto` al arrancar y, por cada `f`, `ARCHIVO n ancho alto bytes desde`: los píxeles (RGBA de 8 bits, fila a fila desde arriba) están en el archivo de `--fotogramas=ruta` a partir del byte `desde`. Hay dos huecos que se alternan (`desde` = (n mod 2) × bytes), así el juego puede tener pedido el fotograma siguiente mientras lee este (dos en vuelo). El alfa no se pinta: lleva el log2 de la luz de la escena (para la exposición y el resplandor). Sin `--fotogramas`, la línea es `FOTOGRAMA …` y los píxeles van detrás por la misma salida. Medido en una RTX 4070 a 1280×720 con todo (luz rebotada, sombras suaves, cristal, TAA): ida y vuelta de 11 a 14 ms con dos en vuelo; las seis plantillas 3D, a 60 fotogramas por segundo.
 
 Las piezas con `sombras: falso` (la llama de una antorcha) se ven pero no tapan la luz: máscara de instancia 0x01, y los rayos de sombra solo miran 0xFE.
+
+### Modelos y personajes animados
+
+Los `Personaje3D` con modelo y las `Malla3D` de un `.glb`, `.gltf` o `.malla` se trazan con su malla de verdad, su textura y su animación. El juego (`archivoMalla` y `huesosMalla` de `src/motor/rtx.js`) escribe cada malla una vez en un archivo binario («FMD1»: 64 bytes de cabecera con el color, la rugosidad, la emisión y el metal; por cada vértice de triángulo, posición, normal, cuatro huesos y sus pesos; las UV; la textura en RGBA) y, en cada fotograma, las matrices de sus huesos (3×4, `hueso × inversa × enlace`; una sola para una malla rígida) en otro. El trazador deforma los vértices en la gráfica (`piel.comp`), rehace la estructura de aceleración de esa malla y la del nivel superior, y sombrea esas piezas (clase 4) con la normal suave, la textura por UV y la posición del fotograma anterior para los vectores de movimiento. Las instancias van con la cara delantera antihoraria (bandera 0), como three.js.
+
+- Reservas (solo con `--enlace`): 450 048 vértices deformados, 300 032 de origen, 64 instancias de 256 huesos y 4 194 304 texeles.
+- shortcut: el primer material de cada malla, sin mapas de rugosidad, metal ni normales, sin `morph targets` ni recortes por alfa. En el juego 100 % Rau los personajes siguen siendo su cápsula.
+
+### Memoria
+
+Los búferes que el programa escribe se piden en la memoria de la gráfica que se ve desde el procesador (y, si no cabe, en la del sistema); las estructuras de aceleración y su memoria de trabajo, solo en la de la gráfica (`solo_grafica`). Con todo en la memoria del sistema, la mazmorra iba a 230 fotogramas por segundo; así, a 364.
 
 Para que se vea como con Lumbre:
 - **Caras de atrás:** los rayos de cámara las descartan (la cara delantera es la de giro antihorario, como en three.js y glTF): desde dentro de una malla cerrada (la cámara metida en el jugador) se ve a través. Las sombras las siguen viendo.
@@ -113,14 +127,16 @@ Para que se vea como con Lumbre:
 - **El arma de primera persona** la dibuja three.js encima de la imagen trazada (no es un nodo de la escena).
 
 Calidad (todo en `rayos.comp` salvo el TAA):
-- **Luz rebotada (GI):** un rebote por píxel y fotograma en una dirección de coseno, con el sol y una luz al azar donde cae; se acumula hasta 64 fotogramas, reproyectado, con los 3×3 vecinos de la misma superficie (posición y normal; `historia_gi` y `historia_pos`). Ya no hay luz ambiental de relleno: el cielo llega solo por donde se ve.
-- **Sombras suaves del sol:** el sol es un disco de 0,02 rad; un rayo de sombra al azar por píxel, acumulado hasta 8 fotogramas (`historia_sombra`). Si donde se veía el sol deja de verse (o al revés), casi sin historia: la sombra de lo que se mueve no deja estela.
+- **Luz rebotada (GI):** un rebote por píxel y fotograma en una dirección de coseno, con el sol y una luz al azar donde cae; se acumula hasta 64 fotogramas, reproyectado, con los 3×3 vecinos de la misma superficie (posición y normal; `historia_gi` y `historia_pos`). Ya no hay luz ambiental de relleno: el cielo llega solo por donde se ve. Donde cae el rebote se elige UNA luz según lo que alumbra allí (muestreo con reserva), no una al azar. Con poca historia los vecinos se cogen más separados (cada 4, 3 o 2 píxeles) y se trazan más rayos: seis sin ninguna, tres en los primeros fotogramas.
+- **Sombras suaves del sol:** el sol es un disco de 0,02 rad; un rayo de sombra al azar por píxel, acumulado hasta 8 fotogramas (`historia_sombra`). Si el rayo contradice de lleno a lo acumulado, tres rayos más lo confirman y, si coinciden, la historia se tira entera; si no, lo decide una media rápida de unos tres fotogramas (en los decimales de `g` y `a`), no un rayo suelto: en una penumbra casi tapada un rayo que ve la luz no es un cambio.
 - **Cristal y recortes:** superficie «transparente» con su opacidad (nodo `opa` del `.mat`, 0,5 si no tiene): se ve su luz por lo que tiene de opaco más el reflejo de Fresnel, y el rayo sigue recto (hasta tres capas, sin refracción, como three.js); no tapa la luz. «Recortada»: los huecos son donde el alfa de su textura baja de 0,5 (como el `alphaTest` de three.js), en los rayos de cámara y en los de sombra (instancia sin opaco y `rayQueryConfirmIntersectionEXT`).
 - **Metales:** el color del reflejo es el de su textura, no el del tinte.
 - **Luces con sombra suave:** cada bombilla es una esfera (al menos 8 cm); un rayo de sombra a un punto al azar por fotograma, y lo que se ve se acumula como el sol (sin estela: se reinicia si cambia de verdad). Lo que llegaría sin nada en medio es exacto, así que el parpadeo de una antorcha se ve al momento.
 - **Cristal que tiñe la sombra:** el cristal tiene su máscara (0x02); los rayos de sombra solo miran 0xFC y `transmite()` cuenta lo que deja pasar el cristal (hasta tres capas), teñido de su color.
 - **Contra el retraso de la luz rebotada:** una media rápida de su luminancia y de su cuadrado (`historia_momentos`); si lo acumulado se sale de ella, se acerca y se acumula de nuevo, y se avisa al TAA (`mov.z`) para que se fíe más de lo nuevo.
-- **Vectores de movimiento y TAA:** cada pieza guarda la matriz del fotograma anterior (búfer `previas`), así que lo tocado se reproyecta con la cámara de antes y con su propio movimiento; lo que acaba de destaparse (ningún vecino de la misma superficie en el fotograma anterior) no tiene historia. Con el enlace, cada píxel se traza desde otro punto (Halton 2,3, 16 posiciones) y `taa.comp` lo junta con lo acumulado (Catmull-Rom, recorte por varianza en YCoCg, 10 % de lo nuevo); `taa_copia.comp` lo devuelve a la imagen. Va antes de FSR. La luz rebotada y las sombras usan los mismos vectores.
+- **Anticiparse (lo que acaba de aparecer):** lo que entra por el borde al girar o lo que destapa algo que se aparta no tiene historia y saldría con el grano de un rayo. Parte de lo acumulado en puntos cercanos de su mismo plano en el fotograma anterior (`rescate`: anillos de 3 a 80 px girados al azar, pesados por su historia y su cercanía) y recibe más rayos sus primeros fotogramas.
+- **Lo que corre (un coche):** cada píxel guarda cuánto se mueve lo que se ve en él y si sus rebotes han tocado algo rápido (`b` y `a` de `historia_momentos`; cuenta desde 2 cm por fotograma, del todo desde 10). Lo que estaba pegado en pantalla a algo rápido no usa lo acumulado ni lo rescata (sería la sombra de debajo del coche), y junto a algo rápido la luz rebotada y la sombra guardan uno o dos fotogramas. Sin esto, el coche del circuito dejaba una estela de sombra de varios metros.
+- **Vectores de movimiento y TAA:** cada pieza guarda la matriz del fotograma anterior (búfer `previas`), así que lo tocado se reproyecta con la cámara de antes y con su propio movimiento; lo que acaba de destaparse (ningún vecino de la misma superficie en el fotograma anterior) no tiene historia. Con el enlace, cada píxel se traza desde otro punto (Halton 2,3, 16 posiciones) y `taa.comp` lo junta con lo acumulado (Catmull-Rom, recorte por varianza en YCoCg, 10 % de lo nuevo; los primeros fotogramas de cada punto pesan todos igual, con la cuenta en el alfa de su historia); `taa_copia.comp` lo devuelve a la imagen. Va antes de FSR. La luz rebotada y las sombras usan los mismos vectores.
 
 ### Ajustes gráficos: Desactivado, Bajo, Medio y Alto
 

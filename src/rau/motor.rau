@@ -29,6 +29,7 @@ externa tipo Entorno extiende Nodo3D
 externa tipo VolumenLumbre extiende Nodo3D
 externa tipo Camara3D extiende Nodo3D
 externa tipo Personaje3D extiende Nodo3D
+externa tipo Coche3D extiende Nodo3D
 externa tipo Sonido extiende Nodo
 externa tipo Temporizador extiende Nodo
 
@@ -88,6 +89,27 @@ externa propiedad Nodo.fov: decimal
 externa propiedad Nodo.volumen: decimal
 externa propiedad Nodo.restante: decimal
 externa propiedad Nodo.tiempo: decimal
+# Coches (Coche3D). Lo que pide el conductor: de 0 a 1 (el acelerador negativo es marcha atrás) y el volante de −1
+# (izquierda) a 1. Con «Controles: coche» lo pone el teclado en cada fotograma.
+externa propiedad Nodo.acelerador: decimal
+externa propiedad Nodo.freno: decimal
+externa propiedad Nodo.freno_mano: decimal
+externa propiedad Nodo.volante: decimal
+# Lo que marca el coche (solo se lee): km/h hacia delante, régimen del motor y marcha (de 1 a 5).
+externa propiedad Nodo.velocidad_kmh: decimal
+externa propiedad Nodo.rpm: decimal
+externa propiedad Nodo.marcha: entero
+# El viento de la escena para ese coche, en m/s y en los ejes del mundo (el coche mira hacia −z), y lo que le hace el
+# aire, en newtons (solo se lee): cuánto lo frena y cuánto lo aprieta contra el suelo. Las dos fuerzas salen del viento
+# relativo (el viento menos la velocidad del coche) y crecen con su cuadrado.
+externa propiedad Nodo.viento_x: decimal
+externa propiedad Nodo.viento_y: decimal
+externa propiedad Nodo.viento_z: decimal
+externa propiedad Nodo.resistencia_aire: decimal
+externa propiedad Nodo.carga_aerodinamica: decimal
+# Lo que aprietan el suelo las ruedas de cada eje, en newtons: su parte del peso más la carga del aire (solo se lee).
+externa propiedad Nodo.peso_delante: decimal
+externa propiedad Nodo.peso_detras: decimal
 
 # ---------- Métodos de los nodos ----------
 externa func Nodo.existe(este) -> booleano

@@ -30,8 +30,9 @@ coche = Vehiculo3D(m, 0.0, 1.0, 0.0, 1200.0)
 segundos(coche, m, 3.0)
 c = coche.chasis
 apoyadas = coche.en_suelo[0] y coche.en_suelo[1] y coche.en_suelo[2] y coche.en_suelo[3]
-comprobar("se posa en sus cuatro ruedas (altura {m.py[c]}, muelle {coche.compresion[0]})", apoyadas y abs(coche.compresion[0] - 0.12) < 0.02 y abs(m.py[c] - 0.76) < 0.04)
+comprobar("se posa en sus cuatro ruedas (altura {m.py[c]}, muelle {coche.compresion[0]})", apoyadas y abs(coche.compresion[0] - 0.12) < 0.02 y abs(m.py[c] - 0.55) < 0.04)
 comprobar("y se queda quieto ({coche.velocidad(m)} km/h)", abs(coche.velocidad(m)) < 0.5 y abs(m.px[c]) < 0.05)
+comprobar("con las ruedas paradas (giran a {coche.giro[0]} y {coche.giro[2]} rad/s)", abs(coche.giro[0]) < 0.001 y abs(coche.giro[1]) < 0.001 y abs(coche.giro[2]) < 0.001 y abs(coche.giro[3]) < 0.001)
 
 # A fondo: acelera hacia delante (−z), cambia de marcha y no se levanta.
 coche.acelerador = 1.0
@@ -65,6 +66,65 @@ coche.acelerador = 0.0
 coche.freno_mano = 1.0
 segundos(coche, m, 0.3)
 comprobar("el freno de mano bloquea las traseras (giro {coche.giro[2]}, patinaje {coche.patina[2]})", coche.giro[2] == 0.0 y coche.patina[2] > 0.5 y coche.giro[0] != 0.0)
+
+# El aire: a fondo en una recta larga, la velocidad deja de subir cuando la resistencia iguala al empuje de las
+# ruedas (muy por debajo del corte del motor, que en quinta llega a 248 km/h).
+m = Rigidos3D()
+m.gravedad = -9.81
+m.caja(0.0, -0.5, 0.0, 9000.0, 0.5, 9000.0, 0.0)
+coche = Vehiculo3D(m, 0.0, 1.0, 0.0, 1200.0)
+coche.cx = 0.6
+c = coche.chasis
+coche.acelerador = 1.0
+segundos(coche, m, 80.0)
+casi = coche.velocidad(m)
+segundos(coche, m, 10.0)
+punta = coche.velocidad(m)
+v = punta / 3.6
+empuje = coche.par_a(coche.rpm) * coche.marchas[coche.marcha] * coche.final / coche.radio
+comprobar("el aire fija la velocidad punta ({punta} km/h a {coche.rpm} rpm; diez segundos antes, {casi})", abs(punta - casi) < 0.5 y punta > 195.0 y punta < 220.0 y coche.rpm < 6500.0)
+comprobar("ahí la resistencia ({coche.aero_resistencia} N) iguala al empuje de las ruedas ({empuje} N)", abs(coche.aero_resistencia - empuje) < 0.03 * empuje)
+comprobar("y es la del viento relativo: ½·ρ·cx·A·v² = {0.5 * 1.225 * 0.6 * 2.1 * v * v} N", abs(coche.aero_resistencia - 0.5 * 1.225 * 0.6 * 2.1 * v * v) < 0.01 * coche.aero_resistencia)
+
+# En el túnel de viento: el coche sujeto y el aire a 30 y a 60 m/s. Con el doble de viento, cuatro veces más fuerza
+# (salvo lo poco que cabecea el coche al apretarse); la carga aprieta los muelles y las ruedas cargan el peso más lo
+# que empuja el aire.
+m = pista()
+coche = Vehiculo3D(m, 0.0, 1.0, 0.0, 1200.0)
+c = coche.chasis
+coche.sujeto = verdadero
+coche.cz_delante = 0.2
+coche.cz_detras = 0.3
+segundos(coche, m, 2.0)
+muelle_sin_viento = coche.compresion[2]
+coche.viento = [0.0, 0.0, 30.0]
+segundos(coche, m, 2.0)
+resistencia_30 = coche.aero_resistencia
+carga_30 = coche.aero_carga
+coche.viento = [0.0, 0.0, 60.0]
+segundos(coche, m, 2.0)
+comprobar("con el doble de viento, cuatro veces más resistencia ({resistencia_30} y {coche.aero_resistencia} N) y carga ({carga_30} y {coche.aero_carga} N)", abs(coche.aero_resistencia / resistencia_30 - 4.0) < 0.001 y abs(coche.aero_carga / carga_30 - 4.0) < 0.001 y abs(resistencia_30 - 0.5 * 1.225 * 0.33 * 2.1 * 900.0) < 0.001)
+sobre_ruedas = coche.carga[0] + coche.carga[1] + coche.carga[2] + coche.carga[3]
+comprobar("la carga aprieta los muelles ({muelle_sin_viento} → {coche.compresion[2]} m) y las ruedas llevan el peso y la carga ({sobre_ruedas} N)", coche.compresion[2] > muelle_sin_viento + 0.02 y abs(sobre_ruedas - 1200.0 * 9.81 - coche.aero_carga) < 30.0 y coche.carga[2] > coche.carga[0])
+comprobar("y sujeto no se mueve del sitio (z {m.pz[c]})", abs(m.pz[c]) < 0.000001 y abs(m.px[c]) < 0.000001)
+# Con el viento de cola, la misma fuerza empuja hacia delante; la carga sigue apretando.
+coche.viento = [0.0, 0.0, -60.0]
+segundos(coche, m, 0.1)
+comprobar("el viento de cola empuja ({coche.aero_resistencia} N) y de lado lo cruza ({coche.aero_lateral} N)", coche.aero_resistencia < -1000.0 y coche.aero_carga > 1000.0 y coche.aero_lateral == 0.0)
+
+# Aparcado de través en una cuesta de 12 grados (un peralte), los neumáticos lo sujetan: no resbala poco a poco.
+m = Rigidos3D()
+m.gravedad = -9.81
+cuesta = m.caja(0.0, -0.5, 0.0, 200.0, 0.5, 200.0, 0.0)
+m.orientar(cuesta, cos(0.10472), 0.0, 0.0, sen(0.10472))
+coche = Vehiculo3D(m, 0.0, 1.0, 0.0, 1200.0)
+c = coche.chasis
+m.orientar(c, cos(0.10472), 0.0, 0.0, sen(0.10472))
+segundos(coche, m, 3.0)
+x_aparcado = m.px[c]
+segundos(coche, m, 10.0)
+comprobar("aparcado en un peralte no resbala (en 10 s se mueve {abs(m.px[c] - x_aparcado)} m; inclinado {derecho(m, c)})", abs(m.px[c] - x_aparcado) < 0.005 y derecho(m, c) < 0.99 y derecho(m, c) > 0.96)
+comprobar("ni se va hacia delante con las ruedas temblando (z {m.pz[c]}; giran a {coche.giro[0]} y {coche.giro[1]} rad/s)", abs(m.pz[c]) < 0.005 y abs(coche.giro[0]) < 0.01 y abs(coche.giro[1]) < 0.01)
 
 # Mismo arranque, mismo resultado, bit a bit.
 func vuelta() -> decimal:

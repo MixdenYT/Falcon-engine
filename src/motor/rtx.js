@@ -137,6 +137,95 @@ export function ordenCamara(cam) {
   return `c ${[e[12], e[13], e[14], ...delante, ...derecha, ...arriba, cam.fov ?? 60].map(R).join(' ')}`;
 }
 
+// ---- Mallas dinámicas: lo que el trazador no sabe leer del proyecto ----
+// Un personaje con huesos y animación, o un modelo con su textura por uv, se le manda al trazador tal como lo dibujaría
+// three.js: la malla, su material y su textura una vez (orden «M», por un archivo) y, en cada fotograma, las matrices de
+// sus huesos (orden «h»); el trazador la deforma en la gráfica (examples/native-rtx/piel.comp). Sin esto, un Personaje3D
+// se trazaba como su cápsula.
+const MAGIA_MALLA = 0x31444d46;   // «FMD1»
+const HUESOS_MAXIMOS = 256;       // los que caben por malla en el trazador (rayos.rau)
+
+/**
+ * Una malla de three.js en el formato de la orden «M»: cabecera (magia, nº de vértices, ancho y alto de la textura y el
+ * material), los triángulos sueltos con 16 números por vértice (posición, normal, cuatro huesos y sus pesos), su uv y la
+ * textura (`imagen`: { ancho, alto, datos RGBA }, o nada). Sin huesos, todo va con el hueso 0 (la matriz de la malla).
+ */
+export function archivoMalla(malla, imagen = null) {
+  const a = malla.geometry.attributes, ind = malla.geometry.index;
+  const n = ind ? ind.count : a.position.count, nv = n - n % 3;
+  const mat = Array.isArray(malla.material) ? malla.material[0] : malla.material;
+  const tw = imagen?.ancho || 0, th = imagen?.alto || 0;
+  const buf = new ArrayBuffer(64 + nv * 72 + tw * th * 4), cab = new DataView(buf);
+  [MAGIA_MALLA, nv, tw, th].forEach((x, i) => cab.setInt32(4 * i, x, true));
+  const c = mat?.color, em = mat?.emissive, ie = mat?.emissiveIntensity ?? 1;
+  // shortcut: sin mapas de rugosidad ni de metal (el trazador solo lee el de color). Con mapa, el factor suele ser 1 y
+  // el mapa lo baja: se toma algo mate y sin metal, que es lo habitual en un personaje.
+  const rugosidad = mat?.roughnessMap ? 0.8 : mat?.roughness ?? 0.8, metal = mat?.metalnessMap ? 0 : mat?.metalness ?? 0;
+  [c?.r ?? 0.8, c?.g ?? 0.8, c?.b ?? 0.8, rugosidad, (em?.r ?? 0) * ie, (em?.g ?? 0) * ie, (em?.b ?? 0) * ie, metal]
+    .forEach((x, i) => cab.setFloat32(16 + 4 * i, x, true));
+  const f = new Float32Array(buf, 64, nv * 16), uv = new Float32Array(buf, 64 + nv * 64, nv * 2);
+  // En el trazador la v = 0 es la primera fila de la textura (como las de glTF, que three.js no voltea).
+  const voltear = !!mat?.map?.flipY, conHuesos = !!(a.skinIndex && a.skinWeight);
+  for (let k = 0; k < nv; k++) {
+    const i = ind ? ind.getX(k) : k, o = 16 * k;
+    f[o] = a.position.getX(i); f[o + 1] = a.position.getY(i); f[o + 2] = a.position.getZ(i);
+    if (a.normal) { f[o + 4] = a.normal.getX(i); f[o + 5] = a.normal.getY(i); f[o + 6] = a.normal.getZ(i); }
+    if (conHuesos) for (let j = 0; j < 4; j++) { f[o + 8 + j] = a.skinIndex.getComponent(i, j); f[o + 12 + j] = a.skinWeight.getComponent(i, j); }
+    else f[o + 12] = 1;
+    if (a.uv) { uv[2 * k] = a.uv.getX(i); uv[2 * k + 1] = voltear ? 1 - a.uv.getY(i) : a.uv.getY(i); }
+  }
+  if (tw * th) new Uint8Array(buf, 64 + nv * 72).set(imagen.datos);
+  return buf;
+}
+
+// a × b (matrices de three.js, por columnas) en `o`.
+function por4(a, b, o) {
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[4 * c + r] = a[r] * b[4 * c] + a[4 + r] * b[4 * c + 1] + a[8 + r] * b[4 * c + 2] + a[12 + r] * b[4 * c + 3];
+  return o;
+}
+const _t1 = new Float64Array(16), _t2 = new Float64Array(16);
+
+/**
+ * Las matrices de los huesos de una malla, de sus vértices al mundo (3 filas de 4 por hueso), en `destino` a partir de
+ * `desde`: hueso × su inversa de reposo × la matriz de enlace de la malla, lo que hace el shader de three.js. Una malla
+ * sin huesos, su matriz. Devuelve cuántos huesos ha puesto.
+ */
+export function huesosMalla(malla, destino, desde = 0) {
+  let n = 0;
+  const poner = (e) => { for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) destino[desde + 12 * n + 4 * r + c] = e[4 * c + r]; n++; };
+  const sk = malla.isSkinnedMesh && malla.skeleton;
+  if (!sk) poner(malla.matrixWorld.elements);
+  else for (let i = 0; i < sk.bones.length; i++) poner(por4(por4(sk.bones[i].matrixWorld.elements, sk.boneInverses[i].elements, _t1), malla.bindMatrix.elements, _t2));
+  return n;
+}
+
+// La textura de color de un material, en RGBA y como mucho de `maximo` píxeles de lado (o nada: sin lienzo, comprimida…).
+function imagenDeMapa(mapa, maximo) {
+  const im = mapa?.image;
+  if (!im?.width || !im.height || typeof document === 'undefined') return null;
+  const k = Math.min(1, maximo / Math.max(im.width, im.height));
+  const w = Math.max(1, Math.round(im.width * k)), h = Math.max(1, Math.round(im.height * k));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  try {
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(im, 0, 0, w, h);
+    return { ancho: w, alto: h, datos: g.getImageData(0, 0, w, h).data };
+  } catch { return null; }
+}
+
+/** El id con el que el trazador conoce un nodo: el del .fscn y, en lo creado con crear(), «~» y el de su copia (como ordenesRTX). */
+function idRTX(numero, n) {
+  const id = String(n.idOrigen ?? numero);
+  let rc = n;
+  while (rc && !rc.raizCopia) rc = rc.padre;
+  return rc ? `${id}~${rc.id}` : id;
+}
+
+/** Los nodos cuyo dibujo manda el juego: los personajes con modelo y las mallas que son un modelo (.glb, .gltf, .malla). */
+const conMallaDinamica = (n) => (n.tipo === 'Personaje3D' && typeof n.props?.modelo === 'string' && !!n.props.modelo)
+  || (n.tipo === 'Malla3D' && /\.(glb|gltf|malla)$/i.test(String(n.props?.malla || '')));
+
 export class EnlaceRTX {
   constructor(d3) {
     this.d3 = d3;
@@ -168,6 +257,13 @@ export class EnlaceRTX {
     this.tamano = [r.ancho, r.alto];
     this.escena = escena;
     this.previo.clear();
+    // Las mallas dinámicas: el trazador acaba de arrancar y no tiene ninguna.
+    this.geometrias = new Map();   // geometría/material de three.js → { clave, lista }
+    this.mallas = new Map();       // uuid de la malla → { geo, id, nodo, previo, ve }
+    this.libres = new Map();       // clave → ids de copias que ya no se usan (para la siguiente)
+    this.nMallas = 0;
+    this.nHuesos = 0;              // fotogramas con huesos mandados (su hueco en el archivo de huesos)
+    this.texeles = 4194304;        // los píxeles de textura que le quedan al trazador (rayos.rau, tex_din_max)
     this.fotograma = null;
     this.pedidos = [];   // cuándo se pidió cada fotograma que aún no ha llegado
     this.activo = true;
@@ -208,6 +304,7 @@ export class EnlaceRTX {
     // En primera persona la cámara va dentro del cuerpo del jugador: no se traza (el arma la pone pintarVistaRTX).
     const c = this.d3.controles, ocultos = c?.primeraPersona && c.jugador ? new Set([c.jugador]) : null;
     const lineas = ordenesRTX(this.d3.escena.nodos, this.previo, ocultos);
+    lineas.push(...this.ordenesMallas(ocultos));
     lineas.push(ordenCamara(cam));
     if (this.ajustes) {
       lineas.push(`a ${this.ajustes.escalado || 'auto'} ${this.ajustes.calidad || 'calidad'}`);
@@ -218,6 +315,81 @@ export class EnlaceRTX {
     lineas.push('f');
     this.puente.enviar(lineas.join('\n'));
     this.pedidos.push(performance.now());
+  }
+
+  /** La geometría de una malla en el trazador (se manda la primera vez; `lista` cuando ya la tiene), o nada si no se puede. */
+  geometriaDe(malla) {
+    const mat = Array.isArray(malla.material) ? malla.material[0] : malla.material;
+    const k = `${malla.geometry.uuid}/${mat?.uuid}`;
+    let g = this.geometrias.get(k);
+    if (g !== undefined) return g;
+    g = null;
+    const n = malla.geometry.index ? malla.geometry.index.count : malla.geometry.attributes.position.count;
+    if (n >= 3 && !(malla.isSkinnedMesh && malla.skeleton.bones.length > HUESOS_MAXIMOS)) {
+      // La textura: de 1024 de lado, o de 512 si al trazador ya no le caben tantas.
+      let imagen = imagenDeMapa(mat?.map, 1024);
+      if (imagen && imagen.ancho * imagen.alto > this.texeles) imagen = imagenDeMapa(mat.map, 512);
+      if (imagen && imagen.ancho * imagen.alto > this.texeles) imagen = null;
+      if (imagen) this.texeles -= imagen.ancho * imagen.alto;
+      g = { clave: `g${this.geometrias.size + 1}`, lista: false };
+      const enlace = this.puente;
+      Promise.resolve(enlace.malla(g.clave, archivoMalla(malla, imagen))).then((bien) => { g.lista = !!bien; }, () => {});
+    }
+    this.geometrias.set(k, g);
+    return g;
+  }
+
+  /** Las órdenes de las mallas dinámicas de este fotograma: las copias nuevas, los huesos que han cambiado y si se ven. */
+  ordenesMallas(ocultos) {
+    const lineas = [];
+    if (!this.puente?.malla || !this.puente.huesos) return lineas;
+    const escena = this.d3.escena, deNodo = new Set(escena.objetos.values()), vistas = new Set();
+    // Los huesos que han cambiado van todos juntos, en binario (hasta 1 MiB: cada «h» dice dónde están los suyos).
+    const huesos = (this._huesos ||= new Float32Array(262144)), base = (this.nHuesos % 4) * 1048576;
+    let usados = 0;
+    for (const [numero, n] of escena.nodos) {
+      const raiz = !n.eliminado && conMallaDinamica(n) && escena.objetos.get(n.id);
+      if (!raiz) continue;
+      const nodo = idRTX(numero, n);
+      // Sus mallas, sin entrar en los objetos de sus nodos hijos (cada nodo lleva lo suyo).
+      const recorrer = (o, ve) => {
+        ve = ve && o.visible;
+        if (o.isMesh && o.geometry?.attributes?.position) {
+          let e = this.mallas.get(o.uuid);
+          if (!e) this.mallas.set(o.uuid, e = { geo: this.geometriaDe(o), id: null, nodo, previo: null, ve: -1 });
+          vistas.add(o.uuid);
+          if (e.geo?.lista) {
+            // Una copia que ya no se usa de esa misma malla, o una nueva.
+            if (!e.id) { e.id = this.libres.get(e.geo.clave)?.pop() || `m${++this.nMallas}`; lineas.push(`i ${e.id} ${e.geo.clave} ${nodo}`); }
+            const nh = o.isSkinnedMesh ? o.skeleton.bones.length : 1;
+            if (usados + 12 * nh <= huesos.length) {
+              huesosMalla(o, huesos, usados);
+              // Solo si han cambiado (una malla quieta no se vuelve a deformar).
+              const ahora = huesos.subarray(usados, usados + 12 * nh);
+              if (!e.previo || ahora.some((x, i) => x !== e.previo[i])) {
+                e.previo = ahora.slice();
+                lineas.push(`h ${e.id} ${nh} ${base + 4 * usados}`);
+                usados += 12 * nh;
+              }
+            }
+            if (+ve !== e.ve) { e.ve = +ve; lineas.push(`v ${e.id} ${e.ve}`); }
+          }
+        }
+        for (const hijo of o.children) if (!deNodo.has(hijo)) recorrer(hijo, ve);
+      };
+      recorrer(raiz, n.visible !== false && !ocultos?.has(n));
+    }
+    if (usados) { this.puente.huesos(base, huesos.slice(0, usados)); this.nHuesos++; }
+    // Las que ya no están (el nodo se ha eliminado): dejan de verse y su copia queda para otra.
+    for (const [uuid, e] of this.mallas) {
+      if (vistas.has(uuid)) continue;
+      this.mallas.delete(uuid);
+      if (!e.id) continue;
+      lineas.push(`v ${e.id} 0`);
+      if (!this.libres.has(e.geo.clave)) this.libres.set(e.geo.clave, []);
+      this.libres.get(e.geo.clave).push(e.id);
+    }
+    return lineas;
   }
 
   recibirFotograma(f) {

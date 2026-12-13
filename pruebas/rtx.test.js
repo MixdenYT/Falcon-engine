@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ordenesRTX, ordenCamara, MODOS_ESCALADO, CALIDADES_ESCALADO, complementosDe, modosEscalado, nivelesDe } from '../src/motor/rtx.js';
+import { ordenesRTX, ordenCamara, MODOS_ESCALADO, CALIDADES_ESCALADO, complementosDe, modosEscalado, nivelesDe, archivoMalla, huesosMalla } from '../src/motor/rtx.js';
 import { createRequire } from 'node:module';
 import { writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { API_MOTOR } from '../src/rau/api-motor.js';
@@ -229,4 +229,30 @@ test('ajustes gráficos de 4 niveles desde Rau: el menú de ajustes de un juego'
   assert.equal(sin.fijarNivel('dlss', 'alto'), 'desactivado');
   // Los proyectos de antes: trazado sí/no y el reescalado, traducidos.
   assert.deepEqual(nivelesDe({ trazado_rayos: true, reescalado: 'fsr' }), { rtx: 'alto', dlss: 'desactivado', fsr: 'alto' });
+});
+
+test('mallas dinámicas: el archivo de una malla y las matrices de sus huesos (lo que lee el trazador)', () => {
+  const attr = (a, n) => ({ count: a.length / n, getX: (i) => a[i * n], getY: (i) => a[i * n + 1], getZ: (i) => a[i * n + 2], getComponent: (i, c) => a[i * n + c] });
+  const malla = {
+    geometry: { index: null, attributes: { position: attr([0, 0, 0, 1, 0, 0, 0, 1, 0], 3), uv: attr([0, 0, 1, 0, 0, 1], 2) } },
+    material: { color: { r: 1, g: 0.5, b: 0.25 }, roughness: 0.4, metalness: 1, metalnessMap: {}, map: { flipY: true } },
+    matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1] },
+  };
+  const buf = archivoMalla(malla, { ancho: 1, alto: 1, datos: new Uint8Array([10, 20, 30, 255]) }), cab = new DataView(buf);
+  // Cabecera de 64 bytes («FMD1», vértices, textura, material), 16 números por vértice, su uv y la textura.
+  assert.equal(buf.byteLength, 64 + 3 * 72 + 4);
+  assert.deepEqual([0, 4, 8, 12].map((o) => cab.getInt32(o, true)), [0x31444d46, 3, 1, 1]);
+  assert.equal(cab.getFloat32(20, true), 0.5);
+  // Con mapa de metal, el factor (que suele ser 1) no vale: sin metal.
+  assert.equal(cab.getFloat32(44, true), 0);
+  const f = new Float32Array(buf, 64, 48), uv = new Float32Array(buf, 64 + 192, 6);
+  assert.deepEqual([f[16], f[17], f[18]], [1, 0, 0]);
+  // Sin huesos: todo el peso en el hueso 0, que es la matriz de la malla (3 filas de 4).
+  assert.deepEqual([f[8], f[12], f[13]], [0, 1, 0]);
+  // La v de una textura volteada (flipY) se da la vuelta: en el trazador la v = 0 es la primera fila.
+  assert.deepEqual([uv[0], uv[1], uv[5]], [0, 1, 0]);
+  assert.deepEqual([...new Uint8Array(buf, 64 + 216)], [10, 20, 30, 255]);
+  const h = new Float32Array(12);
+  assert.equal(huesosMalla(malla, h), 1);
+  assert.deepEqual([...h], [1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7]);
 });

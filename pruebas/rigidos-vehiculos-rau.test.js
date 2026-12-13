@@ -28,4 +28,4 @@ function ejecutar(programa) {
 }
 
 test('rigidos3d.rau: reposo, torres, rebotes, choques, rodadura, sueño y determinismo', { skip: saltar }, () => ejecutar('prueba_rigidos3d.rau'));
-test('vehiculo3d.rau: suspensión, aceleración y marchas, frenada, giro, freno de mano y determinismo', { skip: saltar }, () => ejecutar('prueba_vehiculo3d.rau'));
+test('vehiculo3d.rau: suspensión, aceleración y marchas, frenada, giro, freno de mano, aerodinámica, aparcado en un peralte y determinismo', { skip: saltar }, () => ejecutar('prueba_vehiculo3d.rau'));

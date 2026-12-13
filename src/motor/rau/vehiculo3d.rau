@@ -1,5 +1,5 @@
 # Vehículos de Falcon Engine: un chasis rígido (rigidos3d.rau) sobre ruedas con suspensión, neumáticos que agarran y
-# patinan, motor con marchas y frenos.
+# patinan, motor con marchas, frenos y aerodinámica (el aire frena al coche y lo aprieta contra el suelo).
 #
 # Escrito desde cero en Rau. Sigue el esquema de los simuladores de conducción (se tomó como referencia OpenSLRR, sin
 # usar su código): cada rueda lanza un rayo hacia abajo; si toca, el muelle y el amortiguador empujan al chasis, y el
@@ -29,6 +29,8 @@ estructura Vehiculo3D:
     compresion: lista[decimal]
     en_suelo: lista[booleano]
     patina: lista[decimal]
+    # Lo que cede de lado cada neumático con el coche casi parado (m): es lo que lo sujeta en una cuesta.
+    flexion: lista[decimal]
     radio: decimal
     reposo: decimal          # largo del muelle sin carga
     rigidez: decimal         # N por metro
@@ -51,15 +53,35 @@ estructura Vehiculo3D:
     volante: decimal
     marcha: entero
     rpm: decimal
+    # Lo que aprieta cada rueda contra el suelo (N): el peso que le toca más lo que añade o quita el aire.
+    carga: lista[decimal]
+    # Aerodinámica. El viento es el aire del mundo (m/s); al coche le llega el relativo: el viento menos su velocidad.
+    viento: lista[decimal]
+    densidad_aire: decimal   # kg/m³
+    area_frontal: decimal    # m²
+    cx: decimal              # coeficiente de resistencia con el aire de frente
+    cy: decimal              # y con el aire de lado (sobre la misma área)
+    cz_delante: decimal      # carga aerodinámica sobre cada eje (positivo: aprieta contra el suelo; negativo: levanta)
+    cz_detras: decimal
+    # Lo que hace el aire en este paso (N): cuánto frena, cuánto aprieta y cuánto empuja hacia la derecha.
+    aero_resistencia: decimal
+    aero_carga: decimal
+    aero_lateral: decimal
+    # En la balanza de un túnel de viento: el chasis no avanza ni gira sobre el suelo, pero la suspensión sigue libre.
+    sujeto: booleano
 
     func crear(este, m: Rigidos3D, x: decimal, y_: decimal, z: decimal, masa: decimal):
         este.chasis = m.caja(x, y_, z, 0.85, 0.3, 2.0, masa)
         m.roce[este.chasis] = 0.3
-        # Cuatro ruedas: delanteras (−z) directrices, traseras motrices.
+        este.radio = 0.33
+        este.reposo = 0.35
+        # Cuatro ruedas: delanteras (−z) directrices, traseras motrices. Cuelgan de modo que, con el coche parado (el
+        # muelle cede 12 cm con el peso), el centro del chasis queda a 0,55 m del suelo: con la vía de 1,6 m, bajo
+        # como para que el coche derrape antes de volcar.
         para i en rango(4):
             lado = 2 * (i % 2) - 1
             agregar(este.rx, 0.8 * lado)
-            agregar(este.ry, -0.2)
+            agregar(este.ry, este.reposo - 0.12 + este.radio - 0.55)
             si i < 2:
                 agregar(este.rz, -1.35)
             sino:
@@ -70,8 +92,8 @@ estructura Vehiculo3D:
             agregar(este.compresion, 0.0)
             agregar(este.en_suelo, falso)
             agregar(este.patina, 0.0)
-        este.radio = 0.33
-        este.reposo = 0.35
+            agregar(este.flexion, 0.0)
+            agregar(este.carga, 0.0)
         # Muelles que sostienen el coche con un tercio de su recorrido, y amortiguación algo por debajo de la crítica.
         este.rigidez = masa * 9.81 / 4 / 0.12
         este.amortiguacion = 1.4 * raiz(este.rigidez * masa / 4)
@@ -87,6 +109,14 @@ estructura Vehiculo3D:
         este.par_freno = 2400.0
         este.giro_maximo = 0.55
         este.rpm = 900.0
+        # Un turismo: frena bastante con el aire y casi no se aprieta contra el suelo.
+        este.viento = [0.0, 0.0, 0.0]
+        este.densidad_aire = 1.225
+        este.area_frontal = 2.1
+        este.cx = 0.33
+        este.cy = 0.9
+        este.cz_delante = 0.04
+        este.cz_detras = 0.06
 
     # El par del motor a ese régimen: sube hasta su pico y cae hacia el corte.
     func par_a(este, rpm: decimal) -> decimal:
@@ -95,7 +125,40 @@ estructura Vehiculo3D:
         x = (rpm - este.rpm_pico) / este.rpm_pico
         devolver este.par_motor * maximo(0.25, 1.0 - 0.6 * x * x)
 
-    # Las fuerzas de las ruedas sobre el chasis en un paso de `dt` segundos.
+    # Los empujones del aire sobre el chasis en un paso de `dt` segundos (de seis en seis: empujón y dónde se da).
+    # Cada fuerza es ½ · densidad · coeficiente · área · v², con v el viento relativo en esa dirección del coche:
+    #  - la resistencia sigue al aire que recorre el coche a lo largo, y la lateral al que lo cruza, en su centro;
+    #  - la carga aprieta cada eje hacia el suelo del coche con el aire que lo recorre a lo largo.
+    # shortcut: coeficientes fijos (no cambian con la altura ni con el cabeceo) y el aire en vertical no cuenta.
+    func aerodinamica(este, m: Rigidos3D, dt: decimal) -> lista[decimal]:
+        c = este.chasis
+        k = 9 * c
+        r = m.r
+        ax = este.viento[0] - m.vx[c]
+        ay = este.viento[1] - m.vy[c]
+        az = este.viento[2] - m.vz[c]
+        # El viento relativo hacia la derecha del coche y hacia delante (de frente llega hacia atrás: negativo).
+        lado = ax * r[k] + ay * r[k + 3] + az * r[k + 6]
+        delante = -(ax * r[k + 2] + ay * r[k + 5] + az * r[k + 8])
+        q = 0.5 * este.densidad_aire * este.area_frontal
+        f_delante = q * este.cx * delante * abs(delante)
+        f_lado = q * este.cy * lado * abs(lado)
+        este.aero_resistencia = -f_delante
+        este.aero_lateral = f_lado
+        este.aero_carga = q * (este.cz_delante + este.cz_detras) * delante * delante
+        empujones = [(r[k] * f_lado - r[k + 2] * f_delante) * dt, (r[k + 3] * f_lado - r[k + 5] * f_delante) * dt, (r[k + 6] * f_lado - r[k + 8] * f_delante) * dt, m.px[c], m.py[c], m.pz[c]]
+        # La carga de cada eje, hacia abajo del coche, en el centro del eje (la primera rueda es de delante y la última de atrás).
+        para eje en rango(2):
+            f = -q * este.cz_delante * delante * delante
+            z = este.rz[0]
+            si eje == 1:
+                f = -q * este.cz_detras * delante * delante
+                z = este.rz[largo(este.rz) - 1]
+            para valor en [r[k + 1] * f * dt, r[k + 4] * f * dt, r[k + 7] * f * dt, m.px[c] + r[k + 2] * z, m.py[c] + r[k + 5] * z, m.pz[c] + r[k + 8] * z]:
+                agregar(empujones, valor)
+        devolver empujones
+
+    # Las fuerzas del aire y de las ruedas sobre el chasis en un paso de `dt` segundos.
     func fuerzas(este, m: Rigidos3D, dt: decimal):
         c = este.chasis
         m.dormido[c] = falso
@@ -123,9 +186,9 @@ estructura Vehiculo3D:
             este.marcha -= 1
         relacion = este.marchas[este.marcha] * este.final
         par_rueda = este.acelerador * este.par_a(este.rpm) * relacion / maximo(1, motrices)
-        # Los empujones de todas las ruedas se calculan con el coche como está y se dan juntos al final: si cada
-        # una viera el efecto de la anterior, el coche se iría de lado poco a poco.
-        empujones: lista[decimal] = []
+        # Los empujones del aire y de todas las ruedas se calculan con el coche como está y se dan juntos al final:
+        # si cada rueda viera el efecto de la anterior, el coche se iría de lado poco a poco.
+        empujones = este.aerodinamica(m, dt)
         para i en rango(largo(este.giro)):
             # Dónde cuelga la rueda y hacia dónde apunta su muelle (hacia abajo del coche).
             px = m.px[c] + dx[0] * este.rx[i] + ar[0] * este.ry[i] - de[0] * este.rz[i]
@@ -141,6 +204,8 @@ estructura Vehiculo3D:
                 # En el aire: la rueda solo siente el motor y el freno.
                 este.compresion[i] = 0.0
                 este.patina[i] = 0.0
+                este.flexion[i] = 0.0
+                este.carga[i] = 0.0
                 par = 0.0
                 si este.motriz[i]:
                     par = par_rueda
@@ -151,6 +216,7 @@ estructura Vehiculo3D:
             x = largo_total - t
             carga = maximo(0.0, este.rigidez * x + este.amortiguacion * (x - este.compresion[i]) / dt)
             este.compresion[i] = x
+            este.carga[i] = carga
             # El punto de apoyo y su velocidad.
             sx = px - ar[0] * t
             sy = py - ar[1] * t
@@ -183,10 +249,25 @@ estructura Vehiculo3D:
             tope = este.agarre * carga
             patinaje = (este.giro[i] * este.radio - v_largo) / maximo(abs(v_largo), 2.0)
             f_largo = tope * maximo(-1.0, minimo(1.0, patinaje * este.rigidez_largo))
+            # El suelo, como mucho, deja la rueda rodando sin patinar en este paso (más lo que le pidan el motor y el
+            # freno). Sin este tope, con el coche casi parado la rueda se pasaría de largo en cada paso: temblaría
+            # y, en una cuesta, se llevaría el coche poco a poco.
+            propio = frena
+            si este.motriz[i]:
+                propio += abs(par_rueda)
+            tope_largo = este.inercia_rueda * abs(este.giro[i] * este.radio - v_largo) / (este.radio * este.radio * dt) + propio / este.radio
+            f_largo = maximo(-tope_largo, minimo(tope_largo, f_largo))
             angulo = atan2(v_lado, abs(v_largo) + 1.0)
             f_lado = -tope * maximo(-1.0, minimo(1.0, angulo * este.rigidez_lado))
             # Casi parado, de lado solo se frena lo que se mueve (si no, el coche temblaría).
             f_lado = maximo(-abs(v_lado) * masa / 4 / dt, minimo(abs(v_lado) * masa / 4 / dt, f_lado))
+            # Y sin rodar, la goma además sujeta como un muelle corto: cede hasta 2 cm, donde ya da todo su agarre.
+            # Sin esto, un coche aparcado de través en un peralte resbalaría poco a poco.
+            si abs(v_largo) < 1.0:
+                este.flexion[i] = maximo(-0.02, minimo(0.02, este.flexion[i] + v_lado * dt))
+            sino:
+                este.flexion[i] = 0.0
+            f_lado -= tope * este.flexion[i] / 0.02
             # Entre las dos no pueden pasar de lo que aprieta la rueda: si se pide más, patina.
             total = raiz(f_largo * f_largo + f_lado * f_lado)
             si total > tope y total > 0.0:
@@ -202,6 +283,10 @@ estructura Vehiculo3D:
             este.girar_rueda(i, par, frena, dt)
         para e en rango(largo(empujones) // 6):
             m.empujar(c, empujones[6 * e], empujones[6 * e + 1], empujones[6 * e + 2], empujones[6 * e + 3], empujones[6 * e + 4], empujones[6 * e + 5])
+        si este.sujeto:
+            m.vx[c] = 0.0
+            m.vz[c] = 0.0
+            m.wy[c] = 0.0
 
     func girar_rueda(este, i: entero, par: decimal, frena: decimal, dt: decimal):
         w = este.giro[i] + par / este.inercia_rueda * dt

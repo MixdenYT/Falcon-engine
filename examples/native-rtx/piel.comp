@@ -1,0 +1,32 @@
+#version 460
+// La «piel»: deforma en la gráfica una malla que manda el juego (un personaje con huesos, un modelo con su textura…) y la
+// deja donde la leen la estructura de aceleración y rayos.comp. El juego manda la malla una vez (orden «M» del enlace)
+// y, en cada fotograma, las matrices de sus huesos ya en el mundo (orden «h»): así se ve lo mismo que dibujaría three.js,
+// con sus animaciones. Cada enlace llega recortado a lo de esta malla (desde 0), sin constantes.
+layout(local_size_x = 64) in;
+// Por vértice, cuatro vec4: posición, normal, los cuatro huesos y sus pesos.
+layout(binding = 0) readonly buffer Fuente { vec4 f[]; };
+// Por hueso, tres filas de su matriz (del espacio de la malla al mundo).
+layout(binding = 1) readonly buffer Huesos { vec4 h[]; };
+// Donde queda la malla deformada: tres números por vértice (los triángulos, sin índices).
+layout(binding = 2) buffer Posiciones { float pos[]; };
+// Ocho números por vértice: dónde estaba en el fotograma anterior (para los vectores de movimiento), su uv (lo pone
+// rayos.rau al crearla) y su normal.
+layout(binding = 3) buffer Extra { float ex[]; };
+
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= f.length() / 4) return;
+    vec4 p = vec4(f[4 * i].xyz, 1.0), n = vec4(f[4 * i + 1].xyz, 0.0), j = f[4 * i + 2], w = f[4 * i + 3];
+    vec3 P = vec3(0.0), N = vec3(0.0);
+    for (int k = 0; k < 4; k++) {
+        if (w[k] <= 0.0) continue;
+        int b = 3 * int(j[k] + 0.5);
+        P += w[k] * vec3(dot(h[b], p), dot(h[b + 1], p), dot(h[b + 2], p));
+        N += w[k] * vec3(dot(h[b], n), dot(h[b + 1], n), dot(h[b + 2], n));
+    }
+    for (int k = 0; k < 3; k++) ex[8 * i + k] = pos[3 * i + k];
+    pos[3 * i] = P.x; pos[3 * i + 1] = P.y; pos[3 * i + 2] = P.z;
+    N = dot(N, N) > 1e-20 ? normalize(N) : vec3(0.0);
+    ex[8 * i + 5] = N.x; ex[8 * i + 6] = N.y; ex[8 * i + 7] = N.z;
+}

@@ -51,7 +51,8 @@ function registrarRTX({ ipcMain, raiz, proyectoDe, datos }) {
     setTimeout(() => {
       try { t.p.kill(); } catch {}
       try { if (t.fd >= 0) fs.closeSync(t.fd); } catch {}
-      fs.rm(t.archivo, { force: true }, () => {});
+      try { if (t.huesos >= 0) fs.closeSync(t.huesos); } catch {}
+      for (const r of [t.archivo, ...t.mallas]) fs.rm(r, { force: true }, () => {});
     }, 1500);
   };
   ipcMain.handle('rtx:disponible', (e) => !!proyectoDe(e) && !!ejecutable(raiz));
@@ -74,7 +75,9 @@ function registrarRTX({ ipcMain, raiz, proyectoDe, datos }) {
     depurar?.(lanzar);
     try { p = spawn(lanzar, [proyecto, escena, '--enlace', `--tamano=${ancho}x${alto}`, '--fotogramas=' + archivo], { cwd: path.dirname(lanzar), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (err) { return { ok: false, motivo: String(err.message || err) }; }
-    const t = { p, archivo, fd: -1 };
+    const t = { p, archivo, fd: -1, mallas: [], huesos: -1 };
+    // Los huesos de las mallas dinámicas van en binario por un archivo (orden «H»): el trazador los lee tal cual.
+    try { t.huesos = fs.openSync(archivo + '.huesos', 'w+'); t.mallas.push(archivo + '.huesos'); p.stdin.write(`H ${archivo}.huesos\n`); } catch {}
     trazadores.set(id, t);
     const avisar = (m) => { if (!wc.isDestroyed()) wc.send('rtx:de', m); };
     let resto = '', registro = '';
@@ -110,7 +113,9 @@ function registrarRTX({ ipcMain, raiz, proyectoDe, datos }) {
       if (trazadores.get(id) !== t) return;
       trazadores.delete(id);
       try { if (t.fd >= 0) fs.closeSync(t.fd); } catch {}
-      fs.rm(archivo, { force: true }, () => {});
+      try { if (t.huesos >= 0) fs.closeSync(t.huesos); } catch {}
+      t.huesos = -1;
+      for (const r of [archivo, ...t.mallas]) fs.rm(r, { force: true }, () => {});
       avisar({ cerrado: true, codigo, registro: registro.trim().split('\n').slice(-4).join(' · ') });
     });
     wc.once('destroyed', () => parar(id));
@@ -120,6 +125,25 @@ function registrarRTX({ ipcMain, raiz, proyectoDe, datos }) {
   ipcMain.on('rtx:a', (e, texto) => {
     const t = trazadores.get(e.sender.id);
     if (t && typeof texto === 'string' && texto.length < 1e6) t.p.stdin.write(texto.endsWith('\n') ? texto : texto + '\n');
+  });
+  // Una malla dinámica (un personaje con huesos, un modelo con su textura; src/motor/rtx.js, archivoMalla): va a un
+  // archivo temporal y el trazador la lee con la orden «M». Solo al trazador de esa misma página.
+  ipcMain.handle('rtx:malla', (e, clave, datos) => {
+    const t = trazadores.get(e.sender.id);
+    const bytes = datos instanceof ArrayBuffer ? Buffer.from(datos) : ArrayBuffer.isView(datos) ? Buffer.from(datos.buffer, datos.byteOffset, datos.byteLength) : null;
+    if (!t || !/^g\d+$/.test(String(clave)) || !bytes || bytes.length < 64 || bytes.length > 96 * 1024 * 1024) return false;
+    const ruta = `${t.archivo}.${clave}.malla`;
+    try { fs.writeFileSync(ruta, bytes); } catch { return false; }
+    t.mallas.push(ruta);
+    t.p.stdin.write(`M ${clave} ${ruta}\n`);
+    return true;
+  });
+  // Los huesos de un fotograma (números de 32 bits), al archivo de huesos a partir de `desde` (cuatro huecos de 1 MiB
+  // que se alternan: hay hasta dos fotogramas en camino). Las órdenes «h» que los nombran llegan después por rtx:a.
+  ipcMain.on('rtx:huesos', (e, desde, datos) => {
+    const t = trazadores.get(e.sender.id);
+    if (!t || t.huesos < 0 || !ArrayBuffer.isView(datos) || !Number.isInteger(desde) || desde < 0 || desde + datos.byteLength > 4 * 1048576) return;
+    try { fs.writeSync(t.huesos, Buffer.from(datos.buffer, datos.byteOffset, datos.byteLength), 0, datos.byteLength, desde); } catch {}
   });
   ipcMain.on('rtx:parar', (e) => parar(e.sender.id));
 }

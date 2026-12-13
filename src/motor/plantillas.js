@@ -7,6 +7,7 @@ import * as gen from './generadores.js';
 import { plantillaAcademia } from './academia.js';
 import { plantillaShooter } from './shooters.js';
 import { plantillaCQB } from './cqb.js';
+import { plantillaCircuito } from './circuito.js';
 
 export const PLANTILLAS = [
   { id: 'vacio2d', nombre: 'Juego 2D', tipo: '2D', descripcion: 'Sprites, mosaicos y física 2D', icono: 'imagen', basica: true },
@@ -18,6 +19,7 @@ export const PLANTILLAS = [
   { id: 'topdown', nombre: 'Aventura top-down', tipo: '2D', descripcion: 'Vista desde arriba: recoge gemas y huye de las babosas.', icono: 'estrella', etiqueta: 'Rau' },
   { id: 'puzzle', nombre: 'Puzle de cajas', tipo: '2D', descripcion: 'Empuja las cajas hasta las marcas, casilla a casilla.', icono: 'plantillas', etiqueta: 'Rau' },
   { id: 'recolector', nombre: 'Recolector 3D', tipo: '3D', descripcion: 'Recoge las cinco monedas antes de nada. Pequeño, en Rau y listo para exportar como .exe nativo.', icono: 'moneda', etiqueta: 'Rau · 100 % nativo' },
+  { id: 'circuito', nombre: 'Circuito y túnel de viento', tipo: '3D', descripcion: 'Conduce un coche con física de verdad por un óvalo peraltado y mide su aerodinámica en un túnel de viento.', icono: 'cubo', etiqueta: 'Física de coches' },
   { id: 'mazmorra', nombre: 'Mazmorra 3D', tipo: '3D', descripcion: 'Explora en tercera persona con antorchas y un cofre.', icono: 'cubo', etiqueta: 'Blueprints' },
   { id: 'pruebas_luz', nombre: 'Pruebas de iluminación', tipo: '3D', descripcion: 'Mapa para probar Lumbre: rebotes de color, ventana, espejos, neón, sombras y día/noche.', icono: 'sol', etiqueta: 'Lumbre' },
   { id: 'curso', nombre: 'Mi primer juego', tipo: '2D', descripcion: 'El proyecto del curso guiado, en modo Sencillo.', icono: 'libro', etiqueta: 'Curso' },
@@ -980,6 +982,7 @@ const CONSTRUCTORES = {
   academia_blueprints: plantillaAcademia,
   shooter_tercera: (nombre) => plantillaShooter(nombre, 'tercera_persona'),
   shooter_primera: plantillaCQB,
+  circuito: plantillaCircuito,
   vacio2d: plantillaVacio2D, vacio3d: plantillaVacio3D, plataformas: plantillaPlataformas,
   topdown: plantillaTopdown, puzzle: plantillaPuzzle, mazmorra: plantillaMazmorra, recolector: plantillaRecolector, pruebas_luz: plantillaPruebasLuz, curso: plantillaCurso,
 };

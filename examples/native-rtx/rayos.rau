@@ -154,6 +154,8 @@ const ETAPA_COMPUTO = 32
 
 global cerrada = falso
 global fallos = 0
+# Mientras vale, crear_bufer_vk reserva en la memoria de la gráfica sin verla desde el programa (construir_ea).
+global solo_grafica = falso
 
 func ventana_proc(ventana: entero, mensaje: entero, w: entero, l: entero) -> entero:
     m = mensaje % 4294967296
@@ -210,6 +212,23 @@ func tipo_de_memoria(fisico: entero, admitidos: entero, visible: booleano) -> en
         imprimir("Vulkan: no hay memoria del tipo pedido")
     devolver tipo
 
+# Un tipo de memoria de la gráfica que además se vea desde el programa (DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT) de
+# los admitidos, o -1. Lo que la gráfica lee en cada fotograma (vértices, texturas, piezas) va ahí si cabe: en la memoria
+# visible de siempre (la del sistema) lo lee por el bus, mucho más despacio.
+func tipo_en_grafica(fisico: entero, admitidos: entero) -> entero:
+    mem = bufer(520)
+    vkGetPhysicalDeviceMemoryProperties(fisico, direccion(mem, 0))
+    bits = admitidos % 4294967296
+    tipo = -1
+    bit = 1
+    para i en rango(leer_i32(mem, 0)):
+        props = leer_i32(mem, 4 + 8 * i)
+        si tipo < 0 y bits // bit % 2 == 1 y props % 2 == 1 y props // 2 % 2 == 1 y props // 4 % 2 == 1:
+            tipo = i
+        bit = bit * 2
+    soltar_bufer(mem)
+    devolver tipo
+
 # Un tipo de memoria visible, coherente y con caché (HOST_VISIBLE | HOST_COHERENT | HOST_CACHED) de los admitidos, o -1.
 func tipo_cacheado(fisico: entero, admitidos: entero) -> entero:
     mem = bufer(520)
@@ -245,7 +264,15 @@ func crear_bufer_vk(dispositivo: entero, fisico: entero, n: entero, uso: entero)
     manejador = leer_i64(s, 0)
     req = bufer(24)
     vkGetBufferMemoryRequirements(dispositivo, manejador, direccion(req, 0))
-    tipo = tipo_de_memoria(fisico, leer_i32(req, 16), verdadero)
+    # Solo de la gráfica (solo_grafica: las estructuras de aceleración y su borrador, que el programa no toca): su memoria,
+    # sin verla desde aquí. Lo demás, visible: en la de la gráfica si la hay (y si no cabe, en la del sistema).
+    tipo = tipo_de_memoria(fisico, leer_i32(req, 16), no solo_grafica)
+    respaldo = -1
+    si no solo_grafica y uso != USO_DESTINO:
+        en_grafica = tipo_en_grafica(fisico, leer_i32(req, 16))
+        si en_grafica >= 0:
+            respaldo = tipo
+            tipo = en_grafica
     si uso == USO_DESTINO:
         # Lo que el programa lee de la GPU (capturas y los fotogramas del enlace): mejor en memoria con caché, que la
         # CPU lee unas veinte veces más deprisa que la de sin caché.
@@ -263,11 +290,18 @@ func crear_bufer_vk(dispositivo: entero, fisico: entero, n: entero, uso: entero)
         poner_i32(opciones, 0, 1000060000)
         poner_i32(opciones, 16, 2)
         poner_i64(reserva, 8, direccion(opciones, 0))
-    bien(vkAllocateMemory(dispositivo, direccion(reserva, 0), 0, direccion(s, 0)), "vkAllocateMemory")
+    reservada = vkAllocateMemory(dispositivo, direccion(reserva, 0), 0, direccion(s, 0))
+    si reservada != 0 y respaldo >= 0:
+        # No cabe en la memoria de la gráfica que se ve desde el programa (sin «Resizable BAR» son 256 MB): a la del sistema.
+        poner_i32(reserva, 24, respaldo)
+        reservada = vkAllocateMemory(dispositivo, direccion(reserva, 0), 0, direccion(s, 0))
+    bien(reservada, "vkAllocateMemory")
     memoria = leer_i64(s, 0)
     bien(vkBindBufferMemory(dispositivo, manejador, memoria, 0), "vkBindBufferMemory")
-    bien(vkMapMemory(dispositivo, memoria, 0, n, 0, direccion(s, 0)), "vkMapMemory")
-    datos = Bufer(leer_i64(s, 0), n)
+    datos = Bufer(0, 0)
+    si no solo_grafica:
+        bien(vkMapMemory(dispositivo, memoria, 0, n, 0, direccion(s, 0)), "vkMapMemory")
+        datos = Bufer(leer_i64(s, 0), n)
     en_gpu = 0
     si con_direccion:
         # VkBufferDeviceAddressInfo
@@ -332,8 +366,10 @@ func construir_ea(g: Gpu, geometria: Bufer, tipo: entero, primitivas: entero) ->
     tam = bufer(40)
     poner_i32(tam, 0, 1000150020)
     vk_tamanos(funcion_vk(g, "vkGetAccelerationStructureBuildSizesKHR"), g.dispositivo, 1, direccion(info, 0), direccion(cuantas, 0), direccion(tam, 0))
+    solo_grafica = verdadero
     almacen = crear_bufer_vk(g.dispositivo, g.fisico, leer_i64(tam, 16), USO_ALMACEN_EA + USO_DIRECCION)
     borrador = crear_bufer_vk(g.dispositivo, g.fisico, leer_i64(tam, 32) + 256, USO_ALMACEN + USO_DIRECCION)
+    solo_grafica = falso
     # VkAccelerationStructureCreateInfoKHR
     crear = bufer(64)
     poner_i32(crear, 0, 1000150017)
@@ -776,6 +812,42 @@ func escribir_fsr3(dispositivo: entero, conjunto: entero, enlaces: lista[texto],
             poner_i64(esc, 64 * i + 40, direccion(infos, 24 * i))
     vkUpdateDescriptorSets(dispositivo, n, direccion(esc, 0), 0, 0)
 
+# Lee `n` bytes de un archivo abierto a esa dirección de memoria.
+func leer_todo(archivo: entero, destino: entero, n: entero) -> booleano:
+    leidos = bufer(8)
+    hecho = 0
+    mientras hecho < n:
+        si no ReadFile(archivo, destino + hecho, n - hecho, direccion(leidos, 0), 0) o leer_i32(leidos, 0) == 0:
+            devolver falso
+        hecho += leer_i32(leidos, 0)
+    devolver verdadero
+
+# El conjunto de descriptores de una malla dinámica para piel.comp: sus cuatro búferes, cada uno recortado a lo suyo.
+func conjunto_piel(dispositivo: entero, reserva: entero, disposicion_c: entero, bufers: lista[entero], desde: lista[entero], cuanto: lista[entero]) -> entero:
+    s = bufer(8)
+    pide = bufer(48)
+    poner_i32(pide, 0, 34)
+    poner_i64(pide, 16, reserva)
+    poner_i32(pide, 24, 1)
+    poner_i64(pide, 32, direccion(pide, 40))
+    poner_i64(pide, 40, disposicion_c)
+    bien(vkAllocateDescriptorSets(dispositivo, direccion(pide, 0), direccion(s, 0)), "vkAllocateDescriptorSets (piel)")
+    conjunto = leer_i64(s, 0)
+    esc = bufer(64 * 4)
+    infos = bufer(24 * 4)
+    para i en rango(4):
+        poner_i64(infos, 24 * i, bufers[i])
+        poner_i64(infos, 24 * i + 8, desde[i])
+        poner_i64(infos, 24 * i + 16, cuanto[i])
+        poner_i32(esc, 64 * i, 35)
+        poner_i64(esc, 64 * i + 16, conjunto)
+        poner_i32(esc, 64 * i + 24, i)
+        poner_i32(esc, 64 * i + 32, 1)
+        poner_i32(esc, 64 * i + 36, DESC_ALMACEN)
+        poner_i64(esc, 64 * i + 48, direccion(infos, 24 * i))
+    vkUpdateDescriptorSets(dispositivo, 4, direccion(esc, 0), 0, 0)
+    devolver conjunto
+
 # Barrera de una imagen con todos sus niveles: de nada a GENERAL.
 func barrera_todos(g: Gpu, imagen: entero):
     b = bufer(72)
@@ -1012,6 +1084,7 @@ maximizar_t = -1.0
 clic_x: lista[decimal] = []
 clic_y: lista[decimal] = []
 clic_t: lista[decimal] = []
+clic_hecho: lista[booleano] = []
 tamano_opcion = ""
 pantalla_completa = falso
 enlace = falso
@@ -1041,6 +1114,7 @@ para a en argumentos_del_programa():
         agregar(clic_x, decimal(xy[0]))
         agregar(clic_y, decimal(xy[1]))
         agregar(clic_t, decimal(trozos_clic[1]))
+        agregar(clic_hecho, falso)
     sino si partes[0] == "--maximizar" y largo(partes) > 1:
         # Para pruebas: maximiza la ventana a esa hora (la cadena de intercambio se tiene que rehacer).
         maximizar_t = decimal(partes[1])
@@ -1407,7 +1481,16 @@ para f en rango(n_formas):
     agregar(mallas, malla_de_forma(e, f))
     agregar(primero, total)
     total += largo(mallas[f]) // 3
-vertices = crear_bufer_vk(dispositivo, fisico, 12 * total, USO_ENTRADA_EA + USO_DIRECCION + USO_ALMACEN)
+# Con el enlace, sitio detrás para las mallas dinámicas (las que manda el juego: personajes con huesos y animación,
+# modelos con su textura; piel.comp): sus triángulos deformados (3 números por vértice, lo que lee su estructura de
+# aceleración) y después 8 más por vértice (dónde estaba, uv y normal). Todo en múltiplos de 64 vértices, para que cada
+# malla pueda ir recortada en su descriptor.
+# shortcut: 450 048 vértices (150 000 triángulos) a la vez; lo que no quepa no se dibuja (se avisa). Subirlo si hace falta.
+din_max = 0
+si enlace:
+    din_max = 450048
+total = (total + 63) // 64 * 64
+vertices = crear_bufer_vk(dispositivo, fisico, 12 * total + 44 * din_max + 256, USO_ENTRADA_EA + USO_DIRECCION + USO_ALMACEN)
 para f en rango(n_formas):
     para i en rango(largo(mallas[f])):
         poner_f32(vertices.datos, 12 * primero[f] + 4 * i, mallas[f][i])
@@ -1452,7 +1535,11 @@ para ruta_tex en e.texturas:
     agregar(tex_ancho, im.ancho)
     agregar(tex_alto, im.alto)
     total_texeles += im.ancho * im.alto
-texeles = crear_bufer_vk(dispositivo, fisico, 4 * maximo(total_texeles, 1), USO_ALMACEN)
+# Y sitio para las texturas de las mallas dinámicas (shortcut: 4 millones de píxeles, cuatro de 1024 × 1024).
+tex_din_max = 0
+si enlace:
+    tex_din_max = 4194304
+texeles = crear_bufer_vk(dispositivo, fisico, 4 * maximo(total_texeles + tex_din_max, 1), USO_ALMACEN)
 para t_i en rango(largo(imagenes)):
     para k en rango(tex_ancho[t_i] * tex_alto[t_i]):
         poner_i32(texeles.datos, 4 * (tex_inicio[t_i] + k), leer_i32(imagenes[t_i].pixeles, 4 * k))
@@ -2075,7 +2162,8 @@ muestreadores_f3 = [muestreador_de(dispositivo, 0), muestreador_de(dispositivo, 
 f3_cb = crear_bufer_vk(dispositivo, fisico, 256, 16)
 f3_cb_spd = crear_bufer_vk(dispositivo, fisico, 64, 16)
 f3_cb_rcas = crear_bufer_vk(dispositivo, fisico, 64, 16)
-rcas_fsr3(f3_cb_rcas.datos, 0.8)
+# Nitidez 0,6 (el SDK propone 0,8): con el trazado, más afilado resalta el grano de la luz que aún se está acumulando.
+rcas_fsr3(f3_cb_rcas.datos, 0.6)
 bufers_f3: diccionario[texto, entero] = {}
 bufers_f3["cbFSR3Upscaler"] = f3_cb.manejador
 bufers_f3["cbSPD"] = f3_cb_spd.manejador
@@ -2284,6 +2372,56 @@ empezar = bufer(32)
 poner_i32(empezar, 0, 42)
 poner_i32(empezar, 16, 1)
 
+# ---------- Las mallas dinámicas (--enlace) ----------
+# Lo que el trazador no sabe leer del proyecto (un personaje con huesos y animación, un modelo con su textura por uv) lo
+# manda el juego, tal como lo dibujaría three.js (src/motor/rtx.js, ordenesMallas):
+#   «M clave ruta»: una malla (archivo: cabecera de 64 bytes con «FMD1», nº de vértices, ancho y alto de la textura y su
+#     material; por vértice 16 números (posición, normal, 4 huesos y 4 pesos); por vértice su uv; y la textura RGBA);
+#   «i id clave nodo»: una copia de esa malla en la escena (en lugar de lo que se trazaba de ese nodo: la cápsula);
+#   «H ruta»: el archivo donde el juego deja los huesos; «h id n desde»: las matrices de sus n huesos (3 filas de 4, de
+#     la malla al mundo, en números de 32 bits) están en ese archivo a partir del byte `desde`; «v id 1|0»: si se ve.
+# Cada fotograma, piel.comp deforma las que han cambiado y se rehace su estructura de aceleración.
+# shortcut: 300 032 vértices entre todas las mallas distintas, 64 copias y 256 huesos por copia.
+fuente_max = 64
+si enlace:
+    fuente_max = 300032
+fuente = crear_bufer_vk(dispositivo, fisico, 64 * fuente_max, USO_ALMACEN)
+huesos = crear_bufer_vk(dispositivo, fisico, 12288 * 64, USO_ALMACEN)
+disp_piel = disposicion_fsr3(dispositivo, ["0:7:fuente", "1:7:huesos", "2:7:posiciones", "3:7:extra"])
+tuberia_piel = tuberia_de(dispositivo, fsr_spv.piel(), disp_piel[1])
+tam_rp = bufer(8)
+poner_i32(tam_rp, 0, DESC_ALMACEN)
+poner_i32(tam_rp, 4, 4 * 64)
+crear_rp = bufer(40)
+poner_i32(crear_rp, 0, 33)
+poner_i32(crear_rp, 20, 64)
+poner_i32(crear_rp, 24, 1)
+poner_i64(crear_rp, 32, direccion(tam_rp, 0))
+bien(vkCreateDescriptorPool(dispositivo, direccion(crear_rp, 0), 0, direccion(s, 0)), "vkCreateDescriptorPool (piel)")
+reserva_piel = leer_i64(s, 0)
+conj_piel = bufer(8)
+geo_por_clave: diccionario[texto, entero] = {}
+geo_inicio: lista[entero] = []
+geo_n: lista[entero] = []
+geo_uv: lista[Bufer] = []
+geo_tex: lista[lista[entero]] = []
+geo_fila: lista[lista[decimal]] = []
+fuente_usados = 0
+tex_din_usados = 0
+inst_por_id: diccionario[texto, entero] = {}
+inst_pieza: lista[entero] = []
+inst_n: lista[entero] = []
+inst_conjunto: lista[entero] = []
+inst_ea: lista[Ea] = []
+# 0: como estaba · 1: han cambiado sus huesos · 2: lo mismo y es la primera vez.
+inst_sucia: lista[entero] = []
+din_usados = 0
+# El archivo de los huesos (orden «H») y dónde leer en él (OVERLAPPED).
+huesos_f = 0
+solapado_h = bufer(32)
+# Los nodos cuyas piezas ya no se trazan porque los dibuja una malla dinámica (por su id).
+reemplazados: diccionario[texto, booleano] = {}
+
 # La cámara: empieza donde la de la escena. Mira hacia su −Z.
 ojo = [e.camara[3], e.camara[7], e.camara[11]]
 giro = atan2(-e.camara[2], e.camara[10])
@@ -2354,6 +2492,7 @@ mientras enlace y no cerrada y fallos == 0:
         DispatchMessageW(direccion(w, 512))
     # Las órdenes hasta «f» (un fotograma) o «q» (se acaba). Sin entrada (el juego se ha cerrado) también se acaba.
     pide = falso
+    cambia_tlas = falso
     mientras no pide y no cerrada:
         si indice_e >= largo(lineas_e):
             si no ReadFile(entrada_h, direccion(lectura, 0), 65536, direccion(leidos, 0), 0) o leer_i32(leidos, 0) == 0:
@@ -2387,6 +2526,127 @@ mientras enlace y no cerrada y fallos == 0:
             h_e = por_id[p_e[1]]
             logica.transformacion(h_e, decimal(p_e[2]), decimal(p_e[3]), decimal(p_e[4]), decimal(p_e[5]), decimal(p_e[6]), decimal(p_e[7]), decimal(p_e[8]), decimal(p_e[9]), decimal(p_e[10]))
             logica.cambio(h_e)
+        sino si orden_e == "v" y largo(p_e) >= 3 y tiene(inst_por_id, p_e[1]):
+            j_v = inst_pieza[inst_por_id[p_e[1]]]
+            poner_i32(instancias.datos, 64 * j_v + 48, j_v)
+            si p_e[2] == "1":
+                poner_i32(instancias.datos, 64 * j_v + 48, j_v + 4278190080)
+            cambia_tlas = verdadero
+        sino si orden_e == "h" y largo(p_e) >= 4 y tiene(inst_por_id, p_e[1]) y huesos_f != 0:
+            # Los huesos, en binario desde el archivo de huesos (como texto, leer los 288 números de un personaje
+            # costaba unos 9 ms): 12 números de 32 bits por hueso a partir del byte `desde`, directos a la gráfica.
+            k_h = inst_por_id[p_e[1]]
+            n_h = minimo(entero(p_e[2]), 256)
+            poner_i32(solapado_h, 16, entero(p_e[3]))
+            si ReadFile(huesos_f, direccion(huesos.datos, 12288 * k_h), 48 * n_h, direccion(leidos, 0), direccion(solapado_h, 0)) y leer_i32(leidos, 0) == 48 * n_h y inst_sucia[k_h] == 0:
+                inst_sucia[k_h] = 1
+        sino si orden_e == "H" y largo(p_e) >= 2 y huesos_f == 0:
+            # El archivo donde el juego deja los huesos de cada fotograma (la ruta puede llevar espacios).
+            ruta_h = p_e[1]
+            para k en rango(2, largo(p_e)):
+                ruta_h = ruta_h + " " + p_e[k]
+            ruta_hw = bufer(2 * largo(bytes(ruta_h)) + 8)
+            poner_texto_ancho(ruta_hw, 0, ruta_h)
+            huesos_f = CreateFileW(direccion(ruta_hw, 0), 2147483648, 7, 0, 3, 0, 0)
+            si huesos_f == -1:
+                imprimir("no se puede leer {ruta_h}")
+                huesos_f = 0
+        sino si orden_e == "M" y largo(p_e) >= 3 y no tiene(geo_por_clave, p_e[1]):
+            # La ruta puede llevar espacios: es todo lo que queda de la línea.
+            ruta_m = p_e[2]
+            para k en rango(3, largo(p_e)):
+                ruta_m = ruta_m + " " + p_e[k]
+            ruta_mw = bufer(2 * largo(bytes(ruta_m)) + 8)
+            poner_texto_ancho(ruta_mw, 0, ruta_m)
+            # GENERIC_READ, compartido, OPEN_EXISTING.
+            arch_m = CreateFileW(direccion(ruta_mw, 0), 2147483648, 7, 0, 3, 0, 0)
+            cab_m = bufer(64)
+            bien_m = arch_m != -1 y leer_todo(arch_m, direccion(cab_m, 0), 64) y leer_i32(cab_m, 0) == 826559814
+            si bien_m:
+                nv_m = leer_i32(cab_m, 4)
+                tw_m = leer_i32(cab_m, 8)
+                th_m = leer_i32(cab_m, 12)
+                bien_m = nv_m > 0 y nv_m % 3 == 0 y fuente_usados + nv_m <= fuente_max y tw_m >= 0 y th_m >= 0 y tex_din_usados + tw_m * th_m <= tex_din_max
+                si bien_m:
+                    uv_m = bufer(8 * nv_m)
+                    bien_m = leer_todo(arch_m, direccion(fuente.datos, 64 * fuente_usados), 64 * nv_m) y leer_todo(arch_m, direccion(uv_m, 0), 8 * nv_m)
+                    tex_m = [-1, 0, 0]
+                    si bien_m y tw_m * th_m > 0:
+                        bien_m = leer_todo(arch_m, direccion(texeles.datos, 4 * (total_texeles + tex_din_usados)), 4 * tw_m * th_m)
+                        tex_m = [total_texeles + tex_din_usados, tw_m, th_m]
+                    si bien_m:
+                        geo_por_clave[p_e[1]] = largo(geo_n)
+                        agregar(geo_inicio, fuente_usados)
+                        agregar(geo_n, nv_m)
+                        agregar(geo_uv, uv_m)
+                        agregar(geo_tex, tex_m)
+                        fila_m: lista[decimal] = []
+                        para k en rango(8):
+                            agregar(fila_m, leer_f32(cab_m, 16 + 4 * k))
+                        agregar(geo_fila, fila_m)
+                        fuente_usados += (nv_m + 63) // 64 * 64
+                        tex_din_usados += tw_m * th_m
+            si no bien_m:
+                imprimir("malla {p_e[1]}: no se puede leer o no cabe")
+            si arch_m != -1:
+                CloseHandle(arch_m)
+        sino si orden_e == "i" y largo(p_e) >= 3 y tiene(geo_por_clave, p_e[2]) y no tiene(inst_por_id, p_e[1]):
+            g_i = geo_por_clave[p_e[2]]
+            nv_i = geo_n[g_i]
+            si din_usados + nv_i <= din_max y n_piezas < capacidad y largo(inst_n) < 64:
+                j_i = n_piezas
+                fg = geo_fila[g_i]
+                pieza_nueva(e, Pieza(0, identidad(), [fg[0], fg[1], fg[2]], fg[3], fg[7], [fg[4], fg[5], fg[6]]), "", identidad(), falso, verdadero)
+                agregar(pieza_h, 0)
+                agregar(pieza_v, -1)
+                # Dónde van sus vértices deformados y sus 8 números por vértice (en números desde el principio de `vertices`).
+                primero_i = total + din_usados
+                extra_i = 3 * (total + din_max) + 8 * din_usados
+                para k en rango(nv_i):
+                    poner_f32(vertices.datos, 4 * (extra_i + 8 * k + 3), leer_f32(geo_uv[g_i], 8 * k))
+                    poner_f32(vertices.datos, 4 * (extra_i + 8 * k + 4), leer_f32(geo_uv[g_i], 8 * k + 4))
+                # Lo que el shader sabe de ella: forma 4 (malla dinámica), su primer vértice, su textura y dónde está lo demás.
+                fila_i = [fg[0], fg[1], fg[2], fg[3], fg[4], fg[5], fg[6], fg[7], 4.0, 0.0, 0.0, decimal(primero_i), decimal(geo_tex[g_i][0]), decimal(geo_tex[g_i][1]), decimal(geo_tex[g_i][2]), 1.0, 1.0, 0.0, decimal(extra_i), 0.0]
+                para k en rango(20):
+                    poner_f32(datos_piezas.datos, 80 * j_i + 4 * k, fila_i[k])
+                # Su estructura de aceleración (se rehace cada vez que cambian sus huesos).
+                geo_i = bufer(96)
+                poner_i32(geo_i, 0, 1000150006)
+                poner_i32(geo_i, 24, 1000150005)
+                poner_i32(geo_i, 40, 106)
+                poner_i64(geo_i, 48, vertices.direccion_gpu + 12 * primero_i)
+                poner_i64(geo_i, 56, 12)
+                poner_i32(geo_i, 64, nv_i - 1)
+                poner_i32(geo_i, 68, 1000165000)
+                poner_i32(geo_i, 88, 1)
+                ea_i = construir_ea(g, geo_i, 1, nv_i // 3)
+                poner_i64(pide_dir, 16, ea_i.manejador)
+                # Sin trazar (máscara 0) hasta que el juego diga que se ve. La cara delantera es la de three.js y glTF (giro
+                # antihorario), como en los modelos .glb: sin el indicador de las formas propias (caras_de).
+                poner_i32(instancias.datos, 64 * j_i + 48, j_i)
+                poner_i32(instancias.datos, 64 * j_i + 52, 0)
+                poner_i64(instancias.datos, 64 * j_i + 56, vk_direccion_ea(direccion_ea, dispositivo, direccion(pide_dir, 0)))
+                k_i = largo(inst_n)
+                agregar(inst_conjunto, conjunto_piel(dispositivo, reserva_piel, disp_piel[0], [fuente.manejador, huesos.manejador, vertices.manejador, vertices.manejador], [64 * geo_inicio[g_i], 12288 * k_i, 12 * primero_i, 4 * extra_i], [64 * nv_i, 12288, 12 * nv_i, 32 * nv_i]))
+                inst_por_id[p_e[1]] = k_i
+                agregar(inst_pieza, j_i)
+                agregar(inst_n, nv_i)
+                agregar(inst_ea, ea_i)
+                agregar(inst_sucia, 2)
+                din_usados += (nv_i + 63) // 64 * 64
+                n_piezas += 1
+                triangulos += nv_i // 3
+                cambia_tlas = verdadero
+                # El nodo al que sustituye (la cápsula de un Personaje3D) deja de trazarse.
+                si largo(p_e) >= 4 y tiene(por_id, p_e[3]):
+                    reemplazados[p_e[3]] = verdadero
+                    logica.cambio(por_id[p_e[3]])
+            sino:
+                imprimir("malla {p_e[1]}: no hay sitio para otra copia")
+        sino si orden_e == "i" y largo(p_e) >= 4 y tiene(inst_por_id, p_e[1]) y tiene(por_id, p_e[3]):
+            # Una copia que pasa a otro nodo (la de un enemigo eliminado sirve para el siguiente).
+            reemplazados[p_e[3]] = verdadero
+            logica.cambio(por_id[p_e[3]])
         sino si orden_e == "v" y largo(p_e) >= 3 y tiene(por_id, p_e[1]):
             h_e = por_id[p_e[1]]
             logica.visible[h_e] = p_e[2] == "1"
@@ -2460,7 +2720,7 @@ mientras enlace y no cerrada y fallos == 0:
         e.piezas[i].m = l3_por(l3_matriz_mundo(h), e.pieza_local[i])
         agregar(movidas_e, i)
         poner_i32(instancias.datos, 64 * i + 48, i)
-        si l3_se_ve(h):
+        si l3_se_ve(h) y no tiene(reemplazados, logica.id[h]):
             poner_i32(instancias.datos, 64 * i + 48, i + mascara_de(h, e.pieza_opacidad[i]))
         si e.pieza_propia[i]:
             color_nodo = color_lineal(l3_texto(h, "color", "#8A8F8C"))
@@ -2529,7 +2789,29 @@ mientras enlace y no cerrada y fallos == 0:
         poner_f32(datos, 4 * k, fila[k])
     cam_previa = [ojo[0], ojo[1], ojo[2], tan(e.fov * PI / 360.0), derecha[0], derecha[1], derecha[2], decimal(ancho_t), arriba[0], arriba[1], arriba[2], decimal(alto_t), delante[0], delante[1], delante[2], 0.0]
     empezar_ordenes(g)
-    si largo(movidas_e) > 0:
+    # Las mallas dinámicas cuyos huesos han cambiado: piel.comp las deforma y se rehace su estructura de aceleración.
+    hay_piel = falso
+    para k_i en rango(largo(inst_n)):
+        si inst_sucia[k_i] == 0:
+            continuar
+        si no hay_piel:
+            vkCmdBindPipeline(g.ordenes, 1, tuberia_piel)
+        hay_piel = verdadero
+        poner_i64(conj_piel, 0, inst_conjunto[k_i])
+        vkCmdBindDescriptorSets(g.ordenes, 1, disp_piel[1], 0, 1, direccion(conj_piel, 0), 0, 0)
+        vkCmdDispatch(g.ordenes, (inst_n[k_i] + 63) // 64, 1, 1)
+        si inst_sucia[k_i] == 2:
+            # La primera vez, dos veces: así «dónde estaba» es donde está (sin un vector de movimiento falso).
+            vkCmdPipelineBarrier(g.ordenes, 2048, 2048, 0, 1, direccion(tras_trazar, 0), 0, 0, 0, 0)
+            vkCmdDispatch(g.ordenes, (inst_n[k_i] + 63) // 64, 1, 1)
+    si hay_piel:
+        vkCmdPipelineBarrier(g.ordenes, 2048, 33554432 + 2048, 0, 1, direccion(tras_trazar, 0), 0, 0, 0, 0)
+        para k_i en rango(largo(inst_n)):
+            si inst_sucia[k_i] != 0:
+                vk_construir_ea(rehacer_ea, g.ordenes, 1, direccion(inst_ea[k_i].info, 0), direccion(inst_ea[k_i].rangos, 16))
+                inst_sucia[k_i] = 0
+        vkCmdPipelineBarrier(g.ordenes, 33554432, 33554432, 0, 1, direccion(tras_rehacer, 0), 0, 0, 0, 0)
+    si largo(movidas_e) > 0 o hay_piel o cambia_tlas:
         vk_construir_ea(rehacer_ea, g.ordenes, 1, direccion(ea_escena.info, 0), direccion(ea_escena.rangos, 16))
         vkCmdPipelineBarrier(g.ordenes, 33554432, 2048, 0, 1, direccion(tras_rehacer, 0), 0, 0, 0, 0)
     barrera(g, imagen, 0, 1, 0, 64, 1, 2048)
@@ -2748,7 +3030,9 @@ mientras no enlace y no cerrada y fallos == 0:
     ahora_ = reloj(tiempos)
     dt = minimo(ahora_ - anterior, 0.1)
     anterior = ahora_
-    t = ahora_ - inicio
+    # El tiempo del juego, no el del reloj: un tirón (abrir un sonido, medio segundo) cuenta como un paso de 0,1 s,
+    # así que no le quita tiempo a la lógica ni se salta lo que las pruebas piden a una hora (--segundos, --clic…).
+    t += dt
     si segundos > 0.0 y t >= segundos y no pedido:
         PostMessageW(ventana, WM_CLOSE, 0, 0)
         pedido = verdadero
@@ -2793,8 +3077,12 @@ mientras no enlace y no cerrada y fallos == 0:
         l3_clic(bajo_raton)
     boton_antes = boton_ahora
     para k en rango(largo(clic_t)):
-        si t >= clic_t[k] y t - dt < clic_t[k] y logica.estado == 0:
-            h_clic = ui_bajo(rotulos, clic_x[k], clic_y[k], verdadero)
+        # En el primer fotograma que llega a su momento, una sola vez: un tirón (abrir un sonido) no se lo salta.
+        si t >= clic_t[k] y no clic_hecho[k]:
+            clic_hecho[k] = verdadero
+            h_clic = 0
+            si logica.estado == 0:
+                h_clic = ui_bajo(rotulos, clic_x[k], clic_y[k], verdadero)
             si h_clic > 0:
                 imprimir("clic: " + logica.nombre[h_clic])
                 l3_clic(h_clic)

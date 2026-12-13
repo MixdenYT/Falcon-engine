@@ -224,6 +224,8 @@ export class NodoVivo {
       case 'restante': return this.restante ?? 0;
       case 'emitiendo': return !!this.props.emitiendo;
     }
+    // Los mandos y las lecturas de un coche (acelerador, rpm, resistencia_aire…): src/motor/vehiculos3d.js.
+    if (this.tipo === 'Coche3D') { const v = m.d3?.vehiculos?.leer(this, nombre); if (v !== undefined) return v; }
     const met = this.metodo(nombre);
     if (met) return met;
     if (Object.prototype.hasOwnProperty.call(this.props, nombre)) {
@@ -259,6 +261,7 @@ export class NodoVivo {
       case 'emitiendo': this.props.emitiendo = !!v; return true;
       case 'color': this.props.color = String(v); this._color = null; return true;
     }
+    if (this.tipo === 'Coche3D' && m.d3?.vehiculos?.cambiar(this, nombre, v)) return true;
     if (Object.prototype.hasOwnProperty.call(this.props, nombre)) {
       const actual = this.props[nombre];
       if (typeof actual === 'number' && typeof v !== 'number') { if (Number.isNaN(Number(v))) return false; v = Number(v); }
@@ -863,6 +866,8 @@ export class Mundo {
       }
     } else if (n.tipo === 'Personaje3D' && (c === 'tercera_persona' || c === 'primera_persona') && this.d3) {
       this.d3.controlPersonaje(n);
+    } else if (n.tipo === 'Coche3D' && c === 'coche' && this.d3) {
+      this.d3.vehiculos.controlar(n, this.dtPaso);
     }
   }
 

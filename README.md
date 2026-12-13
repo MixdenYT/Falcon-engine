@@ -37,6 +37,7 @@ En **Gestor → Plantillas** hay:
 - **Shooter · Base abierta:** tercera persona.
 - **Shooter · CQB:** primera persona.
 - **Pruebas de iluminación:** para Lumbre.
+- **Circuito y túnel de viento:** un óvalo peraltado para conducir un Coche3D con física de verdad (suspensión, neumáticos, choques y aire) y un túnel de viento que mide su resistencia y su carga aerodinámica.
 
 Cada proyecto genera su guía: `GUIA_BLUEPRINTS.md`, `GUIA_SHOOTER.md`, `GUIA_CQB.md` o `GUIA_CQB_EN.md`.
 

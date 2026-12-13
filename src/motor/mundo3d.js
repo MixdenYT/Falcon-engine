@@ -5,6 +5,7 @@ import { Lumbre } from './lumbre.js';
 import { EnlaceRTX } from './rtx.js';
 import { Controles3D } from './control3d.js';
 import { Tactico3D } from './tactico3d.js';
+import { Vehiculos3D } from './vehiculos3d.js';
 import { resolverCalidad, AjusteAutomatico, CALIDADES } from './graficos.js';
 
 const RAD = Math.PI / 180;
@@ -23,6 +24,7 @@ export class Mundo3D {
     this.raycaster = new THREE.Raycaster();
     this.controles = new Controles3D(this);
     this.tactico = new Tactico3D(this);
+    this.vehiculos = new Vehiculos3D(this);
     this.trazas = [];
   }
 
@@ -445,6 +447,8 @@ export class Mundo3D {
       }
       n.mueveX = 0; n.mueveZ = 0;
     }
+    // Los coches (Coche3D) van aparte, con la física de cuerpos rígidos de Rau, contra estos mismos sólidos.
+    this.vehiculos.fisica(dt, nodos, solidos);
   }
 
   contactos() {

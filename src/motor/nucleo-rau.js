@@ -49,6 +49,7 @@ async function crear() {
     fisica3d: fisica3d(E, B),
     movimiento3d: movimiento3d(E),
     camara3d: camara3d(E),
+    vehiculos3d: vehiculos3d(E),
     /** El error pendiente de Rau (`{ mensaje }`) o null; lo borra. */
     error() { const e = rau.error(); if (e) rau.limpiarError(); return e; },
   };
@@ -155,4 +156,24 @@ function camara3d(E) {
     finalizar: (...args) => finalizar(...args),
     ...getters,
   };
+}
+
+
+// Coches en Rau (clase Vehiculos3D de nucleo.rau, sobre rigidos3d.rau y vehiculo3d.rau). Todo cruza como decimales
+// (también los números de sólido, de coche y de rueda), así que las funciones van tal cual.
+function vehiculos3d(E) {
+  const yo = E['Vehiculos3D.crear'](0);
+  const f = (nombre) => E['Vehiculos3D.func.' + nombre].bind(null, yo);
+  const nombres = {
+    empezar: 'empezar', caja: 'caja', esfera: 'esfera', colocar: 'colocar', coche: 'coche', ajustar: 'ajustar', mandos: 'mandos', avanzar: 'avanzar',
+    x: 'r_x', y: 'r_y', z: 'r_z', qw: 'r_qw', qx: 'r_qx', qy: 'r_qy', qz: 'r_qz',
+    velocidad: 'r_velocidad', rpm: 'r_rpm', marcha: 'r_marcha', resistencia: 'r_resistencia', carga: 'r_carga', lateral: 'r_lateral',
+    ruedas: 'ruedas', ruedaX: 'rueda_x', ruedaY: 'rueda_y', ruedaZ: 'rueda_z', ruedaReposo: 'rueda_reposo', ruedaVolante: 'rueda_volante',
+    ruedaCompresion: 'rueda_compresion', ruedaGiro: 'rueda_giro', ruedaCarga: 'rueda_carga', ruedaPatina: 'rueda_patina',
+  };
+  const r = {};
+  for (const [clave, nombre] of Object.entries(nombres)) r[clave] = f(nombre);
+  const enSuelo = f('rueda_en_suelo');
+  r.ruedaEnSuelo = (c, i) => !!enSuelo(c, i);
+  return r;
 }

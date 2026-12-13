@@ -7,9 +7,11 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform accelerationStructureEXT escena;
 layout(binding = 1, rgba8) uniform writeonly image2D imagen;
 layout(binding = 2) readonly buffer Vertices { float v[]; };
-// color.a: rugosidad · emision.a: metal · forma: normal (0 cara, 1 esfera, 2 cilindro, 3 cápsula), radio, media altura, primer vértice
+// color.a: rugosidad · emision.a: metal · forma: normal (0 cara, 1 esfera, 2 cilindro, 3 cápsula, 4 malla dinámica), radio, media altura, primer vértice
 // textura: primer téxel (−1: sin textura), ancho, alto y metros por repetición (escala_textura)
 // extra.x: cuánto se ve (1 opaca; menos, «transparente», como el cristal) · extra.y: 1 si es «recortada» (huecos por el alfa)
+// extra.z: en una malla dinámica (la que manda el juego y deforma piel.comp: personajes con huesos, modelos con su
+// textura), dónde empiezan en `v` sus ocho números por vértice: dónde estaba antes (3), uv (2) y normal (3)
 struct Pieza { vec4 color; vec4 emision; vec4 forma; vec4 textura; vec4 extra; };
 layout(binding = 3) readonly buffer Piezas { Pieza piezas[]; };
 // pos.a: alcance (0: sin límite) · color.a: radio de lo que emite
@@ -23,7 +25,8 @@ layout(binding = 6) readonly buffer Texeles { uint texel[]; };
 // había algo). Las dos el doble de anchas: cada fotograma escribe en una mitad y lee de la otra (rayos.rau).
 layout(binding = 7, rgba16f) uniform image2D historia_gi;
 layout(binding = 8, rgba32f) uniform image2D historia_pos;
-// Cuánto se ve el sol desde cada punto, acumulado (r) y cuántos fotogramas lleva (g): las sombras suaves.
+// Cuánto se ve el sol desde cada punto, acumulado (r) y cuántos fotogramas lleva (g): las sombras suaves. En b y a, lo
+// mismo de las luces. Los decimales de g y a llevan su media rápida (sombra_sol).
 layout(binding = 9, rgba16f) uniform image2D historia_sombra;
 // La matriz de cada pieza en el fotograma anterior (tres filas, como la de su instancia; ceros si no se sabe): de dónde
 // viene lo que se mueve.
@@ -34,6 +37,15 @@ layout(binding = 10) readonly buffer Previas { vec4 previa[]; };
 layout(binding = 11) writeonly buffer Movimiento { vec4 mov[]; };
 // Lo que han cambiado la sombra o la luz rebotada en este píxel (para el TAA).
 float cambio = 0.0;
+// Cuánto corre lo que se ve en este píxel (0 quieto o despacio, 1 desde 10 cm por fotograma; va en la «b» de
+// historia_momentos), y si este punto estaba pegado en la pantalla a algo que corría: entonces lo acumulado allí es la
+// luz de debajo de ese algo (su sombra), no la de aquí, y no se usa ni se rescata. Sin esto, el suelo que asoma por
+// detrás de un coche heredaba su sombra y la arrastraba varios metros.
+float movil_px = 0.0;
+bool junto_a_movil = false;
+// Cuánto corre lo más rápido que han tocado los rebotes de este píxel (0 quieto o despacio, 1 desde 10 cm por
+// fotograma): junto a algo que corre, la luz rebotada cambia de un fotograma a otro (ver indirecta).
+float rebote_movil = 0.0;
 // Contra el retraso de la luz rebotada: la media rápida de su luminancia (r) y de su cuadrado (g); el doble de ancha.
 layout(binding = 12, rgba16f) uniform image2D historia_momentos;
 // Para DLSS (dlss.rau): la profundidad al revés (1 cerca, 0 el cielo) y los vectores de movimiento (lo que se ha movido
@@ -51,7 +63,8 @@ layout(push_constant) uniform Datos { vec4 ojo; vec4 derecha; vec4 arriba; vec4 
 const float PI = 3.14159265;
 
 // Po y No: el punto y la normal en las medidas de la forma; esc: su escala en el mundo (para las texturas).
-struct Golpe { bool hay; vec3 P; vec3 N; int pieza; vec3 Po; vec3 No; vec3 esc; };
+// dinamica: es de una malla dinámica, con su `uv` y dónde estaba ese punto en el fotograma anterior (`antes`).
+struct Golpe { bool hay; vec3 P; vec3 N; int pieza; vec3 Po; vec3 No; vec3 esc; bool dinamica; vec2 uv; vec3 antes; };
 
 vec3 vertice(int i) { return vec3(v[3 * i], v[3 * i + 1], v[3 * i + 2]); }
 
@@ -132,7 +145,19 @@ Golpe trazar(vec3 o, vec3 dir) {
     // que la historia de la luz rebotada iría contagiando a los vecinos.
     vec3 nm = n * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true));
     g.N = dot(nm, nm) > 1e-20 ? normalize(nm) : -dir;
-    if (dot(g.N, dir) > 0.0) g.N = -g.N;
+    bool detras = dot(g.N, dir) > 0.0;
+    if (detras) g.N = -g.N;
+    g.dinamica = int(f.x) == 4;
+    if (g.dinamica) {
+        // Malla dinámica: la normal suave, la uv y dónde estaba, de sus tres vértices (ya en el mundo).
+        vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true);
+        vec3 w = vec3(1.0 - bc.x - bc.y, bc.x, bc.y);
+        int k = int(piezas[g.pieza].extra.z) + 24 * rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
+        g.antes = w.x * vec3(v[k], v[k + 1], v[k + 2]) + w.y * vec3(v[k + 8], v[k + 9], v[k + 10]) + w.z * vec3(v[k + 16], v[k + 17], v[k + 18]);
+        g.uv = w.x * vec2(v[k + 3], v[k + 4]) + w.y * vec2(v[k + 11], v[k + 12]) + w.z * vec2(v[k + 19], v[k + 20]);
+        vec3 ns = w.x * vec3(v[k + 5], v[k + 6], v[k + 7]) + w.y * vec3(v[k + 13], v[k + 14], v[k + 15]) + w.z * vec3(v[k + 21], v[k + 22], v[k + 23]);
+        if (dot(ns, ns) > 1e-12) g.N = normalize(detras ? -ns : ns);
+    }
     return g;
 }
 
@@ -169,17 +194,24 @@ vec3 fondo(vec3 dir) { return mix(d.cielo.rgb, d.horizonte.rgb, clamp((1.0 - dir
 
 // La luz que llega a un punto (irradiancia): sol, luces y cielo.
 // La luz que llega de la luz `i` (con su sombra).
-vec3 luz_de(int i, vec3 P, vec3 N, vec3 o) {
+// Lo que llegaría de la luz `i` sin nada en medio (sin rayo de sombra).
+vec3 luz_libre(int i, vec3 P, vec3 N) {
     vec3 a = luces[i].pos.xyz - P;
     float dist = length(a), radio = luces[i].color.a, alcance = luces[i].pos.a;
-    vec3 l = a / dist;
-    float nl = dot(N, l);
+    float nl = dot(N, a / dist);
     if (nl <= 0.0 || dist <= radio * 1.05 || (alcance > 0.0 && dist >= alcance)) return vec3(0.0);
     // Como las bombillas de three.js: cae con el cuadrado de la distancia y se apaga al llegar a su alcance.
     float fuerza = nl / max(dist * dist, 0.01);
     if (alcance > 0.0) { float x = dist / alcance; x *= x; fuerza *= clamp(1.0 - x * x, 0.0, 1.0) * clamp(1.0 - x * x, 0.0, 1.0); }
-    if (fuerza < 0.002 || tapado(o, l, dist - radio)) return vec3(0.0);
-    return luces[i].color.rgb * fuerza;
+    return fuerza < 0.002 ? vec3(0.0) : luces[i].color.rgb * fuerza;
+}
+
+vec3 luz_de(int i, vec3 P, vec3 N, vec3 o) {
+    vec3 c = luz_libre(i, P, N);
+    if (c == vec3(0.0)) return c;
+    vec3 a = luces[i].pos.xyz - P;
+    float dist = length(a);
+    return tapado(o, a / dist, dist - luces[i].color.a) ? vec3(0.0) : c;
 }
 
 // Números al azar (PCG): un estado por píxel y fotograma.
@@ -230,8 +262,19 @@ vec3 luz_en(vec3 P, vec3 N, bool con_oclusion) {
     return E + hemisferio * d.sol.w * 2.2 * abierto;
 }
 
+// La textura de una malla dinámica, por su uv (la v = 0, en la primera fila: el juego ya la manda así).
+vec4 textura_uv(Pieza p, vec2 uv) {
+    vec2 f = fract(uv) * p.textura.yz - 0.5;
+    ivec2 i = ivec2(floor(f));
+    vec2 k = f - vec2(i);
+    return mix(mix(unpackUnorm4x8(texel_en(p, i.x, i.y)), unpackUnorm4x8(texel_en(p, i.x + 1, i.y)), k.x),
+               mix(unpackUnorm4x8(texel_en(p, i.x, i.y + 1)), unpackUnorm4x8(texel_en(p, i.x + 1, i.y + 1)), k.x), k.y);
+}
+
 // El color de la textura (lineal) en el punto tocado.
-vec3 color_textura(Pieza p, Golpe g) { return pow(muestra_textura(p, g.Po, g.No, g.esc).rgb, vec3(2.2)); }
+vec3 color_textura(Pieza p, Golpe g) {
+    return pow((g.dinamica ? textura_uv(p, g.uv) : muestra_textura(p, g.Po, g.No, g.esc)).rgb, vec3(2.2));
+}
 
 vec3 sombrear(Golpe g, bool con_oclusion) {
     Pieza p = piezas[g.pieza];
@@ -267,15 +310,79 @@ vec3 normal_de(float clave) {
 }
 
 // Dónde se veía `P` en el fotograma anterior (en píxeles), o (-1, -1).
-vec2 reproyectar_f(vec3 P) {
-    if (d.p_ojo.w <= 0.0) return vec2(-1.0);
+// Lo mismo aunque caiga fuera de la pantalla de entonces (-1e9 si quedaba detrás de la cámara o no hay fotograma anterior).
+vec2 reproyectar_libre(vec3 P) {
+    if (d.p_ojo.w <= 0.0) return vec2(-1e9);
     vec3 v = P - d.p_ojo.xyz;
     float z = dot(v, d.p_delante.xyz);
-    if (z <= 0.01) return vec2(-1.0);
+    if (z <= 0.01) return vec2(-1e9);
     vec2 n = vec2(dot(v, d.p_derecha.xyz) / (z * d.p_ojo.w * d.p_derecha.w / d.p_arriba.w), -dot(v, d.p_arriba.xyz) / (z * d.p_ojo.w));
-    vec2 q = (n * 0.5 + 0.5) * vec2(d.p_derecha.w, d.p_arriba.w);
+    return (n * 0.5 + 0.5) * vec2(d.p_derecha.w, d.p_arriba.w);
+}
+
+vec2 reproyectar_f(vec3 P) {
+    vec2 q = reproyectar_libre(P);
     if (q.x < 0.0 || q.y < 0.0 || q.x >= d.p_derecha.w || q.y >= d.p_arriba.w) return vec2(-1.0);
     return q;
+}
+
+// ---------- Anticiparse: historia para lo que acaba de aparecer ----------
+// Lo que entra por el borde de la pantalla al girar, o lo que destapa algo que se aparta, no tiene historia: saldría con
+// el grano de un solo rayo (puntitos) hasta acumular unos fotogramas. En vez de eso se busca cerca, en el fotograma
+// anterior, un punto de la misma superficie plana (misma normal y mismo plano): la luz rebotada y las sombras cambian
+// despacio a lo largo de una pared, así que lo acumulado allí es un buen punto de partida.
+// Se promedian varios puntos (los que llevan más fotogramas acumulados pesan más, y los más cercanos), en anillos cada
+// vez más anchos girados al azar: copiar uno solo dejaba rayas (toda una fila que entra copiaba el mismo píxel del borde).
+bool rescate_hecho = false;
+float rescate_peso = 0.0, rescate_cuenta = 0.0;
+vec3 rescate_gi = vec3(0.0);
+vec2 rescate_momentos = vec2(0.0);
+vec2 rescate_sombra = vec2(0.0);   // el sol y las luces
+
+// Suma lo acumulado en el píxel `qq` del fotograma anterior (ya en la mitad que se lee) si es de la misma pared que `Pa`.
+void rescatar_de(ivec2 qq, vec3 Pa, vec3 N, float plano) {
+    vec4 pos = imageLoad(historia_pos, qq);
+    if (pos.w < 0.5 || dot(normal_de(pos.w), N) < 0.95 || abs(dot(pos.xyz - Pa, N)) > plano) return;
+    float lejos = distance(pos.xyz, Pa);
+    if (lejos > 3.0) return;
+    vec4 h = imageLoad(historia_gi, qq), sm = imageLoad(historia_sombra, qq);
+    vec2 m = imageLoad(historia_momentos, qq).rg;
+    if (any(isnan(h)) || any(isinf(h)) || any(isnan(m)) || any(isinf(m)) || any(isnan(sm)) || any(isinf(sm))) return;
+    float w = h.a / (0.2 + lejos);
+    rescate_gi += h.rgb * w;
+    rescate_momentos += m * w;
+    rescate_sombra += sm.rb * w;
+    rescate_peso += w;
+    rescate_cuenta += h.a;
+}
+
+// Si hay de dónde partir (queda en rescate_*, dividido ya por su peso). Se busca una vez por píxel.
+bool rescate(vec3 Pa, vec3 N, float distancia, inout uint s) {
+    if (rescate_hecho) return rescate_peso > 0.0;
+    rescate_hecho = true;
+    if (junto_a_movil) return false;
+    vec2 q = reproyectar_libre(Pa);
+    if (q.x < -1e8) return false;
+    ivec2 limite = ivec2(d.p_derecha.w, d.p_arriba.w) - 1;
+    // Lo que entra por un borde: desde el punto de la pantalla de antes más cercano a donde habría estado.
+    ivec2 c = clamp(ivec2(q), ivec2(0), limite);
+    ivec2 mitad = ivec2((1 - int(d.cielo.w) % 2) * (int(imageSize(historia_pos).x) / 2), 0);
+    float plano = 0.03 + 0.01 * distancia;
+    rescatar_de(c + mitad, Pa, N, plano);
+    // Anillos de 3, 7, 16, 36 y 80 px con ocho direcciones; basta con haber juntado unos 24 fotogramas de historia.
+    float radio = 3.0, giro = azar01(s) * 0.7853982;
+    for (int anillo = 0; anillo < 5 && rescate_cuenta < 24.0; anillo++) {
+        for (int k = 0; k < 8; k++) {
+            float a = float(k) * 0.7853982 + giro * float(anillo + 1);
+            rescatar_de(clamp(c + ivec2(round(vec2(cos(a), sin(a)) * radio)), ivec2(0), limite) + mitad, Pa, N, plano);
+        }
+        radio = radio * 2.2 + 0.6;
+    }
+    if (rescate_peso <= 0.0) return false;
+    rescate_gi /= rescate_peso;
+    rescate_momentos /= rescate_peso;
+    rescate_sombra /= rescate_peso;
+    return true;
 }
 
 ivec2 reproyectar(vec3 P) {
@@ -286,6 +393,7 @@ ivec2 reproyectar(vec3 P) {
 // Dónde estaba en el fotograma anterior el punto tocado: el mismo punto de su pieza, con la matriz de antes (lo que se
 // mueve se sigue reproyectando bien; sin ella, su historia se tiraría en cada fotograma).
 vec3 antes_de(Golpe g) {
+    if (g.dinamica) return g.antes;
     vec4 f0 = previa[3 * g.pieza], f1 = previa[3 * g.pieza + 1], f2 = previa[3 * g.pieza + 2];
     if (dot(f0, f0) + dot(f1, f1) + dot(f2, f2) == 0.0) return g.P;
     vec4 o = vec4(g.Po, 1.0);
@@ -319,37 +427,82 @@ float sombra_sol(Golpe g, vec3 Pa, ivec2 px, inout uint s, float distancia, floa
     int mitad = int(imageSize(historia_sombra).x) / 2;
     int escribe = int(d.cielo.w) % 2, lee = 1 - escribe;
     float suma = 0.0, pesos = 0.0, cuenta = 0.0, vecinos = 0.0, sumaR = 0.0, pesosR = 0.0, cuentaR = 0.0;
-    ivec2 q = reproyectar(Pa);
+    // La media rápida de lo que se ve (unos tres fotogramas), del sol y de las luces: va en los decimales de `g` y `a`.
+    float rapida = 0.0, rapidaR = 0.0, pesosRapida = 0.0;
+    ivec2 q = junto_a_movil ? ivec2(-1) : reproyectar(Pa);
+    // Cuánto de cerca tenía este punto algo que corre (la marca que dejan los rebotes, ver indirecta).
+    float cerca = 0.0;
     if (q.x >= 0) {
         ivec2 limite = ivec2(d.p_derecha.w, d.p_arriba.w) - 1;
+        cerca = smoothstep(0.05, 0.3, imageLoad(historia_momentos, clamp(q, ivec2(0), limite) + ivec2(lee * mitad, 0)).a);
         for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
             ivec2 qq = clamp(q + ivec2(dx, dy), ivec2(0), limite) + ivec2(lee * mitad, 0);
             vec4 pos = imageLoad(historia_pos, qq);
             if (pos.w < 0.5 || distance(pos.xyz, Pa) > 0.02 + 0.01 * distancia || dot(normal_de(pos.w), g.N) < 0.85) continue;
             vec4 h = imageLoad(historia_sombra, qq);
             if (any(isnan(h)) || any(isinf(h))) continue;
-            float centro = dx == 0 && dy == 0 ? 2.0 : 1.0;
-            suma += h.r * centro * h.g;
-            pesos += centro * h.g;
-            cuenta += h.g;
-            sumaR += h.b * centro * h.a;
-            pesosR += centro * h.a;
-            cuentaR += h.a;
+            float centro = dx == 0 && dy == 0 ? 2.0 : 1.0, cn = floor(h.g), cr = floor(h.a);
+            suma += h.r * centro * cn;
+            pesos += centro * cn;
+            cuenta += cn;
+            sumaR += h.b * centro * cr;
+            pesosR += centro * cr;
+            cuentaR += cr;
+            rapida += fract(h.g) / 0.9 * centro;
+            rapidaR += fract(h.a) / 0.9 * centro;
+            pesosRapida += centro;
             vecinos += 1.0;
         }
     }
-    float n = min((vecinos > 0.0 ? cuenta / vecinos : 0.0) + 1.0, 8.0);
+    bool con_historia = vecinos > 0.0;
+    if (vecinos == 0.0) {
+        // Sin historia: tres rayos más al sol (menos grano en la penumbra) y, si la hay cerca, la de su misma pared.
+        if (nl > 0.0) {
+            vec3 t = normalize(cross(d.sol.xyz, abs(d.sol.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), b = cross(d.sol.xyz, t);
+            for (int k = 0; k < 3; k++) {
+                float r = sqrt(azar01(s)) * 0.02, a = 2.0 * PI * azar01(s);
+                V += tapado(g.P + g.N * 0.003, normalize(d.sol.xyz + t * (r * cos(a)) + b * (r * sin(a))), 500.0) ? 0.0 : 1.0;
+            }
+            V *= 0.25;
+        }
+        if (rescate(Pa, g.N, distancia, s)) {
+            suma = rescate_sombra.x; sumaR = rescate_sombra.y;
+            pesos = pesosR = vecinos = 1.0;
+            cuenta = cuentaR = clamp(rescate_cuenta * 0.25, 1.0, 4.0);
+        }
+    }
+    // Junto a algo que corre, poca historia: el borde de su sombra (la penumbra) no se queda atrás.
+    float n = min((vecinos > 0.0 ? cuenta / vecinos : 0.0) + 1.0, mix(8.0, 2.0, cerca));
     float antes = pesos > 0.0 ? suma / pesos : V;
+    // La sombra de lo que corre (un coche a 200 km/h avanza casi un metro por fotograma): si el rayo contradice de
+    // lleno a la historia, tres rayos más lo confirman y, si todos dicen lo mismo, la historia se tira entera: la
+    // sombra no deja estela. Uno solo que lo desmienta y es penumbra: se promedian y la historia sigue.
+    bool corte = false;
+    if (con_historia && nl > 0.0 && abs(V - antes) > mix(0.8, 0.45, cerca)) {
+        vec3 t = normalize(cross(d.sol.xyz, abs(d.sol.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), b = cross(d.sol.xyz, t);
+        float v4 = V;
+        for (int k = 0; k < 3; k++) {
+            float r = sqrt(azar01(s)) * 0.02, a = 2.0 * PI * azar01(s);
+            v4 += tapado(g.P + g.N * 0.003, normalize(d.sol.xyz + t * (r * cos(a)) + b * (r * sin(a))), 500.0) ? 0.0 : 1.0;
+        }
+        corte = v4 == 4.0 * V;
+        V = v4 * 0.25;
+    }
     // La sombra de lo que se mueve: si donde se veía el sol ya no se ve (o al revés), casi sin historia, que no deje
-    // estela. En la penumbra (historia a medias) la diferencia es ruido y se sigue acumulando.
-    if (abs(V - antes) > 0.9) { n = min(n, 2.0); cambio = max(cambio, 0.7); }
+    // estela. Se decide con la media rápida, no con un rayo: en una penumbra casi tapada, el rayo suelto que sí ve la luz
+    // no es un cambio (antes reiniciaba la historia y dejaba un punto brillante); tres seguidos, sí.
+    rapida = pesosRapida > 0.0 ? mix(rapida / pesosRapida, V, 0.4) : V;
+    if (abs(rapida - antes) > 0.55) { n = min(n, 2.0); cambio = max(cambio, 0.7); }
+    if (corte) { n = 1.0; rapida = V; cambio = max(cambio, 0.7); }
     float acumulada = mix(antes, V, 1.0 / n);
     // Lo mismo con la luz de las bombillas.
     float nR = min((vecinos > 0.0 ? cuentaR / vecinos : 0.0) + 1.0, 8.0);
     float antesR = pesosR > 0.0 ? sumaR / pesosR : R;
-    if (abs(R - antesR) > 0.9) { nR = min(nR, 2.0); cambio = max(cambio, 0.7); }
+    rapidaR = pesosRapida > 0.0 ? mix(rapidaR / pesosRapida, R, 0.4) : R;
+    if (abs(rapidaR - antesR) > 0.55) { nR = min(nR, 2.0); cambio = max(cambio, 0.7); }
     Racc = mix(antesR, R, 1.0 / nR);
-    imageStore(historia_sombra, px + ivec2(escribe * mitad, 0), vec4(acumulada, n, Racc, nR));
+    // En `g` y `a`: los fotogramas acumulados (enteros, de 1 a 8) más 0,9 × la media rápida.
+    imageStore(historia_sombra, px + ivec2(escribe * mitad, 0), vec4(acumulada, floor(n + 0.5) + 0.9 * clamp(rapida, 0.0, 1.0), Racc, floor(nR + 0.5) + 0.9 * clamp(rapidaR, 0.0, 1.0)));
     return acumulada;
 }
 
@@ -388,14 +541,25 @@ vec3 rebote(Golpe g, inout uint s, bool dos) {
     vec3 L;
     if (h.hay) {
         Pieza q = piezas[h.pieza];
+        rebote_movil = max(rebote_movil, smoothstep(0.02, 0.1, distance(antes_de(h), h.P)));
         vec3 bq = q.textura.x >= 0.0 ? q.color.rgb * color_textura(q, h) : q.color.rgb;
-        // Donde cae el rebote: el sol y UNA de las luces al azar (por su número, para que la media sea la de todas).
+        // Donde cae el rebote: el sol y una de las luces.
         // Lo que le llega del cielo y de lo demás: con el segundo rebote (alto), trazado; si no, el cielo sin tapar.
         vec3 oh = h.P + h.N * 0.003, Eh = dos ? segundo_rebote(h, s) : cielo_en(h.N);
         float nl = dot(h.N, d.sol.xyz);
         if (nl > 0.0 && !tapado(oh, d.sol.xyz, 500.0)) Eh += d.sol_color.rgb * nl;
+        // UNA de las luces, elegida por lo que alumbra ese punto (las que más, más veces): un solo rayo de sombra y
+        // mucho menos grano que eligiéndola al azar entre todas (una luz lejana contaba como todas a la vez).
         int nluces = int(d.delante.w);
-        if (nluces > 0) Eh += luz_de(min(int(azar01(s) * float(nluces)), nluces - 1), h.P, h.N, oh) * float(nluces);
+        // En una pasada (muestreo con reserva): cada luz sustituye a la elegida con probabilidad su peso entre lo sumado.
+        float total = 0.0, peso_elegida = 0.0;
+        int elegida = -1;
+        for (int i = 0; i < nluces; i++) {
+            float w = dot(luz_libre(i, h.P, h.N), vec3(0.2126, 0.7152, 0.0722));
+            total += w;
+            if (w > 0.0 && azar01(s) * total < w) { elegida = i; peso_elegida = w; }
+        }
+        if (elegida >= 0) Eh += luz_de(elegida, h.P, h.N, oh) * (total / peso_elegida);
         L = bq * (1.0 - q.emision.a) / PI * Eh + q.emision.rgb;
     } else L = cielo_en(w) / PI;
     // Con muestreo de coseno, la irradiancia es π × lo que se ve; sin destellos sueltos.
@@ -406,26 +570,34 @@ vec3 indirecta(Golpe g, vec3 Pa, ivec2 px, inout uint s, float distancia) {
     // Bajo: sin rayos, la luz del cielo sin tapar. Medio: un rebote por fotograma. Alto: dos, y cada uno con su
     // segundo rebote (menos grano, y la luz que rebota dos veces).
     int nivel = nivel_rtx();
-    vec3 E = nivel <= 1 ? cielo_en(g.N) : rebote(g, s, nivel >= 3);
-    if (nivel >= 3) E = 0.5 * (E + rebote(g, s, true));
     // La historia: la de ese punto en el fotograma anterior, con la de sus vecinos (3×3) que estaban en la misma
     // superficie (cerca y con la misma normal): el filtro espacial que quita el grano sin pasar de un objeto a otro.
     int mitad = int(imageSize(historia_gi).x) / 2;
     int escribe = int(d.cielo.w) % 2, lee = 1 - escribe;
     vec3 suma = vec3(0.0);
     vec2 momentos = vec2(0.0);
-    float pesos = 0.0, cuenta = 0.0, vecinos = 0.0, pesosM = 0.0;
-    ivec2 q = reproyectar(Pa);
+    float pesos = 0.0, cuenta = 0.0, vecinos = 0.0, pesosM = 0.0, movil_antes = 0.0;
+    ivec2 q = junto_a_movil ? ivec2(-1) : reproyectar(Pa);
     if (q.x >= 0) {
         ivec2 limite = ivec2(d.p_derecha.w, d.p_arriba.w) - 1;
+        // Con poca historia (tras un corte de cámara, lo recién aparecido), los vecinos se cogen más separados (cada 4,
+        // 3 o 2 píxeles, con un desplazamiento al azar): cada fotograma reparte el grano por una zona más ancha, como un
+        // filtro que se va cerrando, y el moteado desaparece en unos fotogramas en vez de en un segundo.
+        float nc = imageLoad(historia_gi, q + ivec2(lee * mitad, 0)).a;
+        int paso = nc < 4.0 ? 4 : nc < 8.0 ? 3 : nc < 16.0 ? 2 : 1;
+        ivec2 azar_q = paso > 1 ? ivec2(vec2(azar01(s), azar01(s)) * float(paso)) - paso / 2 : ivec2(0);
+        float tolerancia = 0.02 + 0.01 * distancia;
         for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
-            ivec2 qq = clamp(q + ivec2(dx, dy), ivec2(0), limite) + ivec2(lee * mitad, 0);
+            ivec2 qq = clamp(q + (dx == 0 && dy == 0 ? ivec2(0) : ivec2(dx, dy) * paso + azar_q), ivec2(0), limite) + ivec2(lee * mitad, 0);
             vec4 pos = imageLoad(historia_pos, qq);
-            if (pos.w < 0.5 || distance(pos.xyz, Pa) > 0.02 + 0.01 * distancia || dot(normal_de(pos.w), g.N) < 0.85) continue;
+            // De la misma superficie: cerca (más lejos cuanto más separados se cogen), en su plano y con su normal.
+            if (pos.w < 0.5 || distance(pos.xyz, Pa) > tolerancia * float(paso) || abs(dot(pos.xyz - Pa, g.N)) > tolerancia || dot(normal_de(pos.w), g.N) < 0.85) continue;
             vec4 h = imageLoad(historia_gi, qq);
-            vec2 m = imageLoad(historia_momentos, qq).rg;
-            if (any(isnan(h)) || any(isinf(h)) || any(isnan(m)) || any(isinf(m))) continue;
+            vec4 m4 = imageLoad(historia_momentos, qq);
+            vec2 m = m4.rg;
+            if (any(isnan(h)) || any(isinf(h)) || any(isnan(m4)) || any(isinf(m4))) continue;
             float centro = dx == 0 && dy == 0 ? 2.0 : 1.0;
+            movil_antes += m4.a * centro;
             suma += h.rgb * centro * h.a;
             pesos += centro * h.a;
             cuenta += h.a;
@@ -434,8 +606,29 @@ vec3 indirecta(Golpe g, vec3 Pa, ivec2 px, inout uint s, float distancia) {
             vecinos += 1.0;
         }
     }
+    if (pesos <= 0.0) {
+        // Sin historia: la de su misma pared, si la hay cerca (rescate), con poca confianza (se rehace en unos fotogramas).
+        if (rescate(Pa, g.N, distancia, s)) {
+            suma = rescate_gi; pesos = vecinos = pesosM = 1.0;
+            cuenta = clamp(rescate_cuenta * 0.25, 1.0, 6.0);
+            momentos = rescate_momentos;
+        }
+    }
     vec3 antes = pesos > 0.0 ? suma / pesos : vec3(0.0);
     float n = min((vecinos > 0.0 ? cuenta / vecinos : 0.0) + 1.0, 64.0);
+    // Los rayos de este fotograma: uno (medio) o dos (alto); más donde casi no hay historia (lo que acaba de aparecer),
+    // que es donde el grano se vería: seis sin ninguna, tres en los primeros fotogramas.
+    int rayos = nivel >= 3 ? 2 : 1;
+    if (n < 1.5) rayos = 6; else if (n < 5.0) rayos = 3;
+    movil_antes = pesosM > 0.0 ? movil_antes / pesosM : 0.0;
+    if (movil_antes > 0.05) rayos = max(rayos, 4);
+    rebote_movil = 0.0;
+    vec3 E = cielo_en(g.N);
+    if (nivel > 1) {
+        E = vec3(0.0);
+        for (int k = 0; k < rayos; k++) E += rebote(g, s, nivel >= 3);
+        E /= float(rayos);
+    }
     // Contra el retraso: una media rápida (unos 4 fotogramas) de la luz que llega y su dispersión. Si lo acumulado se
     // sale de ella (la luz ha cambiado de verdad: algo que tapaba se ha ido, se ha encendido una luz), se acerca y se
     // acumula de nuevo. Sin esto, lo que se mueve deja un rastro de luz de 64 fotogramas.
@@ -449,9 +642,14 @@ vec3 indirecta(Golpe g, vec3 Pa, ivec2 px, inout uint s, float distancia) {
         n = min(n, 8.0);
         cambio = max(cambio, clamp(abs(c - la) / max(c, 0.05), 0.0, 0.5));
     }
+    // Junto a algo que corre (un coche tapa el cielo del suelo que pisa y, un fotograma después, ya no): casi sin
+    // historia mientras esté cerca y unos fotogramas más (la marca se queda a la mitad en cada uno). Si no, el suelo
+    // guardaba la penumbra del coche y la dejaba detrás como una estela.
+    float movil = max(rebote_movil, movil_antes);
+    if (movil > 0.05) n = min(n, mix(8.0, 1.5, smoothstep(0.05, 0.3, movil)));
     vec3 acumulada = mix(antes, E, 1.0 / n);
     imageStore(historia_gi, px + ivec2(escribe * mitad, 0), vec4(acumulada, n));
-    imageStore(historia_momentos, px + ivec2(escribe * mitad, 0), vec4(m, 0.0, 0.0));
+    imageStore(historia_momentos, px + ivec2(escribe * mitad, 0), vec4(m, movil_px, max(rebote_movil, movil_antes * 0.5)));
     imageStore(historia_pos, px + ivec2(escribe * mitad, 0), vec4(g.P, clave_normal(g.N)));
     return acumulada;
 }
@@ -503,10 +701,15 @@ void main() {
         float tolerancia = 0.02 + 0.01 * distance(d.ojo.xyz, g.P);
         bool visto = false;
         for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
-            vec4 pos = imageLoad(historia_pos, clamp(ivec2(previo) + ivec2(dx, dy), ivec2(0), limite) + ivec2(lee * mitad, 0));
-            visto = visto || (g.hay ? pos.w > 0.5 && distance(pos.xyz, Pa) < tolerancia : pos.w < 0.5);
+            ivec2 qq = clamp(ivec2(previo) + ivec2(dx, dy), ivec2(0), limite) + ivec2(lee * mitad, 0);
+            vec4 pos = imageLoad(historia_pos, qq);
+            bool mismo = g.hay ? pos.w > 0.5 && distance(pos.xyz, Pa) < tolerancia : pos.w < 0.5;
+            visto = visto || mismo;
+            if (g.hay && !mismo && pos.w > 0.5 && imageLoad(historia_momentos, qq).b > 0.5) junto_a_movil = true;
         }
         if (!visto) previo = vec2(-1.0);
+        // Y el antialiasing temporal tampoco mezcla ahí con lo de antes (el borde oscuro del coche se quedaba dibujado).
+        if (junto_a_movil) cambio = 1.0;
     }
     vec2 movido = previo.x >= 0.0 ? previo - (vec2(px) + 0.5 + temblor) : vec2(-1e5);
     uint semilla = uint(px.x) * 1973u + uint(px.y) * 9277u + uint(d.cielo.w) * 26699u;
@@ -514,8 +717,10 @@ void main() {
         // Cielo: aquí no hay historia que guardar.
         int mitad = int(imageSize(historia_pos).x) / 2;
         imageStore(historia_pos, px + ivec2((int(d.cielo.w) % 2) * mitad, 0), vec4(0.0));
+        imageStore(historia_momentos, px + ivec2((int(d.cielo.w) % 2) * mitad, 0), vec4(0.0));
     } else {
         Pieza p = piezas[g.pieza];
+        movil_px = smoothstep(0.02, 0.1, distance(Pa, g.P));
         // La luz directa (sol y luces, con sus sombras) más la rebotada (que ya trae la del cielo, tapada por lo que haya).
         vec3 base = p.textura.x >= 0.0 ? p.color.rgb * color_textura(p, g) : p.color.rgb;
         // El sol con su sombra suave (acumulada), las luces con la suya y la luz rebotada.

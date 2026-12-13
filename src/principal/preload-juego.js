@@ -40,6 +40,8 @@ contextBridge.exposeInMainWorld('falcon', {
     disponible: () => ipcRenderer.invoke('rtx:disponible'),
     iniciar: (op) => ipcRenderer.invoke('rtx:iniciar', op),
     enviar: (linea) => ipcRenderer.send('rtx:a', linea),
+    malla: (clave, datos) => ipcRenderer.invoke('rtx:malla', clave, datos),   // una malla dinámica (orden «M»)
+    huesos: (desde, datos) => ipcRenderer.send('rtx:huesos', desde, datos),   // sus huesos de este fotograma (orden «h»)
     parar: () => ipcRenderer.send('rtx:parar'),
     alRecibir: escuchar('rtx:de'),
     alFotograma: escuchar('rtx:fotograma'),             // la imagen trazada, para pintarla en el lienzo

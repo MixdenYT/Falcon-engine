@@ -80,7 +80,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
     // FSR 1 (AMD): EASU y RCAS, con los encabezados del FidelityFX SDK de examples/native-rtx/ffx.
     const funciones = [];
     // Y el resplandor (resplandor_h.comp y resplandor_v.comp), con el mismo esquema de descriptores.
-    for (const [nombre, archivo] of [['easu', 'fsr_easu.comp'], ['rcas', 'fsr_rcas.comp'], ['resplandor_h', 'resplandor_h.comp'], ['resplandor_v', 'resplandor_v.comp'], ['taa', 'taa.comp'], ['taa_copia', 'taa_copia.comp'], ['dlss_final', 'dlss_final.comp']]) {
+    for (const [nombre, archivo] of [['easu', 'fsr_easu.comp'], ['rcas', 'fsr_rcas.comp'], ['resplandor_h', 'resplandor_h.comp'], ['resplandor_v', 'resplandor_v.comp'], ['taa', 'taa.comp'], ['taa_copia', 'taa_copia.comp'], ['dlss_final', 'dlss_final.comp'], ['piel', 'piel.comp']]) {
       const destino = join(build, nombre + '.spv');
       const c = spawnSync(process.env.GLSLANG, ['-V', '--target-env', 'vulkan1.2', join(ejemplo, archivo), '-o', destino], { encoding: 'utf8' });
       if (c.status !== 0) { console.error(c.stdout + c.stderr); process.exit(1); }
@@ -90,7 +90,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
       for (let i = 0; i < p.length; i += 16) filas.push('        ' + p.slice(i, i + 16).join(', '));
       funciones.push(`func ${nombre}() -> lista[entero]:\n    devolver [\n${filas.join(',\n')}\n    ]\n`);
     }
-    writeFileSync(join(ejemplo, 'fsr_spv.rau'), `# Generado desde fsr_easu.comp, fsr_rcas.comp, resplandor_h.comp, resplandor_v.comp, taa.comp, taa_copia.comp y dlss_final.comp con \`node herramientas/rtx-nativo.mjs\` (GLSLANG=…) · no editar a mano.\n# FSR 1 de AMD (FidelityFX SDK, licencia MIT: ffx/LICENSE.txt) , el resplandor y el TAA compilados a SPIR-V, en palabras de 32 bits.\n${funciones.join('\n')}`);
+    writeFileSync(join(ejemplo, 'fsr_spv.rau'), `# Generado desde fsr_easu.comp, fsr_rcas.comp, resplandor_h.comp, resplandor_v.comp, taa.comp, taa_copia.comp, dlss_final.comp y piel.comp con \`node herramientas/rtx-nativo.mjs\` (GLSLANG=…) · no editar a mano.\n# FSR 1 de AMD (FidelityFX SDK, licencia MIT: ffx/LICENSE.txt) , el resplandor y el TAA compilados a SPIR-V, en palabras de 32 bits.\n${funciones.join('\n')}`);
     console.log('fsr_spv.rau: EASU y RCAS');
     // FSR 3 (AMD): sus ocho pases, con sus enlaces (herramientas/fsr3-shaders.mjs).
     const { compilarFsr3 } = await import('./fsr3-shaders.mjs');

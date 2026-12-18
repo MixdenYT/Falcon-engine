@@ -104,8 +104,17 @@ export class Documento {
   get nodoSel() { return this.tipo === 'escena' && this.seleccion.length ? buscarNodo(this.datos.raiz, this.seleccion[this.seleccion.length - 1]) : null; }
 
   async guardar() {
+    if (this.soloLectura) return false;
+    // Serializar las escrituras de una pestaña para que una versión antigua
+    // nunca pueda terminar después de la nueva y sobrescribirla.
+    while (this.escribiendo) await this.escribiendo;
+    this.escribiendo = this.escribirVersion();
+    try { return await this.escribiendo; }
+    finally { this.escribiendo = null; }
+  }
+
+  async escribirVersion() {
     const p = est.proyecto;
-    if (this.soloLectura) return;
     const revision = this.historial.comenzar_guardado();
     const datos = this.tipo === 'blueprint' ? structuredClone(this.datos) : this.datos;
     if (this.tipo === 'script') await p.escribir(this.rel, datos);
@@ -117,9 +126,10 @@ export class Documento {
       this.ultimaCompilacion = r;
       bus.emit('bp:compilado', { doc: this, resultado: r });
     }
-    if (!this.historial.vigente(revision)) return;
+    if (!this.historial.vigente(revision)) return false;
     this.sucio = false;
     bus.emit('doc:guardado', this);
+    return true;
   }
 }
 

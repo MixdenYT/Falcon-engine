@@ -1,3 +1,4 @@
+import { instanciaEditor } from '../editor-rau.js';
 // Editor de materiales (.mat): vista previa, plantillas y grafo.
 import * as THREE from 'three';
 import { est, bus, abrirDocumento, archivosDeTipo, refrescarArchivos, log } from '../estado.js';
@@ -148,10 +149,7 @@ export async function crearDisposicionMaterial(contenedor) {
     menuBajo(boton, imgs.length ? imgs.map(a => ({ texto: a.rel, icono: 'imagen', marcado: a.rel === n.archivo, accion: () => doc.cambiar(() => { n.archivo = a.rel; }) })) : [{ texto: 'No hay imágenes: impórtalas en Recursos', desactivado: true }]);
   }
 
-  function compatiblesMat(a, b) {
-    if (a === 'cualquiera' || b === 'cualquiera') return true;
-    return a === b;
-  }
+  const compatiblesMat = instanciaEditor('Grafo').material;
 
   function montarGrafo() {
     if (esInstancia) { pintarInstancia(); return; }

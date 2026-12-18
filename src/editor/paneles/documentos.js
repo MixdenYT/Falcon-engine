@@ -49,7 +49,10 @@ export async function cerrar(d) {
   if (d.sucio) {
     const r = await confirmar({ titulo: `¿Guardar los cambios de «${d.titulo}»?`, mensaje: 'Si no los guardas, se perderán.', aceptar: 'Guardar', cancelar: 'Cancelar', tercero: 'No guardar' });
     if (r === false) return false;
-    if (r === true) await guardar(d);
+    if (r === true) {
+      await guardar(d);
+      if (d.sucio) return false;
+    }
   }
   cerrarDocumento(d);
   return true;

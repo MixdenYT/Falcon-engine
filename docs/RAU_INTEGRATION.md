@@ -120,3 +120,34 @@ npm test
 El compilador de Rau con runtime integrado genera `examples/native-rtx/build/falcon-rayos.exe` para Windows x64. El jugador y los personajes de los scripts reciben los contactos de `en_pared()` y `en_techo()`. Las tres variantes de `empujar` aplican un impulso al siguiente paso físico. Los ejes que se omiten valen cero.
 
 La prueba de compilación comprueba el formato y la arquitectura del ejecutable. Ejecutar el visor requiere Windows y una GPU compatible con el trazado de rayos por Vulkan.
+
+## Editor de escritorio
+
+El editor carga `src/editor/rau/editor.wasm` en su propia instancia de Rau. Los juegos exportados usan el núcleo de `src/motor/rau` y no necesitan el módulo del editor. El adaptador `src/editor/editor-rau.js` usa las firmas del compilador para traducir números, textos y booleanos. Cuando una función produce texto, la instancia lo conserva en `salida` hasta que el adaptador lo lee.
+
+| Fuente en `src/editor/rau` | Responsabilidad |
+| --- | --- |
+| `documentos.rau` | Historial por pestaña, agrupación de cambios, versión guardada, elección de vista, nombres e inserción de nodos |
+| `atajos.rau` | Acción del teclado según el foco, el modo y la selección |
+| `busqueda.rau` | Filtros de la paleta, búsqueda en scripts y distancia de edición con transposiciones |
+| `recetas.rau` | Catálogo de scripts, selección por dimensión e inserción en la clase |
+| `visores.rau` | Conversión de coordenadas, zoom, límites, transformaciones y órbita de la malla |
+| `grafos.rau` | Encuadre, selección, comentarios y reglas de conexión de materiales y Blueprints |
+
+El recorte de las cajas de colisión está en `src/motor/rau/recorte.rau`. El editor y el juego comparten ese cálculo.
+
+Para reconstruir y comprobar los dos módulos desde la raíz del repositorio se ejecuta lo siguiente.
+
+```sh
+node herramientas/compilar-nucleo-rau.mjs
+node herramientas/compilar-nucleo-rau.mjs --comprobar
+npm test
+npm run test:actualizaciones
+npm run test:editor
+```
+
+La última prueba usa Electron en una sesión gráfica. Crea un proyecto temporal con escenas 2D y 3D, un Blueprint, un material y un script. Comprueba los archivos después de cerrar el editor. La variable `FALCON_ELECTRON` permite indicar la ruta del ejecutable instalado.
+
+### Alcance pendiente
+
+La aplicación sigue usando JavaScript para la interacción con Electron, los permisos, el acceso a archivos, la presentación mediante DOM y Three.js, parte de la lógica del editor y del juego, el gestor de proyectos y la compatibilidad con Águila. El cargador WebAssembly de Rau también usa JavaScript. La prueba gráfica cubre los flujos anteriores y no acredita una sustitución completa del editor. El compilador fijado en CI (Rau 0.2.0) solo admite llamadas a bibliotecas nativas externas en Windows x64, según `docs/NATIVO.md` del repositorio de Rau.

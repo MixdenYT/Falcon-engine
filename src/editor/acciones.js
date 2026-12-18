@@ -18,7 +18,7 @@ const falcon = window.falcon;
 export async function guardar(doc = est.activo) {
   if (!doc) return;
   try {
-    await doc.guardar();
+    if (!await doc.guardar()) return;
     if (doc.tipo === 'escena') { log(`Escena guardada: ${doc.rel}`); bus.emit('escena:guardada', doc); }
     else if (doc.tipo === 'blueprint') {
       const r = doc.ultimaCompilacion;
@@ -39,13 +39,14 @@ export async function guardar(doc = est.activo) {
 export async function guardarTodo() {
   for (const d of est.docs) if (d.sucio) await guardar(d);
   await est.proyecto.guardar();
+  return !haySinGuardar();
 }
 
 export function haySinGuardar() { return est.docs.some(d => d.sucio); }
 
 // ---------- Probar ----------
 export async function probar(escena, { rtx = false } = {}) {
-  await guardarTodo();
+  if (!await guardarTodo()) return;
   const p = est.proyecto;
   let rel = escena || p.datos.escena_principal;
   if (!rel) {
@@ -73,7 +74,7 @@ export function puedeProbarNativo() {
 /** Compila el juego entero (también sus scripts y Blueprints) a un .exe con Rau y lo abre. Tarda unos segundos. */
 export async function probarNativo() {
   if (!puedeProbarNativo()) { avisar('El juego 100 % Rau, de momento, es para juegos 3D en Windows x64.', 'aviso'); return; }
-  await guardarTodo();
+  if (!await guardarTodo()) return;
   const d = est.activo && est.activo.tipo === 'escena' ? est.activo : null;
   const escena = d && d.datos?.tipo === '3D' ? d.rel : est.proyecto.datos.escena_principal;
   avisar('Compilando tu juego a código máquina con Rau…');
@@ -614,7 +615,7 @@ export async function dialogoExportar() {
     botones: [{ texto: 'Cerrar', valor: null }, {
       texto: 'Exportar', tipo: 'principal', icono: 'exportar', accion: async (dlg) => {
         if (!elegidas.size) { avisar('Elige al menos una plataforma.', 'aviso'); return false; }
-        await guardarTodo();
+        if (!await guardarTodo()) return false;
         const prog = c.querySelector('.progreso-export');
         prog.classList.remove('oculto');
         $$('.acciones button', dlg).forEach(b => b.disabled = true);

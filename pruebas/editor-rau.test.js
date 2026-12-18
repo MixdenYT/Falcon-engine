@@ -114,3 +114,47 @@ test('recorte Rau conserva el volumen con huecos superpuestos y no modifica las 
   assert.deepEqual(muro, caja(0, 10));
   assert.deepEqual(restarCajas(muro, [muro]), []);
 });
+
+test('grafos Rau conservan el ancla del zoom, los cables permitidos y los márgenes de comentarios', () => {
+  const g = instanciaEditor('Grafo');
+  g.iniciar();
+  g.incluir(-40, 100, 120, 120);
+  g.incluir(140, -50, 300, 180);
+  assert.deepEqual([g.comentario_x(), g.comentario_y(), g.comentario_ancho(), g.comentario_alto()], [-60, -100, 520, 340]);
+  g.encuadrar(960, 600);
+  assert.deepEqual([g.vista_x(), g.vista_y(), g.zoom()], [280, 215, 1]);
+  g.acercar(20, 10, 1, 200, 150, 1.5);
+  assert.deepEqual([g.vista_x(), g.vista_y(), g.zoom()], [-70, -60, 1.5]);
+  assert.ok(g.dentro(1, 2, 20, 12, 30, 40, 0, 0));
+  assert.ok(!g.conservar('exec', 'exec', false, true));
+  assert.ok(g.conservar('exec', 'exec', true, false));
+  assert.ok(!g.conservar('color', 'color', true, false));
+  assert.ok(g.conservar('color', 'color', false, true));
+  assert.ok(!g.material('color', 'numero'));
+  assert.ok(g.material('cualquiera', 'numero'));
+});
+
+test('dos guardados simultáneos se escriben en orden y un fallo conserva el documento pendiente', async t => {
+  const proyecto = est.proyecto;
+  t.after(() => { est.proyecto = proyecto; });
+  let liberar;
+  const espera = new Promise(resolve => { liberar = resolve; });
+  const escritos = [];
+  est.proyecto = { async escribir(rel, datos) {
+    if (datos === 'A') await espera;
+    if (datos === 'C') throw Error('sin espacio');
+    escritos.push(datos);
+  } };
+  const doc = new Documento('uno.rau', 'script', 'A');
+  const a = doc.guardar();
+  doc.cambiar(() => { doc.datos = 'B'; });
+  const b = doc.guardar();
+  assert.deepEqual(escritos, []);
+  liberar();
+  assert.deepEqual(await Promise.all([a, b]), [false, true]);
+  assert.deepEqual(escritos, ['A', 'B']);
+  assert.ok(!doc.sucio);
+  doc.cambiar(() => { doc.datos = 'C'; });
+  await assert.rejects(doc.guardar(), /sin espacio/);
+  assert.ok(doc.sucio);
+});

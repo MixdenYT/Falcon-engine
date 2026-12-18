@@ -1,0 +1,65 @@
+# Geometría y reglas comunes a los grafos de Blueprints y materiales.
+clase Grafo extiende Editor:
+    x0 = 0.0
+    x1 = 0.0
+    y0 = 0.0
+    y1 = 0.0
+    escala = 1.0
+    cx = 0.0
+    cy = 0.0
+
+    func iniciar():
+        x0 = 1e308
+        y0 = 1e308
+        x1 = -1e308
+        y1 = -1e308
+
+    func incluir(x: decimal, y_: decimal, ancho: decimal, alto: decimal):
+        x0 = minimo(x0, x)
+        y0 = minimo(y0, y_)
+        x1 = maximo(x1, x + ancho)
+        y1 = maximo(y1, y_ + alto)
+
+    func encuadrar(ancho: decimal, alto: decimal):
+        escala = maximo(0.3, minimo(1.0, minimo(ancho / (x1 - x0 + 80.0), alto / (y1 - y0 + 80.0))))
+        cx = (ancho - (x1 - x0) * escala) / 2.0 - x0 * escala
+        cy = (alto - (y1 - y0) * escala) / 2.0 - y0 * escala
+
+    func acercar(x: decimal, y_: decimal, anterior: decimal, px: decimal, py: decimal, factor: decimal):
+        escala = maximo(0.25, minimo(2.0, anterior * factor))
+        cx = px - (px - x) * escala / anterior
+        cy = py - (py - y_) * escala / anterior
+
+    func zoom() -> decimal:
+        devolver escala
+
+    func vista_x() -> decimal:
+        devolver cx
+
+    func vista_y() -> decimal:
+        devolver cy
+
+    func comentario_x() -> decimal:
+        devolver x0 - 20.0
+
+    func comentario_y() -> decimal:
+        devolver y0 - 50.0
+
+    func comentario_ancho() -> decimal:
+        devolver x1 - x0 + 40.0
+
+    func comentario_alto() -> decimal:
+        devolver y1 - y0 + 70.0
+
+    func dentro(x: decimal, y_: decimal, ancho: decimal, alto: decimal, ax: decimal, ay: decimal, bx: decimal, by: decimal) -> booleano:
+        devolver x >= minimo(ax, bx) y y_ >= minimo(ay, by) y x + ancho <= maximo(ax, bx) y y_ + alto <= maximo(ay, by)
+
+    func curva(a: decimal, b: decimal) -> decimal:
+        devolver maximo(40.0, abs(b - a) * 0.5)
+
+    func material(a: texto, b: texto) -> booleano:
+        devolver a == "cualquiera" o b == "cualquiera" o a == b
+
+    # Solo una entrada de datos y una salida de ejecución por pin.
+    func conservar(entrada: texto, salida: texto, mismo_destino: booleano, mismo_origen: booleano) -> booleano:
+        devolver no ((entrada != "exec" y mismo_destino) o (salida == "exec" y mismo_origen))

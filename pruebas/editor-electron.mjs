@@ -7,6 +7,8 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { datosProyecto, escenaVacia } from '../src/motor/proyecto.js';
+import { materialBasico } from '../src/motor/plantillas.js';
+import { blueprintVacio } from '../src/motor/blueprints.js';
 import { crearNodo } from '../src/motor/tipos.js';
 
 async function probar() {
@@ -48,6 +50,15 @@ async function probar() {
   campo.dispatchEvent(new Event('input'));
   verificar(document.querySelectorAll('.paleta-comandos .item').length === 1, 'filtro');
   campo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await abrirDocumento('prueba.bp');
+  await esperar('.grafo .pct');
+  const porcentaje = document.querySelector('.grafo .pct');
+  const antes = porcentaje.textContent;
+  document.querySelector('.grafo [data-z="+"]').click();
+  verificar(porcentaje.textContent !== antes, 'zoom de Blueprint');
+  await abrirDocumento('prueba.mat');
+  await esperar('.disp-material .grafo .nodo-g');
+  verificar(document.querySelectorAll('.disp-material .grafo .nodo-g').length > 1, 'grafo de material');
   await abrirDocumento('prueba.rau');
   await esperar('.entrada-dic.receta');
   verificar(est.modo === 'aguila', 'editor de scripts');
@@ -62,6 +73,8 @@ try {
   guardar('datos/falcon-datos.json', { ajustes: { recorridoVisto: true } });
   guardar('proyecto.falcon', { ...datosProyecto('Prueba'), escena_principal: '2D.fscn' });
   for (const dim of ['2D', '3D']) guardar(dim + '.fscn', escenaVacia(dim, crearNodo('Nodo' + dim, 'Escena')));
+  guardar('prueba.bp', blueprintVacio('Prueba'));
+  guardar('prueba.mat', materialBasico('Prueba'));
   writeFileSync(join(tmp, 'prueba.rau'), 'clase Prueba extiende Nodo:\n    valor = 1\n');
   writeFileSync(join(tmp, 'guion.js'), '(' + probar.toString() + ')()');
   const r = spawnSync(electron, ['.', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage',
@@ -74,7 +87,7 @@ try {
     const escena = JSON.parse(readFileSync(join(tmp, dim + '.fscn'), 'utf8'));
     assert.equal(escena.raiz.hijos[0].hijos[0].nombre, 'Torre2');
   }
-  console.log('Editor en Electron: escenas 2D y 3D, árbol, historial, guardado, paleta y scripts correctos.');
+  console.log('Editor en Electron: escenas 2D y 3D, árbol, historial, guardado, paleta, grafos y scripts correctos.');
 } finally {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
 }

@@ -490,7 +490,7 @@ async function preguntarSinGuardar() {
   if (!A.haySinGuardar()) return true;
   const r = await confirmar({ titulo: 'Hay cambios sin guardar', mensaje: 'Algunos archivos tienen cambios. ¿Quieres guardarlos antes de salir?', aceptar: 'Guardar y salir', cancelar: 'Cancelar', tercero: 'Salir sin guardar' });
   if (r === false) return false;
-  if (r === true) await A.guardarTodo();
+  if (r === true) return A.guardarTodo();
   return true;
 }
 

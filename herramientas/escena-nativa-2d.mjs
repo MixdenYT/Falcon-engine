@@ -13,6 +13,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import '../pruebas/dom.js';
+import { compiladorRau } from './rtx-nativo.mjs';
 import { Mundo, NodoVivo } from '../src/motor/mundo.js';
 import { nivelPlataformas, bpJugador, SCRIPTS } from '../src/motor/plantillas.js';
 import { claseBlueprint, generadoDe } from '../src/motor/blueprints.js';
@@ -25,11 +26,7 @@ export const DT = 1 / 60;
 
 /** El repositorio de Rau y su rau.exe, o null si no están (CI sin Windows, o sin Rau al lado). */
 export function rutasRau() {
-  // El mismo orden que herramientas/rtx-nativo.mjs: RAU_DIR, o el repositorio de Rau junto a este (../ara o ../ara-etapa5/ara).
-  const dir = [process.env.RAU_DIR, resolve(falcon, '../ara'), resolve(falcon, '../ara-etapa5/ara')].find((d) => d && existsSync(join(d, 'compilador/rau.rau')));
-  const exe = dir && [process.env.RAU, join(dir, 'target/x86_64-pc-windows-msvc/release/rau.exe'), join(dir, 'target/release/rau.exe')].find((e) => e && existsSync(e));
-  // Windows x64, o Windows ARM64, que corre el x64 emulado.
-  return process.platform === 'win32' && exe ? { dir, exe } : null;
+  return process.platform === 'win32' ? compiladorRau() : null;
 }
 
 // ---------- El guion ----------
@@ -287,8 +284,12 @@ export async function compilarNativo2d({ dir, exe }, salida = join(falcon, 'exam
   copyFileSync(join(dir, 'ejemplos/nativo/bufer.rau'), join(carpeta, 'nativo/bufer.rau'));
   for (const [nombre, texto] of await modulosDelJuego(nivel)) writeFileSync(join(carpeta, nombre), texto);
   const R = join(dir, 'crates/rau_wasm/runtime/rau_runtime.wasm'), wasm = join(carpeta, 'juego.wasm');
-  const r = spawnSync(exe, ['compilador/rau.rau'], { cwd: dir, input: `runtime ${R}\nwasm ${join(carpeta, 'juego.rau')} ${wasm}\nnativo ${wasm} ${R} ${salida}\n`, encoding: 'utf8' });
-  if (r.status !== 0 || !existsSync(salida) || /error/i.test(r.stdout + r.stderr)) {
+  const anterior = existsSync(R);
+  const r = !anterior
+    ? spawnSync(exe, ['compilar', 'juego.rau', '-o', resolve(salida)], { cwd: carpeta, encoding: 'utf8' })
+    : spawnSync(exe, ['compilador/rau.rau'], { cwd: dir, input: `runtime ${R}\nwasm ${join(carpeta, 'juego.rau')} ${wasm}\nnativo ${wasm} ${R} ${salida}\n`, encoding: 'utf8' });
+  if (r.error) throw r.error;
+  if (r.status !== 0 || !existsSync(salida) || (anterior && /error/i.test(r.stdout + r.stderr))) {
     // Los mensajes de error de `wasm` salen como listas de bytes UTF-8: se pasan a texto.
     const legible = (r.stdout + r.stderr).replace(/\[(\d+(?:, \d+)*)\]/g, (_, b) => '«' + Buffer.from(b.split(', ').map(Number)).toString('utf8') + '»');
     throw new Error(`el compilador de Rau falló (${r.status}):\n${legible}`);

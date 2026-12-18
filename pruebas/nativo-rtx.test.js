@@ -3,6 +3,7 @@
 // Necesita Windows, el compilador de Rau (RAU_DIR / RAU, ver herramientas/rtx-nativo.mjs) y una gráfica con trazado
 // de rayos; si falta algo, se salta.
 import test from 'node:test';
+import { ejecutarRau } from './ejecutar-rau.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -42,7 +43,8 @@ function wavDePrueba() {
 
 test('un .exe hecho solo con Rau traza rayos por hardware con Vulkan', { skip: sinEjemplo || (process.platform !== 'win32' && 'solo en Windows') }, (t) => {
   const c = spawnSync(process.execPath, [join(raiz, 'herramientas/rtx-nativo.mjs')], { encoding: 'utf8', env: { ...process.env, GLSLANG: '' } });
-  if (c.status !== 0) return t.skip('falta el compilador de Rau para Windows x64 (RAU_DIR / RAU)');
+  if (c.status !== 0 && /Falta el compilador/.test(c.stderr)) return t.skip('falta el compilador de Rau para Windows x64 (RAU_DIR / RAU)');
+  assert.equal(c.status, 0, c.stdout + c.stderr);
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-rtx-')), bmp = join(tmp, 'rayos.bmp');
   try {
     const r = spawnSync(join(raiz, 'examples/native-rtx/build/falcon-rayos.exe'), [join(raiz, 'examples/native-rtx/escena-de-prueba'), '--segundos=1.5', '--captura=' + bmp, '--sin-vsync'], { encoding: 'utf8', timeout: 60000 });
@@ -305,7 +307,7 @@ test('entrada.rau: teclas del proyecto y mando (XInput) con la distribución de 
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-entrada-'));
   try {
     for (const [de, a] of [['examples/native-rtx/entrada.rau', 'entrada.rau'], ['pruebas/rau/prueba_entrada_nativa.rau', 'prueba.rau']]) cpSync(join(raiz, de), join(tmp, a));
-    const r = spawnSync(rau.exe, [join(tmp, 'prueba.rau')], { encoding: 'utf8', timeout: 60000 });
+    const r = ejecutarRau(rau, tmp, 'prueba.rau');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /todo bien/);
     assert.doesNotMatch(r.stdout, /MAL/);

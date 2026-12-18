@@ -1,0 +1,56 @@
+name: Pruebas nativas de Falcon en Windows
+on:
+  push:
+    branches: [codex/rendimiento-rau]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compilador:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: MixdenYT/rau
+          ref: a24b1f8c0cb3f9b7becf246304b006807d9bfab7
+          persist-credentials: false
+      - run: |
+          sh herramientas/construir.sh
+          target/rau-propio/rau compilar compilador/orden.rau -o rau.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rau-windows
+          path: rau.exe
+          retention-days: 1
+  windows:
+    needs: compilador
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: MixdenYT/rau
+          ref: a24b1f8c0cb3f9b7becf246304b006807d9bfab7
+          path: .rau
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rau-windows
+          path: .rau/target/rau-propio
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - shell: pwsh
+        run: |
+          "RAU_DIR=$PWD\.rau" >> $env:GITHUB_ENV
+          "RAU=$PWD\.rau\target\rau-propio\rau.exe" >> $env:GITHUB_ENV
+          Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion
+      - run: npm ci --ignore-scripts
+      - run: node herramientas/parchear-three.cjs
+      - run: node herramientas/compilar-nucleo-rau.mjs --comprobar
+      - run: npm test

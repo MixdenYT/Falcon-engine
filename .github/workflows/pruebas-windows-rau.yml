@@ -53,4 +53,38 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node herramientas/parchear-three.cjs
       - run: node herramientas/compilar-nucleo-rau.mjs --comprobar
-      - run: npm test
+      - name: Vulkan en Windows con Mesa Lavapipe (CPU)
+        shell: pwsh
+        run: |
+          $destino = "$env:RUNNER_TEMP\vulkan"
+          New-Item -ItemType Directory -Path $destino | Out-Null
+          Set-Location $destino
+          function Descargar-Verificado($url, $archivo, $sha) {
+            Invoke-WebRequest $url -OutFile $archivo
+            if ((Get-FileHash $archivo -Algorithm SHA256).Hash -ne $sha) { throw "SHA256 incorrecto para $archivo" }
+          }
+          Descargar-Verificado 'https://vulkan.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip' 'vk.zip' 'c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f'
+          Descargar-Verificado 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z' 'mesa.7z' 'c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08'
+          Expand-Archive vk.zip -DestinationPath rt
+          7z x mesa.7z -omesa -bso0
+          if ($LASTEXITCODE) { throw 'No se pudo extraer Mesa' }
+          $rt = "$destino\rt\VulkanRT-X64-1.4.370.0-Components\x64"
+          $icd = Get-ChildItem mesa -Recurse -Filter 'lvp_icd*.json' | Where-Object FullName -Match 'x64|x86_64' | Select-Object -First 1
+          if (!$icd) { throw 'No se encuentra Lavapipe x64' }
+          $env:VK_DRIVER_FILES = $icd.FullName
+          $env:PATH = "$rt;$($icd.DirectoryName);$env:PATH"
+          "$rt" >> $env:GITHUB_PATH
+          $icd.DirectoryName >> $env:GITHUB_PATH
+          "VK_DRIVER_FILES=$env:VK_DRIVER_FILES" >> $env:GITHUB_ENV
+          & "$rt\vulkaninfo.exe" --summary
+          if ($LASTEXITCODE) { throw 'No se pudo iniciar Vulkan' }
+      - name: Ejecutar todas las pruebas sin omisiones
+        shell: pwsh
+        run: |
+          node herramientas/reconstruir-cqb.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test-reporter=tap pruebas/ejecutar.js | Tee-Object -FilePath resultados.tap
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Select-String '^# skipped 0$' resultados.tap) -or !(Select-String '^# pass [1-9][0-9]*$' resultados.tap)) {
+            throw 'Faltan pruebas o hubo omisiones'
+          }

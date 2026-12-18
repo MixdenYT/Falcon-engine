@@ -13,6 +13,8 @@ import { createRequire } from 'node:module';
 import { deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
+// En CI Lavapipe traza los píxeles por CPU. Conservamos resolución, duración simulada y aserciones.
+const tiempoVisor = process.env.VK_DRIVER_FILES?.includes('lvp_icd') ? 150000 : 60000;
 const raiz = fileURLToPath(new URL('..', import.meta.url));
 // El workflow de releases descarga solo src/, pruebas/, herramientas/…: sin examples/native-rtx no hay nada que probar.
 const sinEjemplo = !existsSync(join(raiz, 'examples', 'native-rtx', 'rayos.rau')) && 'este checkout no trae examples/native-rtx';
@@ -47,7 +49,7 @@ test('un .exe hecho solo con Rau traza rayos por hardware con Vulkan', { skip: s
   assert.equal(c.status, 0, c.stdout + c.stderr);
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-rtx-')), bmp = join(tmp, 'rayos.bmp');
   try {
-    const r = spawnSync(join(raiz, 'examples/native-rtx/build/falcon-rayos.exe'), [join(raiz, 'examples/native-rtx/escena-de-prueba'), '--segundos=1.5', '--captura=' + bmp, '--sin-vsync'], { encoding: 'utf8', timeout: 60000 });
+    const r = spawnSync(join(raiz, 'examples/native-rtx/build/falcon-rayos.exe'), [join(raiz, 'examples/native-rtx/escena-de-prueba'), '--segundos=1.5', '--captura=' + bmp, '--sin-vsync'], { encoding: 'utf8', timeout: tiempoVisor });
     if (r.status !== 0 && /vkCreateDevice|vkCreateInstance/.test(r.stdout)) return t.skip('esta gráfica no tiene trazado de rayos por hardware');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     // 17: el cubo oculto también se carga (empieza sin verse; la lógica del juego puede mostrarlo).
@@ -58,7 +60,7 @@ test('un .exe hecho solo con Rau traza rayos por hardware con Vulkan', { skip: s
     for (let i = 54; i < b.length; i += 4 * 997) colores.add(b.readUInt32LE(i));
     assert.ok(colores.size > 20, `solo ${colores.size} colores distintos`);
     // Maximizar la ventana no cierra el juego: la cadena de intercambio se rehace con el tamaño nuevo.
-    const m = spawnSync(join(raiz, 'examples/native-rtx/build/falcon-rayos.exe'), [join(raiz, 'examples/native-rtx/escena-de-prueba'), '--segundos=1.5', '--sin-vsync', '--maximizar=0.4'], { encoding: 'utf8', timeout: 60000 });
+    const m = spawnSync(join(raiz, 'examples/native-rtx/build/falcon-rayos.exe'), [join(raiz, 'examples/native-rtx/escena-de-prueba'), '--segundos=1.5', '--sin-vsync', '--maximizar=0.4'], { encoding: 'utf8', timeout: tiempoVisor });
     assert.equal(m.status, 0, m.stdout + m.stderr);
     assert.match(m.stdout, /ventana: \d+×\d+/);
     assert.doesNotMatch(m.stdout, /ha fallado/);
@@ -84,7 +86,7 @@ test('exportar un juego 3D 100 % en Rau: .exe nativo + juego/', { skip: sinEjemp
     const exe = join(destino, 'Mi juego-win32-x64-rau', 'Mi juego.exe');
     assert.equal(salidas[0].ejecutable, exe);
     assert.ok(existsSync(join(destino, 'Mi juego-win32-x64-rau', 'juego', 'proyecto.falcon')), 'lleva el proyecto');
-    const r = spawnSync(exe, ['--segundos=1', '--sin-vsync'], { encoding: 'utf8', timeout: 60000 });
+    const r = spawnSync(exe, ['--segundos=1', '--sin-vsync'], { encoding: 'utf8', timeout: tiempoVisor });
     if (r.status !== 0 && /vkCreateDevice|vkCreateInstance/.test(r.stdout)) return t.skip('esta gráfica no tiene trazado de rayos por hardware');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /17 piezas, \d+ tri.ngulos, 2 luces/);
@@ -122,14 +124,14 @@ test('juego nativo: cambiar de escena, señales y guardar', { skip: sinEjemplo |
     assert.match(c.stdout, /clases Uno, Oyente, Dos/);
     const exe = join(raiz, 'examples/native-rtx/build/falcon-rayos.exe');
     // La escena 1: la señal llega y pide la escena 2 (con --no-relanzar solo lo dice y se cierra).
-    const r = spawnSync(exe, [proyecto, '--sin-vsync', '--no-relanzar'], { encoding: 'utf8', timeout: 60000 });
+    const r = spawnSync(exe, [proyecto, '--sin-vsync', '--no-relanzar'], { encoding: 'utf8', timeout: tiempoVisor });
     if (r.status !== 0 && /vkCreateDevice|vkCreateInstance/.test(r.stdout)) return t.skip('esta gráfica no tiene trazado de rayos por hardware');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /recibe: desde uno/);
     assert.match(r.stdout, /escena: escenas\/nivel2\.fscn/);
     assert.equal(readFileSync(join(proyecto, '.guardado'), 'utf8'), 'record=12');
     // La escena 2, como la lanza el .exe: con los puntos de la 1 y lo guardado.
-    const r2 = spawnSync(exe, [proyecto, 'escenas/nivel2.fscn', '--puntos=3', '--segundos=0.5', '--sin-vsync'], { encoding: 'utf8', timeout: 60000 });
+    const r2 = spawnSync(exe, [proyecto, 'escenas/nivel2.fscn', '--puntos=3', '--segundos=0.5', '--sin-vsync'], { encoding: 'utf8', timeout: tiempoVisor });
     assert.equal(r2.status, 0, r2.stdout + r2.stderr);
     assert.match(r2.stdout, /nivel2: puntos 3, record 12/);
   } finally {
@@ -242,7 +244,7 @@ test('los scripts de Rau del proyecto corren dentro del .exe nativo', { skip: si
     // Primero sin pulsar nada: el juego sigue en marcha al final.
     const bmp = join(tmp, 'logica.bmp');
     // Con un clic en medio del botón (en píxeles de la imagen: el panel en 480,280 y el botón a 20,28 dentro, de 280×64).
-    const r = spawnSync(exe, [proyecto, '--segundos=1', '--sin-vsync', '--clic=640,340:0.3', '--captura=' + bmp], { encoding: 'utf8', timeout: 60000 });
+    const r = spawnSync(exe, [proyecto, '--segundos=1', '--sin-vsync', '--clic=640,340:0.3', '--captura=' + bmp], { encoding: 'utf8', timeout: tiempoVisor });
     if (r.status !== 0 && /vkCreateDevice|vkCreateInstance/.test(r.stdout)) return t.skip('esta gráfica no tiene trazado de rayos por hardware');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /texto de la lógica: desde el inspector\n/);
@@ -283,7 +285,7 @@ test('los scripts de Rau del proyecto corren dentro del .exe nativo', { skip: si
 
     // Después pulsando «accion» a los 0,3 s: el script lo ve y gana la partida.
     const bmp2 = join(tmp, 'final.bmp');
-    const r2 = spawnSync(exe, [proyecto, '--segundos=1', '--pulsar=accion:0.3', '--sin-vsync', '--captura=' + bmp2], { encoding: 'utf8', timeout: 60000 });
+    const r2 = spawnSync(exe, [proyecto, '--segundos=1', '--pulsar=accion:0.3', '--sin-vsync', '--captura=' + bmp2], { encoding: 'utf8', timeout: tiempoVisor });
     assert.equal(r2.status, 0, r2.stdout + r2.stderr);
     assert.match(r2.stdout, /texto de la lógica: desde el inspector · pulsado/);
     // Ganar para la lógica (se avisa una sola vez) y enseña la pantalla del final, con su botón verde (61, 220, 132).
@@ -342,7 +344,7 @@ test('juego nativo: ajustes gráficos de serie y desde un script', { skip: sinEj
     if (c.status !== 0 && /Falta el compilador/.test(c.stderr)) return t.skip('falta el compilador de Rau para Windows x64 (RAU_DIR / RAU)');
     assert.equal(c.status, 0, c.stdout + c.stderr);
     const exe = join(raiz, 'examples/native-rtx/build/falcon-rayos.exe');
-    const r = spawnSync(exe, [proyecto, '--segundos=1', '--sin-vsync'], { encoding: 'utf8', timeout: 60000 });
+    const r = spawnSync(exe, [proyecto, '--segundos=1', '--sin-vsync'], { encoding: 'utf8', timeout: tiempoVisor });
     if (r.status !== 0 && /vkCreateDevice|vkCreateInstance/.test(r.stdout)) return t.skip('esta gráfica no tiene trazado de rayos por hardware');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /serie: bajo medio fsr/);

@@ -135,6 +135,7 @@ externa "rau:indirecta" func vk_construir_ea(f: entero, ordenes: entero, n: u32,
 externa "rau:indirecta" func vk_direccion_ea(f: entero, dispositivo: entero, info: entero) -> entero
 
 const WM_DESTROY = 2
+const WM_SIZE = 5
 const WM_PAINT = 15
 const WM_CLOSE = 16
 const WS_OVERLAPPEDWINDOW_VISIBLE = 281673728
@@ -153,12 +154,17 @@ const DESC_EA = 1000150000
 const ETAPA_COMPUTO = 32
 
 global cerrada = falso
+global recrear_cadena = falso
 global fallos = 0
 # Mientras vale, crear_bufer_vk reserva en la memoria de la gráfica sin verla desde el programa (construir_ea).
 global solo_grafica = falso
 
 func ventana_proc(ventana: entero, mensaje: entero, w: entero, l: entero) -> entero:
     m = mensaje % 4294967296
+    # Algunos controladores siguen presentando a la resolución anterior sin marcar
+    # la cadena como desfasada. Hacer el cambio en el bucle, fuera de la llamada de Windows.
+    si m == WM_SIZE:
+        recrear_cadena = verdadero
     si m == WM_PAINT:
         ValidateRect(ventana, 0)
         devolver 0
@@ -1664,7 +1670,6 @@ salto_antes = falso
 raton_atrapado = falso
 # Para el ratón: dos POINT y dos RECT (no en `w`, donde va el título, que puede ser largo).
 raton_bufer = bufer(64)
-recrear_cadena = falso
 boton_antes = falso
 
 # Las luces (32 bytes cada una): posición y alcance, color y radio.
@@ -2272,6 +2277,7 @@ poner_i32(tras_trazar, 20, 32 + 64)
 
 # La cadena de intercambio (VkSwapchainCreateInfoKHR): imágenes de la ventana a las que se copia la del shader.
 caps = bufer(52)
+recrear_cadena = falso
 bien(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(fisico, superficie, direccion(caps, 0)), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")
 ancho_v = leer_i32(caps, 8)
 alto_v = leer_i32(caps, 12)
@@ -3515,6 +3521,7 @@ mientras no enlace y no cerrada y fallos == 0:
         cadena_vk = leer_i64(s, 0)
         poner_i64(presentar, 64, cadena_vk)
         vkGetSwapchainImagesKHR(dispositivo, cadena_vk, direccion(cuenta, 0), 0)
+        soltar_bufer(imagenes_v)
         imagenes_v = bufer(8 * maximo(leer_i32(cuenta, 0), 1))
         vkGetSwapchainImagesKHR(dispositivo, cadena_vk, direccion(cuenta, 0), direccion(imagenes_v, 0))
         poner_i32(region, 68, ancho_v)

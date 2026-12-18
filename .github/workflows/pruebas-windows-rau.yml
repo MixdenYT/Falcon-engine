@@ -19,7 +19,7 @@ jobs:
       - run: |
           sh herramientas/construir.sh
           target/rau-propio/rau compilar compilador/orden.rau -o rau.exe
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: rau-windows
           path: rau.exe
@@ -38,7 +38,7 @@ jobs:
           ref: a24b1f8c0cb3f9b7becf246304b006807d9bfab7
           path: .rau
           persist-credentials: false
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
           name: rau-windows
           path: .rau/target/rau-propio
@@ -53,7 +53,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node herramientas/parchear-three.cjs
       - run: node herramientas/compilar-nucleo-rau.mjs --comprobar
-      - name: Vulkan en Windows con Mesa Lavapipe (CPU)
+      - name: Vulkan con Mesa Lavapipe (CPU) y audio virtual en Windows
         shell: pwsh
         run: |
           $destino = "$env:RUNNER_TEMP\vulkan"
@@ -84,6 +84,18 @@ jobs:
           "VK_DRIVER_FILES=$env:VK_DRIVER_FILES" >> $env:GITHUB_ENV
           & "$rt\vulkaninfo.exe" --summary
           if ($LASTEXITCODE) { throw 'No se pudo iniciar Vulkan' }
+          # El servidor no tiene altavoces. Se usa una salida virtual firmada por Microsoft
+          # para que el WAV de la escena pase de verdad por MCI.
+          Descargar-Verificado 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.wdk.x64/10.0.26100.6584/microsoft.windows.wdk.x64.10.0.26100.6584.nupkg' 'wdk.zip' 'c393d03dfb640b5c92f546b32f6770ef68cd3aaf691956e7d66d8e2c28a1b55e'
+          Descargar-Verificado 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip' 'audio.zip' 'b950e39f01af1d04ea623c8f6d8eb9b6ea5c477c637295fabf20631c85116bfb'
+          7z e wdk.zip -r devcon.exe -bso0 -y
+          if ($LASTEXITCODE) { throw 'No se pudo extraer DevCon' }
+          Expand-Archive audio.zip -DestinationPath audio
+          Set-Service Audiosrv -StartupType Manual
+          Start-Service Audiosrv
+          .\devcon.exe install "$destino\audio\vbMmeCable64_win10.inf" VBAudioVACWDM
+          if ($LASTEXITCODE) { throw 'No se pudo instalar la salida de sonido virtual' }
+          Get-CimInstance Win32_SoundDevice | Select-Object Name, Status
       - name: Ejecutar todas las pruebas sin omisiones
         shell: pwsh
         run: |

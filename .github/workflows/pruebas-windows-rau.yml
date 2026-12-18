@@ -11,7 +11,7 @@ jobs:
   compilador:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: MixdenYT/rau
           ref: a24b1f8c0cb3f9b7becf246304b006807d9bfab7
@@ -19,7 +19,7 @@ jobs:
       - run: |
           sh herramientas/construir.sh
           target/rau-propio/rau compilar compilador/orden.rau -o rau.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: rau-windows
           path: rau.exe
@@ -29,20 +29,20 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: MixdenYT/rau
           ref: a24b1f8c0cb3f9b7becf246304b006807d9bfab7
           path: .rau
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           name: rau-windows
           path: .rau/target/rau-propio
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '26'
       - shell: pwsh
@@ -71,6 +71,12 @@ jobs:
           $rt = "$destino\rt\VulkanRT-X64-1.4.370.0-Components\x64"
           $icd = Get-ChildItem mesa -Recurse -Filter 'lvp_icd*.json' | Where-Object FullName -Match 'x64|x86_64' | Select-Object -First 1
           if (!$icd) { throw 'No se encuentra Lavapipe x64' }
+          # El cargador de Windows ignora VK_DRIVER_FILES con permisos elevados.
+          # Registrar el ICD solo en esta máquina efímera de GitHub.
+          $clave = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          if (!(Test-Path $clave)) { New-Item -Path $clave -Force | Out-Null }
+          New-ItemProperty -Path $clave -Name $icd.FullName -Value 0 -PropertyType DWord | Out-Null
+          Get-Content $icd.FullName
           $env:VK_DRIVER_FILES = $icd.FullName
           $env:PATH = "$rt;$($icd.DirectoryName);$env:PATH"
           "$rt" >> $env:GITHUB_PATH

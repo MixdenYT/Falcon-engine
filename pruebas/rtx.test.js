@@ -89,9 +89,9 @@ test('falcon-rayos.exe --enlace: traza la escena de prueba, sigue las órdenes d
   if (!existsSync(join(proyecto, 'proyecto.falcon'))) return t.skip('falta la escena de prueba (examples/native-rtx)');
   const W = 320, H = 180;
   const p = spawn(trazador, [proyecto, '--enlace', `--tamano=${W}x${H}`, '--fotogramas=' + archivo], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  let texto = '';
+  let texto = '', sinVulkan = false;
   const fotogramas = [];
-  const fin = new Promise((ok) => p.on('exit', ok));
+  const fin = new Promise((ok, error) => { p.once('error', error); p.once('close', ok); });
   p.stdout.setEncoding('utf8');
   p.stdout.on('data', (d) => {
     texto += d;
@@ -110,12 +110,12 @@ test('falcon-rayos.exe --enlace: traza la escena de prueba, sigue las órdenes d
         else p.stdin.end('q\n');
       }
       if (linea.startsWith('LISTO')) p.stdin.write('c 0 3 12 0 -0.24 -0.97 1 0 0 0 0.97 -0.24 60\nf\n');
-      if (/vkCreateDevice|vkCreateInstance|ray_query/.test(linea)) t.skip('esta gráfica no tiene trazado de rayos por hardware');
+      if (/vkCreateDevice|vkCreateInstance|ray_query/.test(linea)) sinVulkan = true;
     }
   });
   const codigo = await fin;
   rmSync(tmp, { recursive: true, force: true });
-  if (t.skipped) return;
+  if (codigo !== 0 && sinVulkan) return t.skip('Vulkan no pudo iniciar el trazado de rayos');
   assert.equal(codigo, 0, 'sale bien al recibir «q»');
   assert.equal(fotogramas.length, 2, 'un fotograma por cada «f»');
   assert.equal(fotogramas[0].length, W * H * 4, 'RGBA de 8 bits');

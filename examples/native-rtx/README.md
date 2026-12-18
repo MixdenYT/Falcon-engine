@@ -181,7 +181,13 @@ Prueba: `pruebas/rtx.test.js` (las órdenes, y el trazador de verdad con la esce
 ## Qué falta para jugar así
 
 Lo que está a medias lleva `shortcut:` en el código.
-- **El resto de la lógica 3D en nativo.** Toda la API de `motor.rau` compila en el `.exe`, así que cualquier juego se puede exportar; pero esto todavía no hace nada (y al compilar se avisa de cada script que lo usa): `disparar_rayo`, llamar a funciones de otro script por su nombre (`llamar`, `consultar`), `empujar`, animaciones, mosaicos, partículas y lo táctico (armas, puertas, patrullas). Ya funcionan:
+- **IA y cámara en Rau.** Al volver a exportar el proyecto, la cámara en tercera persona se acerca al personaje cuando una pared fija bloquea la vista. Los personajes usan las mismas cajas para decidir si ven al objetivo y para calcular rutas A*.
+  - `detectar(objetivo, alcance, angulo)` comprueba la visibilidad, el alcance horizontal y el campo de visión en grados. `apuntar_a(objetivo)` orienta al personaje en el plano horizontal.
+  - `recordar_objetivo(objetivo)` guarda la posición en ese instante. `investigar(velocidad)` lleva al personaje a esa posición aunque el objetivo se haya movido.
+  - Para usar `patrullar(velocidad)`, configura `ruta_patru` con nombres separados por punto y coma, por ejemplo `Entrada;Escalera;Patio`. Si está vacía, se usan los hijos del grupo `patrulla`.
+  - `buscar_cobertura(objetivo, velocidad)` elige el punto más cercano del grupo `cobertura` a un máximo de 7 metros que una pared oculte del objetivo. Si no encuentra ninguno, investiga la última posición recordada.
+  - En `proyecto.falcon`, `navegacion` contiene los límites `[xMin, zMin, xMax, zMax]`. Por defecto son `[-9, -12, 9, 12]`. La cuadrícula tiene celdas de medio metro y admite hasta un millón de celdas.
+- **El resto de la lógica 3D en nativo.** El exportador avisa de las llamadas que aún carecen de efecto, entre ellas `disparar_rayo`, `llamar`, `consultar`, `oir_disparo`, armas, puertas, animaciones, mosaicos y partículas. Ya funcionan los impulsos con `empujar` y las siguientes funciones.
   - los choques (`toca`, `deja_de_tocar` y `tocando()`, con las reglas de `contactos` de `mundo3d.js`; los modelos cuentan con la caja de la forma unidad);
   - el sonido (`sonar`, `musica`, `parar_musica` con MCI de Windows: WAV y MP3, no OGG; un archivo que no se puede reproducir lo dice por la consola);
   - **varias escenas**: la lógica de todas las escenas 3D va dentro; `cambiar_escena("nivel2")` y `reiniciar_nivel()` vuelven a lanzar el `.exe` con esa escena y los puntos (`--puntos=N`); `--no-relanzar` solo dice adónde iría (para pruebas);

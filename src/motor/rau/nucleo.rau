@@ -80,6 +80,9 @@ clase Fisica3D extiende Nucleo:
     func preparar():
         f.preparar()
 
+    func candidatas() -> entero:
+        devolver f.candidatas
+
     func empezar_personaje():
         f.empezar_personaje()
 

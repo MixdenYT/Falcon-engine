@@ -352,3 +352,29 @@ test('juego nativo: ajustes gráficos de serie y desde un script', { skip: sinEj
     assert.match(r.stdout, /DLSS: .*\((se usa|sigue con) FSR\)|reescalado: FSR/);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('el exportador nativo compila contactos e impulsos para Windows desde Rau', { skip: sinEjemplo, timeout: 120000 }, async t => {
+  const { compiladorRau, compilarJuegoNativo3d } = await import('../herramientas/rtx-nativo.mjs');
+  if (!compiladorRau()) return t.skip('falta el compilador de Rau');
+  const tmp = mkdtempSync(join(tmpdir(), 'falcon-contactos-'));
+  try {
+    const proyecto = join(tmp, 'proyecto');
+    cpSync(join(raiz, 'examples/native-rtx/escena-de-prueba'), proyecto, { recursive: true });
+    mkdirSync(join(proyecto, 'scripts'));
+    writeFileSync(join(proyecto, 'scripts/choques.rau'), [
+      'clase Choques extiende Personaje3D:',
+      '    cuando se_actualiza(delta):',
+      '        si yo.en_pared() o yo.en_techo():',
+      '            yo.empujar(1.0, 2.0, 3.0)', '',
+    ].join('\n'));
+    const fscn = join(proyecto, 'escenas/prueba.fscn'), escena = JSON.parse(readFileSync(fscn, 'utf8'));
+    escena.raiz.hijos.push({ id: 'choques', nombre: 'Choques', tipo: 'Personaje3D', props: {}, hijos: [], script: 'scripts/choques.rau' });
+    writeFileSync(fscn, JSON.stringify(escena));
+    const r = await compilarJuegoNativo3d({ proyecto, build: join(tmp, 'build') });
+    assert.deepEqual(r.logica.avisos, []);
+    assert.deepEqual(r.logica.clases, ['Choques']);
+    const exe = readFileSync(r.salida);
+    assert.equal(exe.toString('ascii', 0, 2), 'MZ');
+    assert.equal(exe.readUInt16LE(exe.readUInt32LE(60) + 4), 0x8664);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});

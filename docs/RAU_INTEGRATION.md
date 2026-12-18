@@ -97,3 +97,26 @@ Referencia: `ara-etapa5/ara/docs/NATIVO.md`. Las líneas citadas son de Rau `7e4
   - `pruebas/nativo-2d.test.js` comprueba que el `.exe` y Falcon (wasm, con el anfitrión de JS) dan lo mismo bit a bit en cada paso: personajes, contactos, puntos, estado y nodos.
   - El wasm de los scripts en Falcon no cambia: sin cuerpos, el compilador saca el mismo módulo.
 - En wasm, una `externa "x.dll"` se importa del módulo `"x.dll"`. El cargador solo da los módulos `rau` y `anfitrion` (`rau.mjs:311`), así que un script de juego que la declare no se puede instanciar. Es una deducción del código; no se ha probado.
+
+## Rendimiento y animación 3D
+
+- Con al menos 64 sólidos base y radios de hasta 0,5 m, `fisica3d.rau` selecciona franjas de 4 m sobre el eje perpendicular al desplazamiento. Los móviles y los cuerpos temporales siempre participan. El orden de resolución se conserva. `fisica3d.candidatas()` cuenta las cajas consideradas en los tres recorridos principales del último movimiento, sin contar la construcción de las franjas ni los empujes secundarios.
+- `espacio3d.rau` reutiliza los bloqueos y marca las celdas que visita cada consulta de A*. Una nueva búsqueda vuelve a comprobar los obstáculos aunque coincidan el origen y la meta con la búsqueda anterior.
+- `visual3d.rau` calcula la envolvente de la pose tras el agarre de las armas. Three.js recorta por cámara, incluidas las cámaras de sombra. No se descarta la animación ni se ocultan nodos globalmente. Los brazos en primera persona, los modelos con deformación por objetivos y los pesos de piel incompatibles conservan el dibujo sin ese filtro. El trazador RTX tiene su propio recorrido.
+- La mezcla de clips conserva los pesos al interrumpir una transición y sincroniza la fase entre caminar y correr. El editor permite comparar el ritmo del visor con 30, 60 o 120 FPS en **Rendimiento**. Congelar la lectura deja el visor en marcha. El objetivo no cambia la frecuencia de dibujo.
+
+### Exportar un ejecutable 3D desde Linux x86-64
+
+Con los repositorios `rau` y `Falcon-engine` en la misma carpeta, primero ejecuta `sh herramientas/construir.sh` en Rau. En Falcon, con las dependencias instaladas, ejecuta:
+
+```sh
+export RAU_DIR="$(cd ../rau && pwd)"
+export RAU="$RAU_DIR/target/rau-propio/rau"
+node herramientas/rtx-nativo.mjs --proyecto=examples/native-rtx/escena-de-prueba
+node herramientas/compilar-nucleo-rau.mjs --comprobar
+npm test
+```
+
+El compilador de Rau con runtime integrado genera `examples/native-rtx/build/falcon-rayos.exe` para Windows x64. El jugador y los personajes de los scripts reciben los contactos de `en_pared()` y `en_techo()`. Las tres variantes de `empujar` aplican un impulso al siguiente paso físico. Los ejes que se omiten valen cero.
+
+La prueba de compilación comprueba el formato y la arquitectura del ejecutable. Ejecutar el visor requiere Windows y una GPU compatible con el trazado de rayos por Vulkan.

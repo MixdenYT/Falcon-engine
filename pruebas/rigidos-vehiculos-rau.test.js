@@ -18,7 +18,7 @@ const saltar = !exe && 'falta el compilador de Rau (RAU_DIR / RAU)';
 function ejecutar(programa) {
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-fisica-'));
   try {
-    for (const m of ['rigidos3d.rau', 'vehiculo3d.rau']) copyFileSync(join(raiz, 'src/motor/rau', m), join(tmp, m));
+    for (const m of ['rigidos3d.rau', 'vehiculo3d.rau', 'fisica3d.rau']) copyFileSync(join(raiz, 'src/motor/rau', m), join(tmp, m));
     copyFileSync(join(raiz, 'pruebas/rau', programa), join(tmp, programa));
     const r = spawnSync(exe, [join(tmp, programa)], { encoding: 'utf8', timeout: 120000 });
     assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -29,3 +29,4 @@ function ejecutar(programa) {
 
 test('rigidos3d.rau: reposo, torres, rebotes, choques, rodadura, sueño y determinismo', { skip: saltar }, () => ejecutar('prueba_rigidos3d.rau'));
 test('vehiculo3d.rau: suspensión, aceleración y marchas, frenada, giro, freno de mano, aerodinámica, aparcado en un peralte y determinismo', { skip: saltar }, () => ejecutar('prueba_vehiculo3d.rau'));
+test('fisica3d.rau nativa: franjas, impulsos y contactos de pared, suelo y techo', { skip: saltar }, () => ejecutar('prueba_fisica3d.rau'));

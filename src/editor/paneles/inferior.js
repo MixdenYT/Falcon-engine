@@ -3,6 +3,7 @@ import { est, bus, documento, archivosDeTipo, registros } from '../estado.js';
 import { abrirArchivo } from '../acciones.js';
 import { icono } from '../../ui/iconos.js';
 import { el, esc, $, $$, hora, pintarDeslizador } from '../../ui/componentes.js';
+import { nucleoRau } from '../../motor/nucleo-rau.js';
 import { crearInterprete, aTexto } from '../../aguila/index.js';
 
 let erroresJuego = 0;
@@ -70,6 +71,13 @@ export function crearInferior(contenedor, op = {}) {
         <span class="rend-titulo">Diagnóstico del visor 3D</span>
         <span class="rend-meta"><b data-k="calidad">—</b><span data-k="estado">Esperando métricas…</span><span data-k="gi">GI —</span><span data-k="pixel">Escala —</span></span>
       </div>
+      <div class="rend-control">
+        <label>Objetivo <select class="campo" aria-label="Objetivo de fotogramas por segundo">
+          <option value="30">30 FPS</option><option value="60" selected>60 FPS</option><option value="120">120 FPS</option>
+        </select></label>
+        <output data-k="margen">Esperando el primer segundo…</output>
+        <button type="button" class="btn peq" disabled>Congelar métricas</button>
+      </div>
       <div class="rend-grid">
         <div class="rend-metrica"><span>Ritmo del bucle</span><b data-k="fps">—</b></div>
         <div class="rend-metrica"><span>Llamadas de dibujo</span><b data-k="calls">—</b></div>
@@ -81,18 +89,46 @@ export function crearInferior(contenedor, op = {}) {
         <div class="rend-metrica"><span>Captura GPU / sonda</span><b data-k="gpu">—</b></div>
         <div class="rend-metrica rend-ancha"><span>Pases (CPU · dibujos)</span><b data-k="pases">—</b></div>
       </div>
-      <div class="rend-pie">Los contadores corresponden al último fotograma renderizado. El tiempo GPU solo aparece si el navegador admite temporización asíncrona.</div>
+      <div class="rend-pie">El objetivo compara el ritmo del visor y no limita los FPS. Los contadores son del último cuadro de la muestra. El tiempo GPU solo aparece si el navegador admite temporización asíncrona.</div>
     </div>`);
     c.append(panel);
     const numero = (v) => Number.isFinite(v) ? v.toLocaleString('es-ES', { maximumFractionDigits: 1 }) : '—';
     const fijar = (k, v) => { const e = panel.querySelector(`[data-k="${k}"]`); if (e) e.textContent = v; };
+    const objetivo = panel.querySelector('select'), boton = panel.querySelector('button');
+    const margen = panel.querySelector('output');
+    let ultimo, mostrado, congelado = false, visual;
+    function comparar() {
+      const fps = mostrado?.fpsVisor;
+      if (!(fps > 0) || !Number.isFinite(fps)) {
+        margen.textContent = 'Esperando el primer segundo…';
+        margen.removeAttribute('data-estado');
+        return;
+      }
+      const meta = Number(objetivo.value);
+      const ms = visual ? visual.margenMs(fps, meta) : 1000 / meta - 1000 / fps;
+      margen.dataset.estado = ms < -0.05 ? 'lento' : 'bien';
+      const estado = Math.abs(ms) < 0.05 ? 'En el objetivo' : (ms < 0 ? 'Exceso' : 'Margen') + ' de ' + numero(Math.abs(ms)) + ' ms';
+      margen.textContent = numero(1000 / fps) + ' ms por cuadro · ' + estado;
+    }
+    nucleoRau().then(n => { visual = n.visual3d; comparar(); }).catch(() => { /* cálculo local */ });
+    objetivo.onchange = comparar;
+    boton.onclick = () => {
+      congelado = !congelado;
+      boton.textContent = congelado ? 'Reanudar métricas' : 'Congelar métricas';
+      if (!congelado) actualizar(ultimo);
+    };
     const actualizar = (d) => {
       if (!d) return;
+      ultimo = d;
+      if (congelado) return;
+      mostrado = d;
+      boton.disabled = false;
+      comparar();
       fijar('calidad', d.calidad ? `Calidad ${d.calidad}` : 'Calidad —');
       fijar('estado', d.estado || 'Renderizador activo');
       fijar('gi', d.giDisponible ? 'GI disponible' : 'GI no disponible');
       fijar('pixel', `Escala ${numero(d.pixelRatio)}×`);
-      fijar('fps', numero(d.fpsVisor));
+      fijar('fps', d.fpsVisor > 0 ? numero(d.fpsVisor) + ' FPS' : '—');
       fijar('calls', numero(d.llamadasDibujo));
       fijar('triangulos', numero(d.triangulos));
       fijar('geometrias', numero(d.geometrias));

@@ -516,7 +516,15 @@
 
 
 /* ---------- Diagnóstico de rendimiento 3D ---------- */
-.rendimiento { padding: 8px 12px 10px; overflow: auto; }
+.inferior:not(.plegado):has(.rendimiento) { height: clamp(168px, 34vh, 296px); }
+.rendimiento { padding: 8px 12px 10px; overflow: auto; container-type: inline-size; }
+.rend-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 8px; font-size: 12px; }
+.rend-control select.campo { width: auto; height: 30px; font-size: 12px; margin-left: 4px; }
+.rend-control output { font-variant-numeric: tabular-nums; color: var(--texto-2); }
+.rend-control output[data-estado="lento"] { color: var(--error); }
+.rend-control output[data-estado="bien"] { color: var(--verde); }
+.rend-control button { margin-left: auto; min-width: 142px; }
+.rend-control :focus-visible { outline: 2px solid var(--verde); outline-offset: 2px; }
 .rend-cab { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 22px; margin-bottom: 7px; }
 .rend-titulo { font-size: 12px; font-weight: 800; color: var(--texto-2); letter-spacing: .02em; }
 .rend-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 12px; color: var(--texto-2); }
@@ -526,14 +534,21 @@
 .rend-metrica { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px; border: 1px solid var(--borde-suave); border-radius: 8px; background: var(--fondo); }
 .rend-metrica span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-2); font-size: 12px; }
 .rend-metrica b { flex: none; font: 700 13px var(--mono); color: var(--texto); font-variant-numeric: tabular-nums; }
-.rend-metrica:first-child b { color: var(--verde); }
+
 .rend-ancha { grid-column: 1 / -1; }
 .rend-ancha b { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; font-size: 12px; }
 .rend-ancha b i { font-style: normal; color: var(--texto-2); }
 .rend-pie { margin-top: 6px; color: var(--texto-3); font-size: 10px; line-height: 1.3; }
-@media (max-width: 900px) {
+@container (max-width: 980px) {
   .rend-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rend-cab { align-items: flex-start; flex-direction: column; gap: 4px; }
+}
+
+@container (max-width: 510px) {
+  .rend-grid { grid-template-columns: minmax(0, 1fr); }
+  .rend-control output { order: 1; width: 100%; }
+  .rend-ancha { align-items: flex-start; flex-direction: column; }
+  .rend-ancha b { justify-content: flex-start; }
 }
 
 /* ---------- Arrastrar archivos desde el escritorio ---------- */

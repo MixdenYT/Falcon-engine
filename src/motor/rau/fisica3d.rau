@@ -8,7 +8,38 @@
 # [x-radio, y, z-radio] .. [x+radio, y+altura, z+radio].
 # La intersección usa límites estrictos, igual que THREE.Box3.intersectsBox.
 
+# Franja de 4 m sobre el eje que no se mueve. La holgura cubre radios de hasta medio metro.
+# Se conserva el orden original y los móviles siempre participan, incluso después de un empuje.
+estructura Franja3D:
+    indices: lista[entero]
+    inicio: decimal
+    fin: decimal
+    n: entero
+
+    func seleccionar(este, centro: decimal, inferiores: lista[decimal], superiores: lista[decimal], moviles: lista[booleano], total: entero):
+        si centro >= este.inicio y centro < este.fin:
+            devolver
+        este.inicio = decimal(piso(centro / 4.0)) * 4.0
+        este.fin = este.inicio + 4.0
+        este.n = 0
+        para i en rango(total):
+            si moviles[i] o (superiores[i] >= este.inicio - 0.5 y inferiores[i] <= este.fin + 0.5):
+                si este.n < largo(este.indices):
+                    este.indices[este.n] = i
+                sino:
+                    agregar(este.indices, i)
+                este.n += 1
+
+    # Tras los sólidos de la franja van los cuerpos temporales del personaje actual.
+    func indice_caja(este, indice: entero, base: entero) -> entero:
+        si indice < este.n:
+            devolver este.indices[indice]
+        devolver base + indice - este.n
+
 estructura Solucionador3D:
+    banda_x: Franja3D
+    banda_z: Franja3D
+    candidatas: entero
     cantidad: entero
     cantidad_base: entero
     x0: lista[decimal]
@@ -41,6 +72,8 @@ estructura Solucionador3D:
     techo: booleano
 
     func crear(este):
+        este.banda_x = Franja3D([], 0.0, 0.0, 0)
+        este.banda_z = Franja3D([], 0.0, 0.0, 0)
         este.cantidad = 0
         este.cantidad_base = 0
         este.cantidad_contactos = 0
@@ -68,6 +101,8 @@ estructura Solucionador3D:
     # Marca las AABB del paso. Se conservan mientras se resuelven todos los personajes.
     func preparar(este):
         este.cantidad_base = este.cantidad
+        este.banda_x.fin = este.banda_x.inicio
+        este.banda_z.fin = este.banda_z.inicio
 
     # Descarta las cajas temporales del personaje anterior y conserva las AABB del paso.
     func empezar_personaje(este):
@@ -143,6 +178,8 @@ estructura Solucionador3D:
 
     # Resuelve un paso completo. dx/dz son velocidades, no desplazamientos.
     func mover(este, x: decimal, y_: decimal, z: decimal, radio: decimal, altura: decimal, altura_techo: decimal, velocidad_x: decimal, velocidad_z: decimal, impulso_x: decimal, impulso_z: decimal, amortiguacion: decimal, velocidad_y: decimal, usa_gravedad: booleano, gravedad: decimal, escala_gravedad: decimal, dt: decimal):
+        este.candidatas = 0
+        filtrar = este.cantidad_base >= 64 y radio <= 0.5
         este.px = x
         este.py = y_
         este.pz = z
@@ -166,7 +203,15 @@ estructura Solucionador3D:
         si dx != 0.0 y dx == dx:
             este.px += dx
             offset_y = 0.05
-            para i en rango(este.cantidad):
+            cantidad = este.cantidad
+            si filtrar:
+                este.banda_z.seleccionar(este.pz, este.z0, este.z1, este.moviles, este.cantidad_base)
+                cantidad = este.banda_z.n + este.cantidad - este.cantidad_base
+            este.candidatas += cantidad
+            para indice en rango(cantidad):
+                i = indice
+                si filtrar:
+                    i = este.banda_z.indice_caja(indice, este.cantidad_base)
                 si este.intersecta(este.px - radio, este.py + offset_y, este.pz - radio, este.px + radio, este.py + altura, este.pz + radio, i):
                     si no este.moviles[i] y no este.cuerpos[i] y este.y1[i] - este.py < 0.35:
                         este.py = este.y1[i]
@@ -202,7 +247,15 @@ estructura Solucionador3D:
         si dz != 0.0 y dz == dz:
             este.pz += dz
             offset_y = 0.05
-            para i en rango(este.cantidad):
+            cantidad = este.cantidad
+            si filtrar:
+                este.banda_x.seleccionar(este.px, este.x0, este.x1, este.moviles, este.cantidad_base)
+                cantidad = este.banda_x.n + este.cantidad - este.cantidad_base
+            este.candidatas += cantidad
+            para indice en rango(cantidad):
+                i = indice
+                si filtrar:
+                    i = este.banda_x.indice_caja(indice, este.cantidad_base)
                 si este.intersecta(este.px - radio, este.py + offset_y, este.pz - radio, este.px + radio, este.py + altura, este.pz + radio, i):
                     si no este.moviles[i] y no este.cuerpos[i] y este.y1[i] - este.py < 0.35:
                         este.py = este.y1[i]
@@ -241,7 +294,15 @@ estructura Solucionador3D:
         dy = (vy_anterior + este.vy) * 0.5 * dt
         este.py += dy
         y_caja = este.py
-        para i en rango(este.cantidad):
+        cantidad = este.cantidad
+        si filtrar:
+            este.banda_x.seleccionar(este.px, este.x0, este.x1, este.moviles, este.cantidad_base)
+            cantidad = este.banda_x.n + este.cantidad - este.cantidad_base
+        este.candidatas += cantidad
+        para indice en rango(cantidad):
+            i = indice
+            si filtrar:
+                i = este.banda_x.indice_caja(indice, este.cantidad_base)
             si este.cuerpos[i]:
                 continuar
             si no este.intersecta(este.px - radio, y_caja, este.pz - radio, este.px + radio, y_caja + altura, este.pz + radio, i):

@@ -17,6 +17,8 @@ async function crear() {
   const [bytes, runtime] = await Promise.all([leerPropio('../motor/rau/nucleo.wasm', false), runtimeRau()]);
   const rau = await cargar(bytes, { runtime: compilado(runtime) });
   const E = rau.exports;
+  const visual = E['Visual3D.crear'](0);
+  const v = nombre => E['Visual3D.func.' + nombre].bind(null, visual);
   const yo = E['Fisica2D.crear'](0);
   const f = (nombre) => E['Fisica2D.func.' + nombre].bind(null, yo);
   // Los `entero` de Rau cruzan como BigInt (i64); los booleanos, como 0/1.
@@ -44,6 +46,10 @@ async function crear() {
       pares: () => Number(pares()),
       parA: (k) => Number(parA(B(k))),
       parB: (k) => Number(parB(B(k))),
+    },
+    visual3d: {
+      empezar: v('empezar'), hueso: v('hueso'), x: v('centro_x'), y: v('centro_y'), z: v('centro_z'),
+      radio: v('radio'), mezcla: v('mezcla'), margenMs: v('margen_ms'),
     },
     espacio3d: espacio3d(E, B),
     fisica3d: fisica3d(E, B),
@@ -77,7 +83,7 @@ function fisica3d(E, B) {
   const yo = E['Fisica3D.crear'](0);
   const f = (nombre) => E['Fisica3D.func.' + nombre].bind(null, yo);
   const empezar = f('empezar'), preparar = f('preparar'), empezarPersonaje = f('empezar_personaje');
-  const caja = f('caja'), mover = f('mover');
+  const caja = f('caja'), mover = f('mover'), candidatas = f('candidatas');
   const resolverCuerpo = f('resolver_cuerpo'), cuerpoTieneApoyo = f('cuerpo_tiene_apoyo'), desplazarCuerpo = f('desplazar_cuerpo');
   const empujados = f('empujados'), empujadoDueno = f('empujado_dueno'), empujadoX = f('empujado_x'), empujadoZ = f('empujado_z');
   const rx = f('r_x'), ry = f('r_y'), rz = f('r_z');
@@ -88,6 +94,7 @@ function fisica3d(E, B) {
     empezar: () => empezar(),
     preparar: () => preparar(),
     empezarPersonaje: () => empezarPersonaje(),
+    candidatas: () => Number(candidatas()),
     caja: (x0, y0, z0, x1, y1, z1, dueno, cuerpo = false, movil = false) =>
       caja(x0, y0, z0, x1, y1, z1, B(dueno), cuerpo, movil),
     mover: (x, y, z, radio, altura, alturaTecho, vx, vz, empX, empZ, amort, vy, usaGravedad, gravedad, escalaGravedad, dt) =>

@@ -3172,6 +3172,12 @@ mientras no enlace y no cerrada y fallos == 0:
             salta = salta o boton_mando(0, mando_botones, mando_lt, mando_rt)
         corre = (delante_ y pulsada(16)) o (mando_ok y boton_mando(1, mando_botones, mando_lt, mando_rt))
         plano = maximo(0.0001, raiz(delante[0] * delante[0] + delante[2] * delante[2]))
+        si jugador_h > 0 y l3_booleano(jugador_h, "impulso_pendiente", falso):
+            emp_x = l3_numero(jugador_h, "emp_x", 0.0)
+            emp_z = l3_numero(jugador_h, "emp_z", 0.0)
+            jvy = l3_numero(jugador_h, "vy", 0.0)
+            en_suelo = falso
+            logica.booleanos[l3_clave(jugador_h, "impulso_pendiente")] = falso
         mov.actualizar(ex, ez, e.jugador_velocidad, dt, falso, falso, falso, falso, corre, falso, en_suelo, falso, 0.0, delante[0] / plano, delante[2] / plano, derecha[0], derecha[2], jvx, jvz, jvy, coyote, recordado, saltando, salta y no salto_antes, salta, e.jugador_salto, e.jugador_altura, e.jugador_altura)
         salto_antes = salta
         jvx = mov.vx
@@ -3197,6 +3203,8 @@ mientras no enlace y no cerrada y fallos == 0:
         emp_x = sol.resultado_emp_x()
         emp_z = sol.resultado_emp_z()
         en_suelo = sol.banderas() % 2 == 1
+        si jugador_h > 0:
+            l3_contactos_fisica(jugador_h, sol.banderas())
         # Si cae fuera del mapa, vuelve a donde empezó.
         si jp[1] < jugador_inicio[1] - 30.0:
             jp = [jugador_inicio[0], jugador_inicio[1], jugador_inicio[2]]
@@ -3277,7 +3285,7 @@ mientras no enlace y no cerrada y fallos == 0:
             pos_npc = l3_posicion_mundo(h_npc)
             alto_npc = l3_numero(h_npc, "altura", 1.8)
             sol.empezar_personaje()
-            sol.mover(pos_npc[0], pos_npc[1], pos_npc[2], 0.38, alto_npc, alto_npc, mueve_npc_x, mueve_npc_z, 0.0, 0.0, potencia(0.05, dt), l3_numero(h_npc, "vy", 0.0), verdadero, e.jugador_gravedad, 1.0, dt)
+            sol.mover(pos_npc[0], pos_npc[1], pos_npc[2], 0.38, alto_npc, alto_npc, mueve_npc_x, mueve_npc_z, l3_numero(h_npc, "emp_x", 0.0), l3_numero(h_npc, "emp_z", 0.0), potencia(0.05, dt), l3_numero(h_npc, "vy", 0.0), verdadero, e.jugador_gravedad, 1.0, dt)
             npc_dx = sol.resultado_x() - pos_npc[0]
             npc_dy = sol.resultado_y() - pos_npc[1]
             npc_dz = sol.resultado_z() - pos_npc[2]
@@ -3289,7 +3297,9 @@ mientras no enlace y no cerrada y fallos == 0:
                     logica.ry[h_npc] = atan2(-mueve_npc_x, -mueve_npc_z) * 180.0 / PI
                 logica.cambio(h_npc)
             logica.numeros[l3_clave(h_npc, "vy")] = sol.resultado_vy()
-            logica.booleanos[l3_clave(h_npc, "en_suelo")] = sol.banderas() % 2 == 1
+            logica.numeros[l3_clave(h_npc, "emp_x")] = sol.resultado_emp_x()
+            logica.numeros[l3_clave(h_npc, "emp_z")] = sol.resultado_emp_z()
+            l3_contactos_fisica(h_npc, sol.banderas())
             logica.numeros[l3_clave(h_npc, "mueve_x")] = 0.0
             logica.numeros[l3_clave(h_npc, "mueve_z")] = 0.0
         # Lo que han creado los scripts (crear): cada pieza del nodo original se clona para su copia, en un hueco.

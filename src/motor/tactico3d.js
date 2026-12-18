@@ -114,7 +114,7 @@ export class Tactico3D {
     arma.position.set((libre ? 0.19 : 0.04) * (1 - ads), (e.arma ? -0.16 : -0.24) * (1 - ads) - miraY * ads - baja, (libre ? -0.35 : -0.05) + recoil * 0.025);
     if (libre && recargando) arma.position.set(0.12, 0.02, -0.50);
     arma.rotation.set((!libre ? -1.05 : recargando ? 0.13 : 0) + recoil * 0.018, recargando ? 0.32 : 0, recargando ? -0.35 : 0);
-    if (this.animadorBrazos) { this.animadorBrazos.actualizar(jugador, d.m.tiempo, d.m.pausado ? 0 : dt); this.agarrar(this.animadorBrazos, arma, this.vista, recargando); }
+    if (this.animadorBrazos) { this.animadorBrazos.actualizar(jugador, d.m.tiempo, d.m.pausado ? 0 : dt, d.m.nucleo?.visual3d); this.agarrar(this.animadorBrazos, arma, this.vista, recargando); }
     this.vista.updateWorldMatrix(true, true);
   }
   recargaVisual(n, arma) {

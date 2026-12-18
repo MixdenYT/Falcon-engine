@@ -1266,20 +1266,31 @@ func l3_mover_personajes(dt: decimal):
         logica.numeros[l3_clave(h, "mueve_x")] = 0.0
         logica.numeros[l3_clave(h, "mueve_z")] = 0.0
 
+func l3_contactos_fisica(h: entero, banderas: entero):
+    logica.booleanos[l3_clave(h, "en_suelo")] = banderas % 2 == 1
+    logica.booleanos[l3_clave(h, "en_pared")] = (banderas // 2) % 2 == 1
+    logica.booleanos[l3_clave(h, "en_techo")] = (banderas // 4) % 2 == 1
+
 externa func Nodo.en_pared(este) -> booleano:
-    devolver falso
+    devolver l3_booleano(l3_vivo(entero(este), "en_pared"), "en_pared", falso)
 
 externa func Nodo.en_techo(este) -> booleano:
-    devolver falso
+    devolver l3_booleano(l3_vivo(entero(este), "en_techo"), "en_techo", falso)
 
 externa func Nodo.empujar(este, x: decimal):
-    pasar
+    este.empujar(x, 0.0, 0.0)
 
-externa func Nodo.empujar(este, x: decimal, y: decimal):
-    pasar
+externa func Nodo.empujar(este, x: decimal, y_: decimal):
+    este.empujar(x, y_, 0.0)
 
-externa func Nodo.empujar(este, x: decimal, y: decimal, z: decimal):
-    pasar
+externa func Nodo.empujar(este, x: decimal, y_: decimal, z: decimal):
+    h = l3_vivo(entero(este), "empujar")
+    logica.numeros[l3_clave(h, "emp_x")] = x
+    logica.numeros[l3_clave(h, "vy")] = y_
+    logica.numeros[l3_clave(h, "emp_z")] = z
+    logica.booleanos[l3_clave(h, "en_suelo")] = falso
+    si h == jugador3:
+        logica.booleanos[l3_clave(h, "impulso_pendiente")] = verdadero
 
 externa func Nodo.animar(este, nombre: texto):
     pasar

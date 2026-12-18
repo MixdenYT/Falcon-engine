@@ -1,0 +1,23 @@
+# Mismo solucionador que usa rayos.rau, ejecutable también sin Vulkan ni ventanas.
+importar fisica3d
+
+s = Solucionador3D()
+s.empezar()
+para i en rango(100):
+    x = 20.0 + decimal(i)
+    s.caja(x, 0.0, x, x + 1.0, 3.0, x + 1.0, i, falso, falso)
+s.caja(-5.0, -1.0, -5.0, 5.0, 0.0, 5.0, 100, falso, falso)
+s.caja(1.0, 0.0, -5.0, 2.0, 3.0, 5.0, 101, falso, falso)
+s.caja(-5.0, 2.0, -5.0, 5.0, 3.0, 5.0, 102, falso, falso)
+s.preparar()
+s.empezar_personaje()
+s.mover(0.0, 0.0, 0.0, 0.38, 1.8, 1.8, 0.0, 0.0, 10.0, 0.0, 0.8, 0.0, verdadero, 18.0, 1.0, 0.1)
+si s.banderas() != 3 o s.resultado_emp_x() != 8.0 o s.candidatas >= 20:
+    imprimir("MAL: se esperaba pared, suelo e impulso amortiguado")
+    salir(1)
+s.empezar_personaje()
+s.mover(0.0, 0.0, 0.0, 0.38, 1.8, 1.8, 0.0, 0.0, 0.0, 0.0, 1.0, 6.0, verdadero, 18.0, 1.0, 0.1)
+si s.banderas() != 4 o s.resultado_vy() != 0.0:
+    imprimir("MAL: se esperaba solo techo y velocidad vertical nula")
+    salir(1)
+imprimir("todo bien")

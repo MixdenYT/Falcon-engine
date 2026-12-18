@@ -30,9 +30,11 @@ clase Espacio3D extiende Nucleo:
     coste: lista[entero] = []
     prev: lista[entero] = []
     estado: lista[entero] = []  # 0 sin ver, 1 abierta, 2 cerrada
-    libres: lista[entero] = []  # 0 sin mirar, 1 libre, 2 bloqueada
+    libres: lista[entero] = []  # +consulta libre, -consulta bloqueada, otro valor sin mirar
     orden: lista[entero] = []
     bloqueos: lista[entero] = []
+    n_bloqueos = 0
+    consulta = 0
     # Montículo de abiertas: (coste + heurística, orden de entrada, celda). Las entradas viejas se saltan al salir.
     nm = 0
     mh: lista[entero] = []
@@ -194,16 +196,17 @@ clase Espacio3D extiende Nucleo:
         si x < 0 o z < 0 o x >= ancho o z >= alto:
             devolver falso
         k = z * ancho + x
-        si libres[k] == 0:
+        si abs(libres[k]) != consulta:
+            estado[k] = 0
             cx = gx0 + decimal(x) * tam
             cz = gz0 + decimal(z) * tam
-            libres[k] = 1
-            para j en rango(largo(bloqueos)):
+            libres[k] = consulta
+            para j en rango(n_bloqueos):
                 i = bloqueos[j]
                 si bx1[i] > cx - radio_ruta y bx0[i] < cx + radio_ruta y bz1[i] > cz - radio_ruta y bz0[i] < cz + radio_ruta:
-                    libres[k] = 2
+                    libres[k] = -consulta
                     romper
-        devolver libres[k] == 1
+        devolver libres[k] == consulta
 
     func meter(h: entero, s: entero, k: entero):
         si nm < largo(mh):
@@ -276,17 +279,21 @@ clase Espacio3D extiende Nucleo:
             agregar(estado, 0)
             agregar(libres, 0)
             agregar(orden, 0)
-        para k en rango(n):
-            estado[k] = 0
-            libres[k] = 0
-        bloqueos = []
+        # Inicializar solo las celdas que visita esta búsqueda.
+        consulta += 1
+        n_bloqueos = 0
         para i en rango(nb):
             si by1[i] > 0.36 y by0[i] < altura:
-                agregar(bloqueos, i)
+                si n_bloqueos < largo(bloqueos):
+                    bloqueos[n_bloqueos] = i
+                sino:
+                    agregar(bloqueos, i)
+                n_bloqueos += 1
         si no libre(fx, fz):
             devolver 0
         desde = iz * an + ix
         hasta = fz * an + fx
+        libres[desde] = consulta
         coste[desde] = 0
         estado[desde] = 1
         orden[desde] = 0

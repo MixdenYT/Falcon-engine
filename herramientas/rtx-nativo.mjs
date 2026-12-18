@@ -18,9 +18,15 @@ const ejemplo = join(falcon, 'examples/native-rtx');
 
 /** El repositorio de Rau y su rau.exe, o null. */
 export function compiladorRau() {
-  const dir = [process.env.RAU_DIR, resolve(falcon, '../ara'), resolve(falcon, '../ara-etapa5/ara')].find((d) => d && existsSync(join(d, 'compilador/rau.rau')));
-  const exe = dir && [process.env.RAU, join(dir, 'target/release/rau.exe'), join(dir, 'target/x86_64-pc-windows-msvc/release/rau.exe')].find((e) => e && existsSync(e));
-  return exe ? { dir, exe } : null;
+  const dir = [process.env.RAU_DIR, resolve(falcon, '../rau'), resolve(falcon, '../ara'), resolve(falcon, '../ara-etapa5/ara')].find((d) => d && existsSync(join(d, 'compilador/rau.rau')));
+  if (!dir) return null;
+  const exe = [
+    process.env.RAU,
+    join(dir, 'target/rau-propio', process.platform === 'win32' ? 'rau.exe' : 'rau'),
+    join(dir, 'target/release/rau.exe'),
+    join(dir, 'target/x86_64-pc-windows-msvc/release/rau.exe'),
+  ].find(e => e && existsSync(e));
+  return exe ? { dir: resolve(dir), exe: resolve(exe) } : null;
 }
 
 /**
@@ -44,11 +50,16 @@ export async function compilarJuegoNativo3d({ proyecto, escena, salida, build = 
   for (const [nombre, texto] of logica.archivos) writeFileSync(join(build, nombre), texto);
   // El compilador separa sus órdenes por espacios: corre dentro de `build` con nombres relativos (el runtime se copia
   // ahí), y el .exe se copia después a `salida`. Así ninguna ruta (la del juego, la de los datos del editor) estorba.
-  copyFileSync(join(rau.dir, 'crates/rau_wasm/runtime/rau_runtime_sistema.wasm'), join(build, 'runtime.wasm'));
+  const runtime = join(rau.dir, 'crates/rau_wasm/runtime/rau_runtime_sistema.wasm');
+  if (existsSync(runtime)) copyFileSync(runtime, join(build, 'runtime.wasm'));
   const wasm = join(build, 'rayos.wasm'), exe = join(build, 'falcon-rayos.exe');
   // Si no compila, que no quede nada de antes: ni el ejecutable ni el WebAssembly del que sale.
   for (const f of [salida, exe, wasm]) rmSync(f, { force: true });
-  const r = spawnSync(rau.exe, [join(rau.dir, 'compilador/rau.rau')], { cwd: build, input: 'runtime runtime.wasm\nwasm rayos.rau rayos.wasm\nnativo rayos.wasm runtime.wasm falcon-rayos.exe\n', encoding: 'utf8' });
+  // Desde Rau 0.4 el compilador incluye el runtime y admite compilación cruzada.
+  const r = !existsSync(runtime)
+    ? spawnSync(rau.exe, ['compilar', 'rayos.rau', '-o', 'falcon-rayos.exe'], { cwd: build, encoding: 'utf8' })
+    : spawnSync(rau.exe, [join(rau.dir, 'compilador/rau.rau')], { cwd: build, input: 'runtime runtime.wasm\nwasm rayos.rau rayos.wasm\nnativo rayos.wasm runtime.wasm falcon-rayos.exe\n', encoding: 'utf8' });
+  if (r.error) throw r.error;
   // El compilador escrito en Rau da los mensajes de error como listas de bytes: se pasan a texto.
   const texto = (r.stdout + r.stderr).replace(/^=== fin\r?\n/gm, '').replace(/^hecho\r?\n/gm, '').trim()
     .replace(/\[(\d+(?:, \d+)*)\]/g, (_, n) => Buffer.from(n.split(', ').map(Number)).toString('utf8'));

@@ -244,6 +244,7 @@ export class Mundo3D {
       }
       F.preparar();
       this._duenosFisicaRau = duenos;
+      this._totalDuenosFisica = duenos.length;
     }
     return F;
   }
@@ -254,7 +255,8 @@ export class Mundo3D {
     const F = this.prepararFisicaRau(solidos);
     if (!F) return false;
     F.empezarPersonaje();
-    const duenos = this._duenosFisicaRau.slice();
+    const duenos = this._duenosFisicaRau;
+    duenos.length = this._totalDuenosFisica;
     if (n.props.tactico || n.grupos.has('enemigos_cqb')) {
       for (const otro of nodos) {
         if (otro === n || otro.tipo !== 'Personaje3D' || otro._muerto) continue;
@@ -689,7 +691,8 @@ export class Mundo3D {
     let cam = this.camaraPorDefecto;
     // Un personaje con controles de tercera o primera persona lleva la cámara si esta va dentro
     // de él (o si la escena no tiene cámara).
-    const jugador = this.controles.buscarJugador(m.todos());
+    const nodosVista = m.todos();
+    const jugador = this.controles.buscarJugador(nodosVista);
     const jo = jugador && this.obj(jugador);
     let dentro = false;
     if (act && jo) for (let o = act.camara; o; o = o.parent) if (o === jo) { dentro = true; break; }
@@ -711,11 +714,16 @@ export class Mundo3D {
     cam.updateProjectionMatrix();
     this.camaraUsada = cam;
     const dtAnimacion = m.pausado || m.estado !== 'jugando' ? 0 : (m.dtPaso || dtR);
-    for (const n of m.todos()) {
+    for (const n of nodosVista) {
       if (n.tipo !== 'Personaje3D') continue;
-      const o = this.obj(n); o?.userData.animador?.actualizar(n, m.tiempo, dtAnimacion);
+      const o = this.obj(n); o?.userData.animador?.actualizar(n, m.tiempo, dtAnimacion, m.nucleo?.visual3d);
     }
     this.tactico.actualizar(dtAnimacion);
+    // Después del agarre y la cinemática inversa. Cada cámara (incluidas las sombras)
+    // comprueba la misma esfera sin cambiar la visibilidad global del personaje.
+    if (!this.rtx?.fotograma) for (const n of nodosVista) {
+      if (n.tipo === 'Personaje3D') this.obj(n)?.userData.animador?.actualizarLimites(m.nucleo?.visual3d);
+    }
     // Temblor de cámara
     const t = m.camara.tiempoTemblor > 0 ? m.camara.temblor * 0.004 * (m.camara.tiempoTemblor / m.camara.duracionTemblor) : 0;
     if (m.camara.tiempoTemblor > 0 && !m.pausado) m.camara.tiempoTemblor -= dtR * (m.velocidad || 1);

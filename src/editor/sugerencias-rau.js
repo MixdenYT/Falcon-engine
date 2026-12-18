@@ -1,3 +1,4 @@
+import { instanciaEditor } from './editor-rau.js';
 // «¿Quisiste decir…?» para los errores de Rau: cuando el compilador dice que un nombre no existe (una propiedad, un
 // método, una función, una variable o un evento), se busca el que más se le parece y se ofrece cambiarlo con un clic
 // (el botón «Arreglar» del panel de Problemas). Lo más común al empezar son las erratas y las tildes (`posición`).
@@ -13,30 +14,13 @@ const miembros = () => [...Object.keys(API_MOTOR.propiedades), ...Object.keys(AP
 /** Sin tildes ni mayúsculas, para comparar. */
 export const normal = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
-/** Distancia de edición (con trasposición de dos letras seguidas, la errata más típica). */
-export function distancia(a, b) {
-  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) d[0][j] = j;
-  for (let i = 1; i <= a.length; i++) {
-    for (let j = 1; j <= b.length; j++) {
-      const c = a[i - 1] === b[j - 1] ? 0 : 1;
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-    }
-  }
-  return d[a.length][b.length];
-}
+const sugerencias = instanciaEditor('Sugerencias');
+export const distancia = sugerencias.distancia;
 
-/** El candidato que más se parece a `nombre` (sin contar tildes ni mayúsculas), si se parece lo bastante. */
 export function parecido(nombre, candidatos) {
-  const n = normal(nombre);
-  let mejor = null, dm = Infinity;
-  for (const c of new Set(candidatos)) {
-    if (c === nombre) continue;
-    const dd = distancia(n, normal(c));
-    if (dd < dm) { dm = dd; mejor = c; }
-  }
-  return mejor !== null && dm <= Math.min(2, Math.max(1, Math.floor(n.length / 3))) ? mejor : null;
+  sugerencias.iniciar(nombre, normal(nombre));
+  for (const c of candidatos) if (sugerencias.candidato(c, normal(c))) break;
+  return sugerencias.texto() || null;
 }
 
 /** Los nombres que puede usar un script (para las variables): campos, parámetros, lo que se asigna y los de los eventos. */

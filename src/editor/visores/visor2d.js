@@ -1,3 +1,4 @@
+import { visor as calculo } from '../editor-rau.js';
 // Visor de escenas 2D del editor.
 import { est, bus, anotarEvento } from '../estado.js';
 import { seleccionar } from '../acciones.js';
@@ -61,10 +62,10 @@ export function crearVisor2D(contenedor, op = {}) {
   // ---------- Coordenadas ----------
   const dpr = () => window.devicePixelRatio || 1;
   const vista = () => ({ ancho: lienzo.width / dpr(), alto: lienzo.height / dpr(), escala: dpr() });
-  const aMundo = (px, py) => { const c = cam(), v = vista(); return [c.x + (px - v.ancho / 2) / c.zoom, c.y + (py - v.alto / 2) / c.zoom]; };
-  const aPantalla = (x, y) => { const c = cam(), v = vista(); return [(x - c.x) * c.zoom + v.ancho / 2, (y - c.y) * c.zoom + v.alto / 2]; };
+  const aMundo = (px, py) => { const c = cam(), v = vista(); return [calculo.mundo(px, c.x, v.ancho, c.zoom), calculo.mundo(py, c.y, v.alto, c.zoom)]; };
+  const aPantalla = (x, y) => { const c = cam(), v = vista(); return [calculo.pantalla(x, c.x, v.ancho, c.zoom), calculo.pantalla(y, c.y, v.alto, c.zoom)]; };
   const rejilla = () => est.ajustes.cuadricula || 32;
-  const encajar = (v) => ajustar ? Math.round(v / rejilla()) * rejilla() : Math.round(v);
+  const encajar = (v) => calculo.encajar(v, ajustar ? rejilla() : 1);
 
   // Cámara de la escena (para dibujar el área visible y colocar la interfaz).
   function camaraEscena(d) {
@@ -81,9 +82,8 @@ export function crearVisor2D(contenedor, op = {}) {
       const zc = n.props.zoom || 1;
       if (n.props.limitar) {
         const [l, t, rr, b] = n.props.limites;
-        const mw = W / 2 / zc, mh = H / 2 / zc;
-        cx = rr - l < mw * 2 ? (l + rr) / 2 : Math.max(l + mw, Math.min(rr - mw, cx));
-        cy = b - t < mh * 2 ? (t + b) / 2 : Math.max(t + mh, Math.min(b - mh, cy));
+        cx = calculo.limitar(cx, W, zc, l, rr);
+        cy = calculo.limitar(cy, H, zc, t, b);
       }
       r = { n, cx, cy, w: W / zc, h: H / zc, zoom: zc };
     });
@@ -95,8 +95,9 @@ export function crearVisor2D(contenedor, op = {}) {
     const t = n.tipo === 'Mosaicos' ? null : tamanoNodo(n);
     if (!t) return null;
     const [w, h] = t;
-    const pts = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(([x, y]) => m.transformPoint(new DOMPoint(x, y)));
-    return [Math.min(...pts.map(p => p.x)), Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.x)), Math.max(...pts.map(p => p.y))];
+    const dx = calculo.mitad_caja(m.a, m.c, w, h);
+    const dy = calculo.mitad_caja(m.b, m.d, w, h);
+    return [m.e - dx, m.f - dy, m.e + dx, m.f + dy];
   }
 
   function limitesMosaicos(n, m) {
@@ -408,13 +409,11 @@ export function crearVisor2D(contenedor, op = {}) {
           n.props.posicion = [encajar(ini.pos[0] + dx / k[0]), encajar(ini.pos[1] + dy / k[1])];
         } else if (accion.tipo === 'rotar') {
           const g = geometria(d).get(id);
-          const a0 = Math.atan2(accion.y0 - g.m.f, accion.x0 - g.m.e), a1 = Math.atan2(raton.wy - g.m.f, raton.wx - g.m.e);
-          let r = ini.rot + (a1 - a0) * 180 / Math.PI;
-          if (ajustar || e.shiftKey) r = Math.round(r / 15) * 15;
-          n.props.rotacion = Math.round(r * 10) / 10;
+          n.props.rotacion = calculo.giro(ini.rot, accion.x0 - g.m.e, accion.y0 - g.m.f,
+            raton.wx - g.m.e, raton.wy - g.m.f, ajustar || e.shiftKey);
         } else if (accion.tipo === 'escalar' && Array.isArray(n.props.escala)) {
-          const fx = accion.eje === 'y' ? 1 : 1 + dx / 100, fy = accion.eje === 'x' ? 1 : (accion.eje === 'y' ? 1 - dy / 100 : 1 + dx / 100);
-          n.props.escala = [Math.max(0.05, Math.round(ini.esc[0] * fx * 100) / 100), Math.max(0.05, Math.round(ini.esc[1] * fy * 100) / 100)];
+          n.props.escala = [calculo.escala(ini.esc[0], dx),
+            calculo.escala(ini.esc[1], accion.eje === 'x' ? 0 : accion.eje === 'y' ? -dy : dx)];
         }
       }
     }, { fusionar: accion.clave, prop: accion.tipo === 'mover' ? 'posicion' : accion.tipo === 'rotar' ? 'rotacion' : 'escala' });
@@ -479,8 +478,7 @@ export function crearVisor2D(contenedor, op = {}) {
     const c = cam();
     actualizarCoords(e);
     const antes = [raton.wx, raton.wy];
-    const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    c.zoom = Math.max(0.05, Math.min(16, c.zoom * f));
+    c.zoom = calculo.acercar(c.zoom, e.deltaY < 0);
     const despues = aMundo(raton.px, raton.py);
     c.x += antes[0] - despues[0]; c.y += antes[1] - despues[1];
     anotarEvento('zoom');
@@ -593,7 +591,7 @@ export function crearVisor2D(contenedor, op = {}) {
     const caja = cajaCompleta(d, d.datos.raiz.id, geo) || [0, 0, 1280, 720];
     const v = vista(), c = cam();
     c.x = (caja[0] + caja[2]) / 2; c.y = (caja[1] + caja[3]) / 2;
-    c.zoom = Math.max(0.05, Math.min(4, Math.min(v.ancho / (caja[2] - caja[0] + 80), v.alto / (caja[3] - caja[1] + 80))));
+    c.zoom = calculo.encuadrar(v.ancho, v.alto, caja[2] - caja[0], caja[3] - caja[1]);
     pintarZoom();
     sucio = true;
   }

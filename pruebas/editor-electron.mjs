@@ -1,0 +1,80 @@
+// Ejecutar con node pruebas/editor-electron.mjs en una sesión gráfica.
+// Usa el modo de captura de Falcon sobre un proyecto temporal desechable.
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { datosProyecto, escenaVacia } from '../src/motor/proyecto.js';
+import { crearNodo } from '../src/motor/tipos.js';
+
+async function probar() {
+  const verificar = (condicion, paso) => { if (!condicion) throw Error(paso); };
+  const esperar = async selector => {
+    for (let i = 0; i < 200; i++) {
+      if (document.querySelector(selector)) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw Error('No apareció ' + selector + ' ' + document.body.innerText.slice(-220));
+  };
+  await esperar('.visor-2d canvas');
+  const { est, abrirDocumento } = window.__falconEditor;
+  const { anadirNodo, moverNodo, duplicarNodos, eliminarNodos } = await import('falcon://app/src/editor/operaciones.js');
+  const atajo = code => document.body.dispatchEvent(new KeyboardEvent('keydown', { code, ctrlKey: true, bubbles: true }));
+  for (const dim of ['2D', '3D']) {
+    const doc = await abrirDocumento(dim + '.fscn');
+    await esperar('.visor-' + dim.toLowerCase() + ' canvas');
+    const raiz = doc.datos.raiz;
+    const n = anadirNodo(doc, 'Nodo' + dim, { padre: raiz.id, nombre: 'Torre' });
+    duplicarNodos(doc, [n.id]);
+    verificar(doc.nodoSel.nombre === 'Torre2', 'duplicar');
+    verificar(!moverNodo(doc, n.id, 'inexistente'), 'destino inexistente');
+    verificar(moverNodo(doc, doc.nodoSel.id, n.id), 'mover');
+    verificar(!moverNodo(doc, n.id, doc.nodoSel.id), 'ciclo');
+    eliminarNodos(doc, [n.id]);
+    atajo('KeyZ');
+    verificar(doc.datos.raiz.hijos[0].hijos.length === 1, 'deshacer');
+    atajo('KeyY');
+    verificar(!doc.datos.raiz.hijos.length, 'rehacer');
+    doc.deshacer();
+    await doc.guardar();
+    verificar(!doc.sucio && est.modo === dim, 'guardar ' + dim);
+  }
+  atajo('KeyP');
+  await esperar('.paleta-comandos input');
+  const campo = document.querySelector('.paleta-comandos input');
+  campo.value = 'torre2 nodo';
+  campo.dispatchEvent(new Event('input'));
+  verificar(document.querySelectorAll('.paleta-comandos .item').length === 1, 'filtro');
+  campo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await abrirDocumento('prueba.rau');
+  await esperar('.entrada-dic.receta');
+  verificar(est.modo === 'aguila', 'editor de scripts');
+  return 'editor-rau-ok';
+}
+
+const electron = process.env.FALCON_ELECTRON || createRequire(import.meta.url)('electron');
+const tmp = mkdtempSync(join(tmpdir(), 'falcon-editor-'));
+try {
+  const guardar = (rel, datos) => writeFileSync(join(tmp, rel), JSON.stringify(datos));
+  mkdirSync(join(tmp, 'datos'));
+  guardar('datos/falcon-datos.json', { ajustes: { recorridoVisto: true } });
+  guardar('proyecto.falcon', { ...datosProyecto('Prueba'), escena_principal: '2D.fscn' });
+  for (const dim of ['2D', '3D']) guardar(dim + '.fscn', escenaVacia(dim, crearNodo('Nodo' + dim, 'Escena')));
+  writeFileSync(join(tmp, 'prueba.rau'), 'clase Prueba extiende Nodo:\n    valor = 1\n');
+  writeFileSync(join(tmp, 'guion.js'), '(' + probar.toString() + ')()');
+  const r = spawnSync(electron, ['.', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage',
+    '--datos-prueba=' + join(tmp, 'datos'), '--captura=' + join(tmp, 'editor.png'),
+    '--pagina=src/editor/editor.html?proyecto=' + encodeURIComponent(tmp),
+    '--guion=' + join(tmp, 'guion.js')], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(r.status, 0, String(r.error || '') + r.stdout + r.stderr);
+  assert.match(r.stdout, /\[guion\] "editor-rau-ok"/, r.stdout + r.stderr);
+  for (const dim of ['2D', '3D']) {
+    const escena = JSON.parse(readFileSync(join(tmp, dim + '.fscn'), 'utf8'));
+    assert.equal(escena.raiz.hijos[0].hijos[0].nombre, 'Torre2');
+  }
+  console.log('Editor en Electron: escenas 2D y 3D, árbol, historial, guardado, paleta y scripts correctos.');
+} finally {
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+}

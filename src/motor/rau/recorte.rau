@@ -1,0 +1,39 @@
+# Cada trozo contiene [x0, y0, z0, x1, y1, z1]. El orden de los cortes
+# determina también el orden de las cajas que recibe la física.
+clase Recorte extiende Nucleo:
+    piezas: lista[lista[decimal]] = []
+    eps = 0.0001
+
+    func iniciar(x0: decimal, y0: decimal, z0: decimal, x1: decimal, y1: decimal, z1: decimal):
+        piezas = [[x0, y0, z0, x1, y1, z1]]
+
+    func solapan(ax: decimal, ay: decimal, az: decimal, bx: decimal, by: decimal, bz: decimal, cx: decimal, cy: decimal, cz: decimal, dx: decimal, dy: decimal, dz: decimal, margen: decimal) -> booleano:
+        devolver ax < dx - margen y bx > cx + margen y ay < dy - margen y by > cy + margen y az < dz - margen y bz > cz + margen
+
+    func descontar(x0: decimal, y0: decimal, z0: decimal, x1: decimal, y1: decimal, z1: decimal):
+        hueco = [x0, y0, z0, x1, y1, z1]
+        siguientes: lista[lista[decimal]] = []
+        para caja en piezas:
+            si no solapan(caja[0], caja[1], caja[2], caja[3], caja[4], caja[5], x0, y0, z0, x1, y1, z1, eps):
+                agregar(siguientes, caja)
+                continuar
+            para eje en rango(3):
+                desde = maximo(caja[eje], hueco[eje])
+                hasta = minimo(caja[eje + 3], hueco[eje + 3])
+                para lado en rango(2):
+                    parte = sublista(caja, 0, 6)
+                    si lado == 0:
+                        parte[eje + 3] = desde
+                    sino:
+                        parte[eje] = hasta
+                    si parte[3] - parte[0] > eps y parte[4] - parte[1] > eps y parte[5] - parte[2] > eps:
+                        agregar(siguientes, parte)
+                caja[eje] = desde
+                caja[eje + 3] = hasta
+        piezas = siguientes
+
+    func cantidad() -> entero:
+        devolver largo(piezas)
+
+    func coordenada(i: entero, k: entero) -> decimal:
+        devolver piezas[i][k]

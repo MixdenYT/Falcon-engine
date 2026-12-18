@@ -1,0 +1,134 @@
+externa tipo Editor
+
+# Cada pestaña tiene un historial independiente. Se conserva el texto restaurado
+# mientras el anfitrión lee el resultado prestado por WebAssembly.
+clase Historial extiende Editor:
+    pasado: lista[texto] = []
+    futuro: lista[texto] = []
+    clave = ""
+    instante = 0.0
+    revision = 0
+    salida = ""
+
+    func anteriores() -> entero:
+        devolver largo(pasado)
+
+    func siguientes() -> entero:
+        devolver largo(futuro)
+
+    func iniciar(grupo: texto, ahora: decimal) -> booleano:
+        unir_cambio = grupo != "" y grupo == clave y ahora >= instante y ahora - instante < 900.0
+        clave = grupo
+        instante = ahora
+        futuro = []
+        devolver no unir_cambio
+
+    func guardar(actual: texto):
+        si largo(pasado) >= 150:
+            sacar(pasado, 0)
+        agregar(pasado, actual)
+
+    func recorrer(actual: texto, adelante: booleano):
+        clave = ""
+        si adelante:
+            agregar(pasado, actual)
+            salida = sacar(futuro, -1)
+        sino:
+            agregar(futuro, actual)
+            salida = sacar(pasado, -1)
+
+    func comenzar_guardado() -> entero:
+        clave = ""
+        devolver revision
+
+    func modificar():
+        revision += 1
+
+    func vigente(numero: entero) -> booleano:
+        devolver revision == numero
+
+clase Documentos extiende Editor:
+    salida = ""
+
+    nombres: diccionario[texto, booleano] = {}
+
+    func tipo(ext: texto):
+        si ext == "fscn":
+            salida = "escena"
+        sino si ext == "bp":
+            salida = "blueprint"
+        sino si ext == "agl" o ext == "rau" o ext == "ara":
+            salida = "script"
+        sino si ext == "mat":
+            salida = "material"
+        sino si ext == "malla":
+            salida = "malla"
+        sino:
+            salida = ""
+
+    func solo_lectura(ruta: texto) -> booleano:
+        devolver empieza_con(ruta, "generado/")
+
+    func siguiente(indice: entero, quedan: entero) -> entero:
+        devolver minimo(indice, quedan - 1)
+
+    func iniciar_nombres():
+        nombres = {}
+
+    func ocupado(nombre: texto):
+        nombres[nombre] = verdadero
+
+    func nombre_unico(base: texto):
+        salida = base
+        si no tiene(nombres, base):
+            devolver
+        letras_base = letras(base)
+        fin = largo(letras_base)
+        mientras fin > 0 y posicion("0123456789", letras_base[fin - 1]) >= 0:
+            fin -= 1
+        prefijo = unir(sublista(letras_base, 0, fin), "")
+        i = 2
+        mientras tiene(nombres, prefijo + texto(i)):
+            i += 1
+        salida = prefijo + texto(i)
+
+    # El índice de destino se expresa antes de quitar el nodo de su padre.
+    func insertar_en(anterior: entero, mismo: booleano, cantidad: entero, indice: entero) -> entero:
+        destino = indice
+        si mismo:
+            cantidad -= 1
+            si anterior < destino:
+                destino -= 1
+        devolver maximo(0, minimo(cantidad, destino))
+
+    func al_lado(padre: texto, hijo: texto) -> booleano:
+        devolver contiene(["Colision", "Sprite", "Etiqueta", "Boton", "Camara2D", "Sonido"], padre) y hijo != "Colision" y hijo != "Sprite"
+
+    func requiere_interfaz(tipo_nodo: texto) -> booleano:
+        devolver tipo_nodo == "Etiqueta" o tipo_nodo == "Boton" o tipo_nodo == "PanelUI"
+
+    func modo(tipo_doc: texto, dimension: texto):
+        salida = "3D"
+        si tipo_doc == "escena" y dimension != "3D":
+            salida = "2D"
+        sino si tipo_doc == "blueprint":
+            salida = "blueprints"
+        sino si tipo_doc == "script":
+            salida = "aguila"
+
+    func disposicion(sencillo: booleano, actual: texto, tipo_doc: texto, dimension: texto):
+        si actual == "recursos":
+            salida = actual
+        sino si sencillo y (tipo_doc == "escena" o (tipo_doc == "" y (actual == "2D" o actual == "3D"))):
+            salida = "sencillo"
+        sino si tipo_doc == "":
+            si actual == "blueprints" o actual == "aguila":
+                salida = actual
+            sino:
+                salida = "escena" + actual
+        sino si tipo_doc == "escena":
+            salida = "escena" + dimension
+        sino si tipo_doc == "blueprint" o tipo_doc == "script":
+            modo(tipo_doc, dimension)
+        sino:
+            salida = tipo_doc

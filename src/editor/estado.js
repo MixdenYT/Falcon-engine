@@ -1,3 +1,4 @@
+import { documentos, instanciaEditor } from './editor-rau.js';
 // Estado compartido del editor: proyecto, documentos abiertos, selección y eventos.
 import { normalizarEscena, extension, nombreBase, sinExtension, tipoRecurso } from '../motor/proyecto.js';
 import { generadoDe } from '../motor/blueprints.js';
@@ -38,8 +39,8 @@ export const est = {
 };
 
 export function tipoDocumento(rel) {
-  const e = extension(rel);
-  return { fscn: 'escena', bp: 'blueprint', agl: 'script', rau: 'script', ara: 'script', mat: 'material', malla: 'malla' }[e] || null;
+  documentos.tipo(extension(rel));
+  return documentos.texto() || null;
 }
 
 // ---------- Documentos ----------
@@ -49,12 +50,10 @@ export class Documento {
     this.tipo = tipo;
     this.datos = datos;
     this.sucio = false;
-    this.historial = [];
-    this.futuro = [];
-    this.ultimaFusion = null;
+    this.historial = instanciaEditor('Historial');
     this.vista = {};
     this.seleccion = [];
-    this.soloLectura = rel.startsWith('generado/');
+    this.soloLectura = documentos.solo_lectura(rel);
   }
 
   get nombre() { return nombreBase(this.rel); }
@@ -65,14 +64,7 @@ export class Documento {
 
   /** Aplica un cambio guardando el estado anterior para deshacer. */
   cambiar(fn, op = {}) {
-    const ahora = Date.now();
-    const fusionar = op.fusionar && this.ultimaFusion && this.ultimaFusion.clave === op.fusionar && ahora - this.ultimaFusion.t < 900;
-    if (!fusionar) {
-      this.historial.push(this.instantanea());
-      if (this.historial.length > 150) this.historial.shift();
-    }
-    this.futuro = [];
-    this.ultimaFusion = op.fusionar ? { clave: op.fusionar, t: ahora } : null;
+    if (this.historial.iniciar(op.fusionar || '', Date.now())) this.historial.guardar(this.instantanea());
     const r = fn(this.datos);
     this.marcarSucio();
     bus.emit('doc:cambio', { doc: this, op });
@@ -80,6 +72,7 @@ export class Documento {
   }
 
   marcarSucio() {
+    this.historial.modificar();
     if (!this.sucio) { this.sucio = true; bus.emit('doc:sucio', this); }
   }
 
@@ -88,24 +81,17 @@ export class Documento {
     if (this.tipo === 'escena') this.datos = normalizarEscena(this.datos);
   }
 
-  deshacer() {
-    if (!this.historial.length) return false;
-    this.futuro.push(this.instantanea());
-    this.restaurar(this.historial.pop());
-    this.ultimaFusion = null;
-    this.marcarSucio();
-    this.limpiarSeleccion();
-    bus.emit('doc:cambio', { doc: this, op: { deshacer: true } });
-    return true;
-  }
+  deshacer() { return this.recorrerHistorial(false); }
+  rehacer() { return this.recorrerHistorial(true); }
 
-  rehacer() {
-    if (!this.futuro.length) return false;
-    this.historial.push(this.instantanea());
-    this.restaurar(this.futuro.pop());
+  recorrerHistorial(adelante) {
+    const h = this.historial;
+    if (!(adelante ? h.siguientes() : h.anteriores())) return false;
+    h.recorrer(this.instantanea(), adelante);
+    this.restaurar(h.texto());
     this.marcarSucio();
     this.limpiarSeleccion();
-    bus.emit('doc:cambio', { doc: this, op: { rehacer: true } });
+    bus.emit('doc:cambio', { doc: this, op: adelante ? { rehacer: true } : { deshacer: true } });
     return true;
   }
 
@@ -120,15 +106,18 @@ export class Documento {
   async guardar() {
     const p = est.proyecto;
     if (this.soloLectura) return;
-    if (this.tipo === 'script') await p.escribir(this.rel, this.datos);
-    else await p.escribirJSON(this.rel, this.datos);
+    const revision = this.historial.comenzar_guardado();
+    const datos = this.tipo === 'blueprint' ? structuredClone(this.datos) : this.datos;
+    if (this.tipo === 'script') await p.escribir(this.rel, datos);
+    else await p.escribirJSON(this.rel, datos);
     if (this.tipo === 'blueprint') {
-      const r = compilarBlueprint(this.datos, this.rel);
+      const r = compilarBlueprint(datos, this.rel);
       const destino = generadoDe(this.rel);
       await p.escribir(destino, r.codigo);
       this.ultimaCompilacion = r;
       bus.emit('bp:compilado', { doc: this, resultado: r });
     }
+    if (!this.historial.vigente(revision)) return;
     this.sucio = false;
     bus.emit('doc:guardado', this);
   }
@@ -176,7 +165,7 @@ export function cerrarDocumento(d) {
   est.docs.splice(i, 1);
   if (est.activo === d) {
     est.activo = null;
-    const sig = est.docs[Math.min(i, est.docs.length - 1)];
+    const sig = est.docs[documentos.siguiente(i, est.docs.length)];
     bus.emit('docs:lista');
     activarDocumento(sig || null);
   } else bus.emit('docs:lista');

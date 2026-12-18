@@ -106,3 +106,8 @@ jobs:
           if (!(Select-String '^# skipped 0$' resultados.tap) -or !(Select-String '^# pass [1-9][0-9]*$' resultados.tap)) {
             throw 'Faltan pruebas o hubo omisiones'
           }
+      - name: Probar el editor de Electron en Windows
+        run: |
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run test:editor

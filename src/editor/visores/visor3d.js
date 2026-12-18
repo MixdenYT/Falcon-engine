@@ -1,3 +1,4 @@
+import { visor as calculo } from '../editor-rau.js';
 // Visor de escenas 3D del editor.
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
@@ -14,7 +15,7 @@ import { el, esc, $, $$, menuBajo, menu, avisar } from '../../ui/componentes.js'
 import { menuTipos } from '../paneles/arbol.js';
 import { importarSoltados } from '../soltar.js';
 
-const RAD = Math.PI / 180;
+
 
 export async function crearVisor3D(contenedor, op = {}) {
   const raiz = el(`<section class="panel visor visor-3d">
@@ -176,14 +177,13 @@ export async function crearVisor3D(contenedor, op = {}) {
     const o = controles.object;
     if (!d || !o) return;
     const id = o.userData.nodoId;
-    const r = (v) => Math.round(v * 1000) / 1000;
-    const ajustar = est._ajustar3d;
-    const snap = (v, paso) => ajustar ? Math.round(v / paso) * paso : v;
+    const ajustar = herramienta === 'mover' && est._ajustar3d;
+    const r = v => calculo.transformar3(v, ajustar, herramienta === 'rotar');
     d.cambiar((e) => {
       const n = buscarNodo(e.raiz, id);
       if (!n) return;
-      if (herramienta === 'mover') n.props.posicion = [r(snap(o.position.x, 0.5)), r(snap(o.position.y, 0.5)), r(snap(o.position.z, 0.5))];
-      if (herramienta === 'rotar') n.props.rotacion = [r(o.rotation.x / RAD), r(o.rotation.y / RAD), r(o.rotation.z / RAD)];
+      if (herramienta === 'mover') n.props.posicion = [r(o.position.x), r(o.position.y), r(o.position.z)];
+      if (herramienta === 'rotar') n.props.rotacion = [r(o.rotation.x), r(o.rotation.y), r(o.rotation.z)];
       if (herramienta === 'escalar') n.props.escala = [r(o.scale.x), r(o.scale.y), r(o.scale.z)];
     }, { fusionar: controles._clave, prop: herramienta === 'mover' ? 'posicion' : herramienta === 'rotar' ? 'rotacion' : 'escala', id, desde3d: true });
     actualizarCaja();
@@ -212,11 +212,11 @@ export async function crearVisor3D(contenedor, op = {}) {
     const c = estadoCam();
     const dx = e.movementX ?? (e.clientX - arrastre.x), dy = e.movementY ?? (e.clientY - arrastre.y);
     if (arrastre.tipo === 'mirar') {
-      c.yaw -= dx * 0.0035; c.pitch = Math.max(-1.55, Math.min(1.55, c.pitch - dy * 0.0035));
+      c.yaw = calculo.mirar(c.yaw, dx, false); c.pitch = calculo.mirar(c.pitch, dy, true);
       if (Math.abs(dx) + Math.abs(dy) > 2) arrastre.movido = true;
       anotarEvento('vista_movida');
     } else if (arrastre.tipo === 'pan') {
-      const vel = 0.012 * Math.max(1, Math.hypot(...c.pos) / 10);
+      const vel = calculo.velocidad_pan(...c.pos);
       const der = new THREE.Vector3(1, 0, 0).applyQuaternion(camPersp.quaternion), arr = new THREE.Vector3(0, 1, 0).applyQuaternion(camPersp.quaternion);
       c.pos = c.pos.map((v, i) => v - der.getComponent(i) * dx * vel + arr.getComponent(i) * dy * vel);
       anotarEvento('vista_movida');
@@ -268,10 +268,10 @@ export async function crearVisor3D(contenedor, op = {}) {
   lienzo.addEventListener('wheel', (e) => {
     e.preventDefault();
     const c = estadoCam();
-    if (ortografica) { c.ortoTam = Math.max(1, (c.ortoTam || 12) * (e.deltaY > 0 ? 1.12 : 1 / 1.12)); }
+    if (ortografica) { c.ortoTam = calculo.ortografica(c.ortoTam || 12, e.deltaY > 0); }
     else {
       const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camPersp.quaternion);
-      const paso = Math.max(0.4, Math.hypot(...c.pos) * 0.08) * (e.deltaY > 0 ? -1 : 1);
+      const paso = calculo.paso3(...c.pos, e.deltaY > 0);
       c.pos = c.pos.map((v, i) => v + dir.getComponent(i) * paso);
     }
     anotarEvento('zoom');
@@ -348,7 +348,7 @@ export async function crearVisor3D(contenedor, op = {}) {
     raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p);
     const rels = rel ? [rel] : await importarSoltados(e.dataTransfer);
     // Varios modelos a la vez: en fila, a un metro y medio uno de otro.
-    rels.forEach((x, i) => colocar(d, x, [Math.round((p.x + i * 1.5) * 2) / 2, 0, Math.round(p.z * 2) / 2], sx, sy));
+    rels.forEach((x, i) => colocar(d, x, [calculo.encajar(p.x + i * 1.5, 0.5), 0, calculo.encajar(p.z, 0.5)], sx, sy));
   });
 
   function colocar(d, rel, pos, sx, sy) {

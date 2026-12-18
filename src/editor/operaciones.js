@@ -1,3 +1,4 @@
+import { documentos } from './editor-rau.js';
 // Operaciones sobre los nodos de una escena (todas se pueden deshacer).
 import { est, bus, log, anotarEvento } from './estado.js';
 import { crearNodo, buscarNodo, buscarPadre, clonarNodo, recorrer, tipo as tipoNodo, TIPOS, nuevoId } from '../motor/tipos.js';
@@ -9,8 +10,8 @@ export function anadirNodo(doc, tipoId, op = {}) {
     const sel = op.padre ? buscarNodo(e.raiz, op.padre) : (doc.nodoSel || e.raiz);
     // Los nodos «hoja» (Sprite, Colisión…) no suelen tener hijos: se añade al lado.
     let padre = sel;
-    if (!op.padre && sel !== e.raiz && ['Colision', 'Sprite', 'Etiqueta', 'Boton', 'Camara2D', 'Sonido'].includes(sel.tipo) && !['Colision', 'Sprite'].includes(tipoId)) padre = buscarPadre(e.raiz, sel.id) || e.raiz;
-    if (tipoId === 'Etiqueta' || tipoId === 'Boton' || tipoId === 'PanelUI') {
+    if (!op.padre && sel !== e.raiz && documentos.al_lado(sel.tipo, tipoId)) padre = buscarPadre(e.raiz, sel.id) || e.raiz;
+    if (documentos.requiere_interfaz(tipoId)) {
       if (padre.tipo !== 'Interfaz' && !esDentroDeInterfaz(e.raiz, padre)) {
         let capa = e.raiz.hijos.find(h => h.tipo === 'Interfaz');
         if (!capa) { capa = crearNodo('Interfaz', 'Interfaz'); e.raiz.hijos.push(capa); }
@@ -92,16 +93,15 @@ export function moverNodo(doc, id, nuevoPadreId, indice) {
   if (id === e.raiz.id) return false;
   // No se puede meter un nodo dentro de sí mismo.
   const n = buscarNodo(e.raiz, id);
-  if (!n || buscarNodo(n, nuevoPadreId)) return false;
-  doc.cambiar((esc) => {
-    const nodo = buscarNodo(esc.raiz, id);
-    const viejo = buscarPadre(esc.raiz, id);
-    const nuevo = buscarNodo(esc.raiz, nuevoPadreId);
-    const i0 = viejo.hijos.indexOf(nodo);
-    viejo.hijos.splice(i0, 1);
-    let i = indice ?? nuevo.hijos.length;
-    if (viejo === nuevo && i0 < i) i--;
-    nuevo.hijos.splice(Math.max(0, Math.min(i, nuevo.hijos.length)), 0, nodo);
+  const viejo = buscarPadre(e.raiz, id);
+  const nuevo = buscarNodo(e.raiz, nuevoPadreId);
+  if (!n || !viejo || !nuevo || buscarNodo(n, nuevoPadreId)) return false;
+  const origen = viejo.hijos.indexOf(n);
+  const destino = documentos.insertar_en(origen, viejo === nuevo, nuevo.hijos.length, indice ?? nuevo.hijos.length);
+  if (viejo === nuevo && origen === destino) return true;
+  doc.cambiar(() => {
+    viejo.hijos.splice(origen, 1);
+    nuevo.hijos.splice(destino, 0, n);
   });
   return true;
 }

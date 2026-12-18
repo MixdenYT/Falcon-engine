@@ -1,3 +1,4 @@
+import { visor } from '../editor-rau.js';
 // Editor de mallas (.malla): forma, materiales por ranura, LOD, colisión y física.
 import * as THREE from 'three';
 import { est, bus, abrirDocumento, archivosDeTipo, activarDocumento, log } from '../estado.js';
@@ -203,7 +204,8 @@ export async function crearDisposicionMalla(contenedor) {
     renderer.setPixelRatio(window.devicePixelRatio || 1);
     renderer.setSize(r.width, r.height, false);
     camara.aspect = r.width / Math.max(1, r.height);
-    camara.position.set(centroObj.x + Math.sin(orbita.yaw) * Math.cos(orbita.pitch) * orbita.dist, centroObj.y + Math.sin(orbita.pitch) * orbita.dist, centroObj.z + Math.cos(orbita.yaw) * Math.cos(orbita.pitch) * orbita.dist);
+    const eje = i => visor.orbita_eje(i, orbita.yaw, orbita.pitch, orbita.dist);
+    camara.position.set(centroObj.x + eje(0), centroObj.y + eje(1), centroObj.z + eje(2));
     camara.lookAt(centroObj);
     camara.updateProjectionMatrix();
     renderer.render(scene, camara);
@@ -211,10 +213,10 @@ export async function crearDisposicionMalla(contenedor) {
 
   let arr = null;
   lienzo.addEventListener('mousedown', (e) => { arr = { x: e.clientX, y: e.clientY }; });
-  const mover = (e) => { if (!arr) return; orbita.yaw -= (e.clientX - arr.x) * 0.008; orbita.pitch = Math.max(-1.3, Math.min(1.4, orbita.pitch + (e.clientY - arr.y) * 0.008)); arr = { x: e.clientX, y: e.clientY }; dibujar(); };
+  const mover = (e) => { if (!arr) return; orbita.yaw = visor.orbita_x(orbita.yaw, e.clientX - arr.x); orbita.pitch = visor.orbita_y(orbita.pitch, e.clientY - arr.y); arr = { x: e.clientX, y: e.clientY }; dibujar(); };
   const soltar = () => { arr = null; };
   window.addEventListener('mousemove', mover); window.addEventListener('mouseup', soltar);
-  lienzo.addEventListener('wheel', (e) => { e.preventDefault(); orbita.dist = Math.max(0.3, orbita.dist * (e.deltaY > 0 ? 1.1 : 0.9)); dibujar(); }, { passive: false });
+  lienzo.addEventListener('wheel', (e) => { e.preventDefault(); orbita.dist = visor.orbita_zoom(orbita.dist, e.deltaY > 0); dibujar(); }, { passive: false });
   lienzo.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/falcon-archivo')) e.preventDefault(); });
   lienzo.addEventListener('drop', (e) => { const rel = e.dataTransfer.getData('text/falcon-archivo'); if (rel.endsWith('.mat')) doc.cambiar(() => { m().ranuras[0].material = rel; }); else if (/\.(glb|gltf)$/i.test(rel)) doc.cambiar(() => { m().fuente = rel; m().primitiva = null; }); });
   $$('[data-v]', panelVisor).forEach(b => b.onclick = () => { ver.modo = b.dataset.v; $$('[data-v]', panelVisor).forEach(x => x.classList.toggle('activo', x === b)); aplicarModoVista(); dibujar(); });
@@ -255,7 +257,7 @@ export async function crearDisposicionMalla(contenedor) {
     $('[data-a=auto]', c).onclick = () => {
       // Elige la forma más sencilla que se ajusta: esfera si es casi cúbica y redonda, cápsula si es alta, caja si no.
       const caja = objeto ? new THREE.Box3().setFromObject(objeto).getSize(new THREE.Vector3()) : new THREE.Vector3(1, 1, 1);
-      const forma = d.primitiva === 'esfera' ? 'esfera' : d.primitiva === 'capsula' || caja.y > Math.max(caja.x, caja.z) * 1.8 ? 'capsula' : 'caja';
+      const forma = d.primitiva === 'esfera' ? 'esfera' : visor.capsula(d.primitiva || '', caja.x, caja.y, caja.z) ? 'capsula' : 'caja';
       doc.cambiar(() => { d.colision = forma; d.colision_auto = true; });
       avisar(`Colisión automática: ${forma}`);
     };

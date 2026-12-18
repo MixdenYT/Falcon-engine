@@ -1,0 +1,123 @@
+# Cada receta se prueba compilándola sobre una clase de su tipo base.
+# Campos: id, dimensión, tipo base, título, descripción y código.
+clase Recetas extiende Editor:
+    salida = ""
+    fichas: lista[lista[texto]] = [
+        [
+            "mover2d",
+            "2D",
+            "Nodo2D",
+            "Moverse con las flechas o WASD",
+            "El nodo anda en las cuatro direcciones con las acciones «izquierda», «derecha», «arriba» y «abajo». Cambia 200.0 para que vaya más rápido o más lento (píxeles por segundo).",
+            "cuando se_actualiza(delta):\n    yo.x += eje(\"izquierda\", \"derecha\") * 200.0 * delta\n    yo.y += eje(\"arriba\", \"abajo\") * 200.0 * delta"
+        ],
+        [
+            "mover3d",
+            "3D",
+            "Nodo3D",
+            "Moverse con las flechas o WASD",
+            "El nodo anda por el suelo con las acciones «izquierda», «derecha», «arriba» y «abajo». Cambia 4.0 para que vaya más rápido o más lento (metros por segundo).",
+            "cuando se_actualiza(delta):\n    yo.x += eje(\"izquierda\", \"derecha\") * 4.0 * delta\n    yo.z += eje(\"arriba\", \"abajo\") * 4.0 * delta"
+        ],
+        [
+            "girar2d",
+            "2D",
+            "Nodo2D",
+            "Girar sin parar",
+            "Da vueltas todo el rato: 90 grados por segundo. Con un número negativo gira hacia el otro lado.",
+            "cuando se_actualiza(delta):\n    yo.rotacion += 90.0 * delta"
+        ],
+        [
+            "girar3d",
+            "3D",
+            "Nodo3D",
+            "Girar sin parar",
+            "Da vueltas sobre sí mismo todo el rato: 90 grados por segundo. Queda bien en monedas y objetos que se pueden recoger.",
+            "cuando se_actualiza(delta):\n    yo.rotacion_y += 90.0 * delta"
+        ],
+        [
+            "recoger",
+            "",
+            "Nodo",
+            "Recoger al tocarlo (una moneda)",
+            "Cuando el jugador lo toca, suma un punto, suena «moneda» y desaparece. El jugador tiene que llamarse «Jugador» y el sonido, moneda.wav (o cambia los nombres).",
+            "cuando toca(otro):\n    si otro.nombre == \"Jugador\":\n        ganar_puntos(1)\n        sonar(\"moneda\")\n        yo.eliminar()"
+        ],
+        [
+            "marcador",
+            "",
+            "Etiqueta",
+            "Enseñar los puntos (en una Etiqueta)",
+            "Pon este script en una Etiqueta: escribe los puntos que lleva el jugador y se actualiza solo.",
+            "cuando se_actualiza(delta):\n    yo.texto = \"Puntos: \" + texto(puntos())"
+        ],
+        [
+            "meta",
+            "",
+            "Nodo",
+            "Ganar al llegar (una meta)",
+            "Cuando el jugador lo toca, se gana la partida y sale la pantalla de «¡Has ganado!».",
+            "cuando toca(otro):\n    si otro.nombre == \"Jugador\":\n        ganar_partida()"
+        ],
+        [
+            "pinchos",
+            "",
+            "Nodo",
+            "Perder al tocarlo (pinchos, lava…)",
+            "Cuando el jugador lo toca, se pierde la partida y sale la pantalla de «Fin de la partida».",
+            "cuando toca(otro):\n    si otro.nombre == \"Jugador\":\n        perder_partida()"
+        ],
+        [
+            "interruptor",
+            "",
+            "Nodo",
+            "Encender y apagar con E",
+            "Cada vez que se pulsa la acción «accion» (la tecla E) aparece o desaparece. En una luz, la enciende y la apaga.",
+            "cuando se_pulsa(\"accion\"):\n    yo.visible = no yo.visible"
+        ],
+        [
+            "esperar",
+            "",
+            "Nodo",
+            "Hacer algo un rato después",
+            "Espera dos segundos desde que empieza el juego y después lo esconde. Cambia lo que va detrás de «esperar» por lo que quieras que pase.",
+            "cuando empieza():\n    esperar(2.0)\n    yo.visible = falso"
+        ],
+        [
+            "ajuste_grafico",
+            "3D",
+            "Boton",
+            "Botón de ajustes gráficos (RTX, DLSS, FSR 3)",
+            "Para tu menú de ajustes: pon este script en un Botón y cada clic pasa DLSS al nivel siguiente (Desactivado, Bajo, Medio, Alto) y lo escribe en el botón. Cambia «dlss» por «rtx» (trazado de rayos) o «fsr» (FSR 3). Si el proyecto no lo tiene instalado, el botón se esconde.",
+            "cuando empieza():\n    yo.visible = ajuste_grafico_disponible(\"dlss\")\n    yo.texto = \"DLSS: \" + ajuste_grafico(\"dlss\")\n\ncuando hace_clic():\n    niveles = niveles_graficos()\n    siguiente = niveles[0]\n    para i en rango(largo(niveles) - 1):\n        si niveles[i] == ajuste_grafico(\"dlss\"):\n            siguiente = niveles[i + 1]\n    yo.texto = \"DLSS: \" + ajuste_grafico(\"dlss\", siguiente)"
+        ],
+        [
+            "musica",
+            "",
+            "Nodo",
+            "Música de fondo",
+            "Al empezar el juego suena la música en bucle. Cambia «cancion» por el nombre de tu archivo (de la carpeta música).",
+            "cuando empieza():\n    musica(\"cancion\")"
+        ]
+    ]
+
+    func cantidad() -> entero:
+        devolver largo(fichas)
+
+    func campo(indice: entero, columna: entero):
+        salida = fichas[indice][columna]
+
+    func disponible(indice: entero, dimension: texto) -> booleano:
+        requerida = fichas[indice][1]
+        devolver requerida == "" o requerida == dimension
+
+    func insertar(base: texto, codigo: texto):
+        sangria = ""
+        para linea en dividir(base, "\n"):
+            si empieza_con(linea, "clase ") o empieza_con(linea, "clase\t"):
+                sangria = "    "
+                romper
+        salida = ""
+        si base != "":
+            salida = base + "\n\n"
+        salida += sangria + reemplazar(codigo, "\n", "\n" + sangria) + "\n"

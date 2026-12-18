@@ -17,6 +17,9 @@ async function crear() {
   const [bytes, runtime] = await Promise.all([leerPropio('../motor/rau/nucleo.wasm', false), runtimeRau()]);
   const rau = await cargar(bytes, { runtime: compilado(runtime) });
   const E = rau.exports;
+  const recorte = E['Recorte.crear'](0);
+  const recortar = nombre => E['Recorte.func.' + nombre].bind(null, recorte);
+  const cantidad = recortar('cantidad'), coordenada = recortar('coordenada');
   const visual = E['Visual3D.crear'](0);
   const v = nombre => E['Visual3D.func.' + nombre].bind(null, visual);
   const yo = E['Fisica2D.crear'](0);
@@ -46,6 +49,10 @@ async function crear() {
       pares: () => Number(pares()),
       parA: (k) => Number(parA(B(k))),
       parB: (k) => Number(parB(B(k))),
+    },
+    recorte: {
+      iniciar: recortar('iniciar'), descontar: recortar('descontar'), solapan: recortar('solapan'),
+      cantidad: () => Number(cantidad()), coordenada: (i, k) => coordenada(B(i), B(k)),
     },
     visual3d: {
       empezar: v('empezar'), hueso: v('hueso'), x: v('centro_x'), y: v('centro_y'), z: v('centro_z'),

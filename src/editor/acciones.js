@@ -1,3 +1,4 @@
+import { documentos } from './editor-rau.js';
 // Acciones del editor compartidas por todas las disposiciones.
 import { complementosDe, NIVELES_GRAFICOS, AJUSTES_GRAFICOS, nivelesDe, limpiarNiveles, escaladoDe } from '../motor/rtx.js';
 import { est, bus, log, abrirDocumento, documento, activarDocumento, cerrarDocumento, refrescarArchivos, anotarEvento, tipoDocumento } from './estado.js';
@@ -670,12 +671,10 @@ export async function acercaDe() {
 // ---------- Nodos ----------
 // Nombre único entre hermanos («Moneda», «Moneda2»…).
 export function nombreUnico(padre, base) {
-  const usados = new Set(padre.hijos.map(h => h.nombre));
-  if (!usados.has(base)) return base;
-  const raiz = base.replace(/\d+$/, '');
-  let i = 2;
-  while (usados.has(raiz + i)) i++;
-  return raiz + i;
+  documentos.iniciar_nombres();
+  for (const hijo of padre.hijos) documentos.ocupado(hijo.nombre);
+  documentos.nombre_unico(base);
+  return documentos.texto();
 }
 
 export function seleccionar(ids, doc = est.activo) {

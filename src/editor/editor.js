@@ -1,3 +1,4 @@
+import { documentos, instanciaEditor } from './editor-rau.js';
 // Editor de Falcon Engine: barra superior, modos, disposiciones y atajos.
 import { est, bus, abrirDocumento, activarDocumento, documento, refrescarArchivos, log, cerrarDocumento } from './estado.js';
 import * as A from './acciones.js';
@@ -88,10 +89,8 @@ async function iniciar() {
 }
 
 function modoDeDoc(d) {
-  if (d.tipo === 'escena') return d.dim === '3D' ? '3D' : '2D';
-  if (d.tipo === 'blueprint') return 'blueprints';
-  if (d.tipo === 'script') return 'aguila';
-  return '3D';
+  documentos.modo(d.tipo, d.dim || '');
+  return documentos.texto();
 }
 
 function guardarSesion() {
@@ -213,16 +212,9 @@ export async function irAModo(modo) {
 }
 
 function nombreDeDisposicion() {
-  if (est.modoEditor === 'sencillo') {
-    const d = est.activo;
-    if (est.modo === 'recursos') return 'recursos';
-    if ((!d && (est.modo === '2D' || est.modo === '3D')) || (d && d.tipo === 'escena')) return 'sencillo';
-  }
-  if (est.modo === 'recursos') return 'recursos';
   const d = est.activo;
-  if (!d) return est.modo === 'blueprints' ? 'blueprints' : est.modo === 'aguila' ? 'aguila' : 'escena' + est.modo;
-  if (d.tipo === 'escena') return 'escena' + d.dim;
-  return { blueprint: 'blueprints', script: 'aguila', material: 'material', malla: 'malla' }[d.tipo];
+  documentos.disposicion(est.modoEditor === 'sencillo', est.modo, d?.tipo || '', d?.dim || '');
+  return documentos.texto();
 }
 
 async function relayout() {
@@ -337,8 +329,8 @@ function menus() {
       { texto: 'Convertir los scripts de Águila a Rau…', icono: 'codigo', desactivado: !necesitaConversion(est.archivos.map(a => a.rel)), accion: () => ofrecerConversion(true) },
     ],
     Editor: [
-      { texto: 'Deshacer', icono: 'deshacer', atajo: 'Ctrl Z', desactivado: !d || !d.historial.length, accion: () => d.deshacer() },
-      { texto: 'Rehacer', icono: 'rehacer', atajo: 'Ctrl Y', desactivado: !d || !d.futuro.length, accion: () => d.rehacer() },
+      { texto: 'Deshacer', icono: 'deshacer', atajo: 'Ctrl Z', desactivado: !d || !d.historial.anteriores(), accion: () => d.deshacer() },
+      { texto: 'Rehacer', icono: 'rehacer', atajo: 'Ctrl Y', desactivado: !d || !d.historial.siguientes(), accion: () => d.rehacer() },
       '-',
       { texto: 'Duplicar', atajo: 'Ctrl D', desactivado: !esEscena || !d.seleccion.length, accion: () => duplicarNodos(d) },
       { texto: 'Copiar', atajo: 'Ctrl C', desactivado: !esEscena || !d.seleccion.length, accion: () => copiarNodos(d) },
@@ -509,31 +501,27 @@ async function alCerrar(e) {
 }
 
 // ---------- Atajos ----------
+const teclado = instanciaEditor('Atajos');
+const accionesTeclado = {
+  nativo: A.probarNativo, probar: A.probar, escena: probarEscenaActual, ayuda: hojaAtajos,
+  pausar: () => { if (est.juego.activo) A.pausarJuego(); },
+  detener: () => { if (est.juego.activo) A.detener(); },
+  guardar: A.guardar, guardar_todo: A.guardarTodo,
+  paleta: () => abrirPaleta(menus()), buscar: () => abrirPaleta(menus(), '# '),
+  cerrar: () => { if (est.activo) cerrarDoc(est.activo); },
+  deshacer: () => est.activo.deshacer(), rehacer: () => est.activo.rehacer(),
+  duplicar: () => duplicarNodos(est.activo), copiar: () => copiarNodos(est.activo),
+  pegar: () => pegarNodos(est.activo), eliminar: () => eliminarNodos(est.activo),
+  ...Object.fromEntries(MODOS.map(m => [m.id, () => irAModo(m.id)])),
+};
+
 function atajos(e) {
-  const enTexto = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
-  const ctrl = e.ctrlKey || e.metaKey;
-  if (e.key === 'F5' && e.shiftKey) { e.preventDefault(); A.probarNativo(); return; }
-  if (e.key === 'F5') { e.preventDefault(); A.probar(); return; }
-  if (e.key === 'F6') { e.preventDefault(); probarEscenaActual(); return; }
-  if (e.key === 'F7') { e.preventDefault(); if (est.juego.activo) A.pausarJuego(); return; }
-  if (e.key === 'F8') { e.preventDefault(); if (est.juego.activo) A.detener(); return; }
-  if (ctrl && e.code === 'KeyS') { e.preventDefault(); e.shiftKey ? A.guardarTodo() : A.guardar(); return; }
-  if (e.key === 'F1') { e.preventDefault(); hojaAtajos(); return; }
-  // Paleta de comandos: Ctrl+P (acciones, archivos y nodos) y Ctrl+Mayús+F (texto en todos los scripts).
-  if (ctrl && e.code === 'KeyP') { e.preventDefault(); abrirPaleta(menus()); return; }
-  if (ctrl && e.shiftKey && e.code === 'KeyF') { e.preventDefault(); abrirPaleta(menus(), '# '); return; }
-  if (ctrl && e.code === 'KeyW') { e.preventDefault(); if (est.activo) cerrarDoc(est.activo); return; }
-  if (ctrl && /^Digit[1-5]$/.test(e.code) && est.modoEditor === 'avanzado') { e.preventDefault(); irAModo(MODOS[Number(e.code.slice(5)) - 1].id); return; }
-  if (enTexto) return;
   const d = est.activo;
-  if (!d) return;
-  if (ctrl && e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); d.deshacer(); return; }
-  if (ctrl && (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey))) { e.preventDefault(); d.rehacer(); return; }
-  if (d.tipo !== 'escena') return;
-  if (ctrl && e.code === 'KeyD') { e.preventDefault(); duplicarNodos(d); return; }
-  if (ctrl && e.code === 'KeyC') { copiarNodos(d); return; }
-  if (ctrl && e.code === 'KeyV') { e.preventDefault(); pegarNodos(d); return; }
-  if ((e.key === 'Delete') && d.seleccion.length && !e.target.closest('canvas')) { eliminarNodos(d); }
+  const consumir = teclado.resolver(e.key, e.code, e.ctrlKey || e.metaKey, e.shiftKey,
+    !!e.target.closest?.('input, textarea, select, [contenteditable]'), est.modoEditor === 'avanzado',
+    d?.tipo || '', !!d?.seleccion.length, !!e.target.closest?.('canvas'));
+  if (consumir) e.preventDefault();
+  accionesTeclado[teclado.texto()]?.();
 }
 
 // El recorrido por las zonas del editor, en la vista de escena (es donde están todas). Se recuerda que ya se vio.

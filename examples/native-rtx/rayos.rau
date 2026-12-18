@@ -3072,27 +3072,36 @@ mientras no enlace y no cerrada y fallos == 0:
     GetClientRect(ventana, direccion(raton_bufer, 16))
     raton_img_x = decimal(leer_i32(raton_bufer, 0)) / decimal(maximo(leer_i32(raton_bufer, 24), 1)) * decimal(ANCHO)
     raton_img_y = decimal(leer_i32(raton_bufer, 4)) / decimal(maximo(leer_i32(raton_bufer, 28), 1)) * decimal(ALTO)
+    # Con --clic manda el guion. El cursor del escritorio podría estar sobre el botón
+    # y aclarar su color en una captura, o lanzar un segundo clic.
+    raton_real = largo(clic_t) == 0
     bajo_raton = 0
-    si delante_ y no raton_atrapado:
+    si raton_real y delante_ y no raton_atrapado:
         bajo_raton = ui_bajo(rotulos, raton_img_x, raton_img_y, verdadero)
     rotulos.hover = 0
     si bajo_raton > 0 y logica.tipo[bajo_raton] == "Boton":
         rotulos.hover = bajo_raton
-    boton_ahora = delante_ y pulsada(1)
+    boton_ahora = raton_real y delante_ y pulsada(1)
     si boton_ahora y no boton_antes y bajo_raton > 0 y logica.estado == 0:
         l3_clic(bajo_raton)
     boton_antes = boton_ahora
+    si no raton_real:
+        raton_img_x = -1.0
+        raton_img_y = -1.0
     para k en rango(largo(clic_t)):
         # En el primer fotograma que llega a su momento, una sola vez: un tirón (abrir un sonido) no se lo salta.
         si t >= clic_t[k] y no clic_hecho[k]:
             clic_hecho[k] = verdadero
+            raton_img_x = clic_x[k]
+            raton_img_y = clic_y[k]
+            boton_ahora = verdadero
             h_clic = 0
             si logica.estado == 0:
                 h_clic = ui_bajo(rotulos, clic_x[k], clic_y[k], verdadero)
             si h_clic > 0:
                 imprimir("clic: " + logica.nombre[h_clic])
                 l3_clic(h_clic)
-    si delante_ y pulsada(1) y no raton_atrapado y bajo_raton == 0:
+    si raton_real y boton_ahora y no raton_atrapado y bajo_raton == 0:
         raton_atrapado = verdadero
         ShowCursor(falso)
         GetWindowRect(ventana, direccion(w, 640))
@@ -3272,7 +3281,10 @@ mientras no enlace y no cerrada y fallos == 0:
     GetClientRect(ventana, direccion(raton_bufer, 48))
     raton3_x = decimal(leer_i32(raton_bufer, 32)) / decimal(maximo(leer_i32(raton_bufer, 56), 1)) * decimal(ANCHO) / escala_ui
     raton3_y = decimal(leer_i32(raton_bufer, 36)) / decimal(maximo(leer_i32(raton_bufer, 60), 1)) * decimal(ALTO) / escala_ui
-    raton3_pulsado = delante_ y pulsada(1)
+    raton3_pulsado = boton_ahora
+    si no raton_real:
+        raton3_x = raton_img_x / escala_ui
+        raton3_y = raton_img_y / escala_ui
     # Al ganar o perder la lógica se para y sale la pantalla del final; Intro vuelve a empezar. En pausa, se dibuja
     # pero la lógica no avanza.
     si logica.estado == 0 y pausa3:

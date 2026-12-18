@@ -104,7 +104,7 @@ function rutas(solidos, desde, hasta, extra = {}) {
   const res = [false, true].map(conRau => {
     const d = espacio(solidos, [], conRau); d.m.proyecto.datos.navegacion = extra.navegacion;
     const t = Object.create(Tactico3D.prototype); t.d3 = d;
-    const ruta = t.calcularRuta({ props: { posicion: desde }, _alturaColision: extra.altura }, hasta);
+    const ruta = t.calcularRuta({ props: { posicion: desde, tactico: extra.tactico, altura: extra.estatura }, _alturaColision: extra.altura }, hasta);
     if (conRau) assert.equal(d.m.nucleo, nucleo, 'sin errores del núcleo');
     return ruta;
   });
@@ -155,4 +155,35 @@ test('A* en Rau = JS: 40 mapas al azar (incluye el límite de 4000 visitas)', ()
     for (let i = 0; i < 5; i++) largas += rutas(solidos, p(), p(), mapa % 10 === 9 ? { navegacion: [-40, -40, 40, 40] } : {}).length > 10;
   }
   assert.ok(largas > 100, `rutas largas: ${largas} de 200`);
+});
+
+test('A* usa el ancho físico del personaje y la altura de su postura', () => {
+  const inicio = [0, 0, -2], fin = [0, 0, 2];
+  const paso = r => [caja({}, -9, 0, -1, -r, 3, 1), caja({}, r, 0, -1, 9, 3, 1)];
+  assert.equal(rutas(paso(0.39), inicio, fin).length, 8);
+  assert.deepEqual(rutas(paso(0.41), inicio, fin, { tactico: true }), []);
+  assert.equal(rutas(paso(0.43), inicio, fin, { tactico: true }).length, 8);
+  const techo = [caja({}, -9, 1.5, -1, 9, 3, 1)];
+  assert.deepEqual(rutas(techo, inicio, fin, { estatura: 2 }), []);
+  assert.equal(rutas(techo, inicio, fin, { estatura: 1.4 }).length, 8);
+  assert.equal(rutas(techo, inicio, fin, { estatura: 2, altura: 1.2 }).length, 8);
+});
+
+test('A* recalcula al agacharse sin esperar a que caduque la ruta', () => {
+  const d = espacio([caja({}, -9, 1.5, -1, 9, 3, 1)], [], true);
+  d.m.tiempo = 1;
+  const t = new Tactico3D(d), n = { props: { posicion: [0, 0, -2], altura: 1.8 } };
+  t.ir(n, [0, 0, 2]);
+  assert.deepEqual(t.estado(n).ruta, []);
+  n._alturaColision = 1.2;
+  t.ir(n, [0, 0, 2]);
+  assert.ok(n.mueveZ > 0);
+  assert.equal(t.estado(n).ruta.length, 8);
+});
+
+test('A* en Rau cuenta la salida entre las 4000 visitas permitidas', () => {
+  const F = nucleo.espacio3d;
+  F.vaciar();
+  assert.equal(F.ruta(4001, 1, 0, 0, 0.5, 0, 0, 3999, 0, 1.8), 3999);
+  assert.equal(F.ruta(4001, 1, 0, 0, 0.5, 0, 0, 4000, 0, 1.8), 0);
 });

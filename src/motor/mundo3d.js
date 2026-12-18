@@ -4,7 +4,7 @@ import { RECORTABLES, restarCajas, solapan } from './huecos.js';
 import { Lumbre } from './lumbre.js';
 import { EnlaceRTX } from './rtx.js';
 import { Controles3D } from './control3d.js';
-import { Tactico3D } from './tactico3d.js';
+import { Tactico3D, radioPersonaje, alturaPersonaje } from './tactico3d.js';
 import { Vehiculos3D } from './vehiculos3d.js';
 import { resolverCalidad, AjusteAutomatico, CALIDADES } from './graficos.js';
 
@@ -221,7 +221,7 @@ export class Mundo3D {
   }
 
   cajaPersonaje(n, pos) {
-    const r = n.props.tactico ? 0.42 : 0.38, h = n._alturaColision || n.props.altura || 1.8;
+    const r = radioPersonaje(n), h = alturaPersonaje(n);
     return new THREE.Box3(new THREE.Vector3(pos[0] - r, pos[1], pos[2] - r), new THREE.Vector3(pos[0] + r, pos[1] + h, pos[2] + r));
   }
 
@@ -264,8 +264,8 @@ export class Mundo3D {
         F.caja(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z, indice, true, false);
       }
     }
-    const radio = n.props.tactico ? 0.42 : 0.38;
-    const altura = n._alturaColision || n.props.altura || 1.8;
+    const radio = radioPersonaje(n);
+    const altura = alturaPersonaje(n);
     const alturaTecho = n.props.altura || 1.8;
     F.mover(
       pos[0], pos[1], pos[2], radio, altura, alturaTecho,
@@ -406,7 +406,7 @@ export class Mundo3D {
               const libre = !solidos.some(o => o !== s && o.b.intersectsBox(b2) && b2.min.y < o.b.max.y - 0.05);
               if (libre) { s.n.props.posicion[i] += d; s.b.copy(b2); n._contactosSolidos.add(s.n); continue; }
             }
-            const mitad = n.props.tactico ? 0.42 : 0.38;
+            const mitad = radioPersonaje(n);
             if (d > 0) pos[i] = Math.min(pos[i], (i === 0 ? s.b.min.x : s.b.min.z) - mitad - 0.001);
             else pos[i] = Math.max(pos[i], (i === 0 ? s.b.max.x : s.b.max.z) + mitad + 0.001);
             n.enPared = true;
@@ -590,7 +590,7 @@ export class Mundo3D {
 
   puntoVista(n, factor = 0.8) {
     if (n === this.controles.jugador && n.props.tactico && this.controles.activo && this.controles.primeraPersona) return (this.camaraUsada || this.controles.camara).position.clone();
-    const p = new THREE.Vector3(...this.posicionGlobal(n)); p.y += (n._alturaColision || n.props.altura || 1.8) * factor; return p;
+    const p = new THREE.Vector3(...this.posicionGlobal(n)); p.y += alturaPersonaje(n) * factor; return p;
   }
 
   rayo(sx, sy) {

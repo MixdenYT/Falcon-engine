@@ -66,7 +66,7 @@ function espacio3d(E, B) {
     rayo: (ox, oy, oz, dx, dy, dz, alcance, igA, igB) => Number(rayo(ox, oy, oz, dx, dy, dz, alcance, igA, igB)),
     rayoCamara: (ox, oy, oz, dx, dy, dz, alcance) => Number(rayoCamara(ox, oy, oz, dx, dy, dz, alcance)),
     t: f('r_t'), x: f('r_x'), y: f('r_y'), z: f('r_z'),
-    ruta: (ancho, alto, x0, z0, tam, ix, iz, fx, fz, altura) => Number(ruta(B(ancho), B(alto), x0, z0, tam, B(ix), B(iz), B(fx), B(fz), altura)),
+    ruta: (ancho, alto, x0, z0, tam, ix, iz, fx, fz, altura, radio = 0.4) => Number(ruta(B(ancho), B(alto), x0, z0, tam, B(ix), B(iz), B(fx), B(fz), altura, radio)),
     celda: (i) => Number(celda(B(i))),
   };
 }

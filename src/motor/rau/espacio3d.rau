@@ -46,6 +46,7 @@ clase Espacio3D extiende Nucleo:
     gx0 = 0.0
     gz0 = 0.0
     tam = 0.5
+    radio_ruta = 0.4
 
     # ---------- Cajas ----------
 
@@ -188,7 +189,7 @@ clase Espacio3D extiende Nucleo:
 
     # ---------- A* ----------
 
-    # Celda (x, z) libre: dentro de la rejilla y sin caja de `bloqueos` a menos de 0,4 de su centro (como `libre` de JS).
+    # Celda (x, z) libre: dentro de la rejilla y sin caja de `bloqueos` dentro del radio del personaje (como `libre` de JS).
     func libre(x: entero, z: entero) -> booleano:
         si x < 0 o z < 0 o x >= ancho o z >= alto:
             devolver falso
@@ -199,7 +200,7 @@ clase Espacio3D extiende Nucleo:
             libres[k] = 1
             para j en rango(largo(bloqueos)):
                 i = bloqueos[j]
-                si bx1[i] > cx - 0.4 y bx0[i] < cx + 0.4 y bz1[i] > cz - 0.4 y bz0[i] < cz + 0.4:
+                si bx1[i] > cx - radio_ruta y bx0[i] < cx + radio_ruta y bz1[i] > cz - radio_ruta y bz0[i] < cz + radio_ruta:
                     libres[k] = 2
                     romper
         devolver libres[k] == 1
@@ -257,13 +258,17 @@ clase Espacio3D extiende Nucleo:
     # Ruta de (ix, iz) a (fx, fz) en una rejilla de an × al celdas de lado `celda` con origen (x0, z0), evitando las
     # cajas que cortan la franja de altura (0,36, `altura`). Devuelve cuántas celdas tiene (0: sin ruta); se leen con
     # `ruta_celda`, sin la de salida. Mismo límite de 4000 celdas visitadas que JS.
-    func ruta(an: entero, al: entero, x0: decimal, z0: decimal, celda: decimal, ix: entero, iz: entero, fx: entero, fz: entero, altura: decimal) -> entero:
+    func ruta(an: entero, al: entero, x0: decimal, z0: decimal, celda: decimal, ix: entero, iz: entero, fx: entero, fz: entero, altura: decimal, radio: decimal) -> entero:
+        nr = 0
+        # A* visita también la salida. Si ni la ruta directa cabe en 4000 visitas, evita reservar la rejilla.
+        si (ix == fx y iz == fz) o abs(ix - fx) + abs(iz - fz) >= 4000:
+            devolver 0
+        radio_ruta = radio
         ancho = an
         alto = al
         gx0 = x0
         gz0 = z0
         tam = celda
-        nr = 0
         n = an * al
         mientras largo(coste) < n:
             agregar(coste, 0)

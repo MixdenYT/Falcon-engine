@@ -1,0 +1,60 @@
+# Cada personaje conserva su camino. La búsqueda y las cajas se comparten con el núcleo WebAssembly.
+importar espacio3d
+
+estructura Navegante3D:
+    camino: lista[entero]
+    cantidad: entero
+    siguiente: entero
+    meta: entero
+    caduca: decimal
+    altura: decimal
+    radio: decimal
+    patrulla: entero
+    recuerdo: lista[decimal]
+    vx: decimal
+    vz: decimal
+
+    func crear(este):
+        este.meta = -1
+        este.patrulla = 0
+
+    func avanzar(este, espacio: Espacio3D, limites: lista[decimal], origen: lista[decimal], destino: lista[decimal], altura: decimal, radio: decimal, velocidad: decimal, ahora: decimal, dt: decimal):
+        este.vx = 0.0
+        este.vz = 0.0
+        si velocidad <= 0.0 o dt <= 0.0 o largo(destino) < 3:
+            devolver
+        x0 = limites[0]
+        z0 = limites[1]
+        ancho = piso((limites[2] - x0) * 2.0 + 0.5) + 1
+        alto = piso((limites[3] - z0) * 2.0 + 0.5) + 1
+        # Acotar la reserva de las cinco tablas de A* si el proyecto trae límites erróneos.
+        si ancho <= 0 o alto <= 0 o ancho > 1000000 // alto:
+            devolver
+        fx = maximo(0, minimo(ancho - 1, piso((destino[0] - x0) * 2.0 + 0.5)))
+        fz = maximo(0, minimo(alto - 1, piso((destino[2] - z0) * 2.0 + 0.5)))
+        meta = fz * ancho + fx
+        si este.meta != meta o ahora >= este.caduca o altura != este.altura o radio != este.radio:
+            ix = maximo(0, minimo(ancho - 1, piso((origen[0] - x0) * 2.0 + 0.5)))
+            iz = maximo(0, minimo(alto - 1, piso((origen[2] - z0) * 2.0 + 0.5)))
+            este.cantidad = espacio.ruta(ancho, alto, x0, z0, 0.5, ix, iz, fx, fz, altura, radio)
+            para i en rango(este.cantidad):
+                si i < largo(este.camino):
+                    este.camino[i] = espacio.ruta_celda(i)
+                sino:
+                    agregar(este.camino, espacio.ruta_celda(i))
+            este.siguiente = 0
+            este.caduca = ahora + 0.65
+            este.meta = meta
+            este.altura = altura
+            este.radio = radio
+        mientras este.siguiente < este.cantidad:
+            celda = este.camino[este.siguiente]
+            dx = x0 + decimal(celda % ancho) * 0.5 - origen[0]
+            dz = z0 + decimal(celda // ancho) * 0.5 - origen[2]
+            distancia = raiz(dx * dx + dz * dz)
+            si distancia >= 0.14:
+                v = minimo(velocidad, distancia / dt)
+                este.vx = dx / distancia * v
+                este.vz = dz / distancia * v
+                devolver
+            este.siguiente += 1

@@ -357,7 +357,7 @@ test('juego nativo: ajustes gráficos de serie y desde un script', { skip: sinEj
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test('el exportador nativo compila contactos e impulsos para Windows desde Rau', { skip: sinEjemplo, timeout: 120000 }, async t => {
+test('el exportador nativo compila contactos, impulsos e IA táctica para Windows desde Rau', { skip: sinEjemplo, timeout: 120000 }, async t => {
   const { compiladorRau, compilarJuegoNativo3d } = await import('../herramientas/rtx-nativo.mjs');
   if (!compiladorRau()) return t.skip('falta el compilador de Rau');
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-contactos-'));
@@ -380,5 +380,12 @@ test('el exportador nativo compila contactos e impulsos para Windows desde Rau',
     const exe = readFileSync(r.salida);
     assert.equal(exe.toString('ascii', 0, 2), 'MZ');
     assert.equal(exe.readUInt16LE(exe.readUInt32LE(60) + 4), 0x8664);
+    if (process.platform === 'win32') {
+      const carpeta = join(tmp, 'build'), programa = 'prueba_tactica3d.rau';
+      cpSync(join(raiz, 'pruebas/rau', programa), join(carpeta, programa));
+      const resultado = ejecutarRau(compiladorRau(), carpeta, programa);
+      assert.equal(resultado.status, 0, resultado.stdout + resultado.stderr);
+      assert.match(resultado.stdout, /todo bien/);
+    }
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

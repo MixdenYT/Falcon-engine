@@ -188,7 +188,7 @@ export class Controles3D {
     else delete n._mirarYaw;
   }
 
-  // Adaptador de cámara: Rau actualiza el estado y la matemática; Three.js solo resuelve oclusión.
+  // Rau calcula la postura y la oclusión. Three.js aplica el resultado.
   actualizarCamaraRau(n, nodoCam, dt, A) {
     if (!A?.iniciar || !A?.preparar || !A?.finalizar) return false;
     const fp = n.props.controles === 'primera_persona';
@@ -223,39 +223,16 @@ export class Controles3D {
     );
     if (this.d3.errorRau()) return false;
 
-    let distanciaLibre = 0.3;
-    let distanciaInclinacionLibre = 0.28;
-    if (fp) {
-      if (n.props.tactico && Math.abs(A.inclinacion()) > 0.000001) {
-        const centro = _a.set(A.camX(), A.camY(), A.camZ());
-        const signo = Math.sign(A.inclinacion()) || 1;
-        _dir.set(Math.cos(A.yaw()) * signo, 0, -Math.sin(A.yaw()) * signo);
-        let distancia = Math.abs(A.inclinacion()) * 0.28;
-        _rayo.set(centro, _dir);
-        for (const s of this.d3.solidos) {
-          _caja.copy(s.b).expandByScalar(0.15);
-          if (_caja.containsPoint(centro)) { distancia = 0; break; }
-          if (_rayo.intersectBox(_caja, _hit)) {
-            distancia = Math.min(distancia, Math.max(0, centro.distanceTo(_hit) - 0.015));
-          }
-        }
-        distanciaInclinacionLibre = distancia;
-      }
-    } else {
-      const pivote = _a.set(A.pivoteX(), A.pivoteY(), A.pivoteZ());
-      _dir.set(A.dirX(), A.dirY(), A.dirZ());
-      _rayo.set(pivote, _dir);
-      distanciaLibre = A.deseada();
-      for (const s of this.d3.solidos) {
-        _caja.copy(s.b).expandByScalar(0.18);
-        if (_caja.containsPoint(pivote)) continue;
-        if (_rayo.intersectBox(_caja, _hit)) {
-          const t = _hit.distanceTo(pivote);
-          if (t < distanciaLibre) distanciaLibre = t;
-        }
-      }
+    const espacio = this.d3.espacioRau();
+    if (!espacio) return false;
+    let distanciaLibre = A.deseada(), distanciaInclinacionLibre = 0;
+    if (fp && n.props.tactico) {
+      distanciaInclinacionLibre = espacio.inclinacionLibre(A.camX(), A.camY(), A.camZ(), A.yaw(), A.inclinacion());
+    } else if (!fp) {
+      espacio.rayoCamara(A.pivoteX(), A.pivoteY(), A.pivoteZ(), A.dirX(), A.dirY(), A.dirZ(), distanciaLibre);
+      distanciaLibre = espacio.t();
     }
-
+    if (this.d3.errorRau()) return false;
     A.finalizar(distanciaLibre, distanciaInclinacionLibre, dt, fp, !!n.props.tactico, !!n._apuntando, !!n._correr);
     if (this.d3.errorRau()) return false;
 

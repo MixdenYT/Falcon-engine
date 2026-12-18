@@ -10,6 +10,8 @@
 # - Lo que dibuja el visor (examples/native-rtx/rayos.rau) lo lee de aquí en cada fotograma: matrices, colores,
 #   luces, entorno y textos. Lo que no está implementado no compila: `nativo` dice qué externa falta.
 importar motor
+importar espacio3d
+importar navegacion3d
 importar logica3d
 importar nativo.bufer
 
@@ -287,6 +289,8 @@ externa func Nodo.eliminar(este):
 
 func l3_marcar_eliminado(h: entero):
     logica.eliminado[h] = verdadero
+    si tiene(navegantes3, h):
+        quitar(navegantes3, h)
     logica.version[h] += 1
     para k en logica.hijos[h]:
         l3_marcar_eliminado(k)
@@ -1135,41 +1139,23 @@ externa func Nodo.consultar(este, funcion: texto, a: decimal, b: decimal, c: dec
 # Como en src/motor/mundo.js: `perseguir` y `mover` dejan las ganas de moverse de este paso (mueve_x, mueve_z) y aquí se
 # aplican, con la gravedad y el salto; el jugador lo mueve el visor. `ve_a` mira si entre los ojos de los dos hay
 # alguna de las cajas sólidas de la escena (las da el visor al cargarla).
-# shortcut: los personajes del script no chocan con las paredes y su suelo es la altura a la que empiezan; darles el
-# solucionador del jugador (fisica3d.rau) cuando haga falta.
 global jugador3 = 0
 # El visor los mueve él (con su solucionador de choques) si lo pone a verdadero; si no, aquí, sin paredes.
 global personajes3_externos = falso
-global vision3: lista[lista[decimal]] = []
+func crear_espacio3() -> Espacio3D:
+    devolver Espacio3D(Nucleo(0))
+
+global espacio3 = crear_espacio3()
 
 func agregar_caja_vision(x0: decimal, y0: decimal, z0: decimal, x1: decimal, y1: decimal, z1: decimal):
-    agregar(vision3, [x0, y0, z0, x1, y1, z1])
+    espacio3.caja(x0, y0, z0, x1, y1, z1, 0.0)
 
-# ¿Va el segmento de `a` a `b` sin cruzar ninguna caja sólida? (prueba de las placas con cada caja)
 func l3_segmento_libre(a: lista[decimal], b: lista[decimal]) -> booleano:
-    d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-    para c en vision3:
-        tmin = 0.0
-        tmax = 1.0
-        corta = verdadero
-        para k en rango(3):
-            si abs(d[k]) < 0.000000001:
-                si a[k] < c[k] o a[k] > c[3 + k]:
-                    corta = falso
-            sino:
-                t1 = (c[k] - a[k]) / d[k]
-                t2 = (c[3 + k] - a[k]) / d[k]
-                si t1 > t2:
-                    t3 = t1
-                    t1 = t2
-                    t2 = t3
-                tmin = maximo(tmin, t1)
-                tmax = minimo(tmax, t2)
-                si tmin > tmax:
-                    corta = falso
-        si corta:
-            devolver falso
-    devolver verdadero
+    dx = b[0] - a[0]
+    dy = b[1] - a[1]
+    dz = b[2] - a[2]
+    distancia = raiz(dx * dx + dy * dy + dz * dz)
+    devolver distancia < 0.000001 o espacio3.rayo(a[0], a[1], a[2], dx, dy, dz, distancia, -1.0, -1.0) < 0
 
 func l3_posicion_mundo(h: entero) -> lista[decimal]:
     m = l3_matriz_mundo(h)
@@ -1358,26 +1344,106 @@ externa func Nodo.objetivo_interaccion(este) -> Nodo:
 externa func Nodo.mover_puerta(este, abierta: booleano, delta: decimal) -> booleano:
     devolver falso
 
+global navegantes3: diccionario[entero, Navegante3D] = {}
+global limites3 = [-9.0, -12.0, 9.0, 12.0]
+global paso3_dt = 1.0 / 60.0
+
+func l3_agente(h: entero) -> Navegante3D:
+    si no tiene(navegantes3, h):
+        navegantes3[h] = Navegante3D()
+    devolver navegantes3[h]
+
+func l3_radio(h: entero) -> decimal:
+    si l3_booleano(h, "tactico", falso):
+        devolver 0.42
+    devolver 0.38
+
+func l3_ir(h: entero, destino: lista[decimal], velocidad: decimal):
+    a = l3_agente(h)
+    a.avanzar(espacio3, limites3, l3_posicion_mundo(h), destino, l3_numero(h, "altura", 1.8), l3_radio(h), velocidad, tiempo_logica, paso3_dt)
+    logica.numeros[l3_clave(h, "mueve_x")] = a.vx
+    logica.numeros[l3_clave(h, "mueve_z")] = a.vz
+
 externa func Nodo.detectar(este, otro: Nodo, alcance: decimal, angulo: decimal) -> booleano:
-    devolver falso
+    si no otro.existe() o no l3_se_ve(entero(otro)) o no este.ve_a(otro, alcance):
+        devolver falso
+    m = l3_matriz_mundo(entero(este))
+    b = l3_posicion_mundo(entero(otro))
+    devolver espacio3.en_cono(b[0] - m[3], b[2] - m[11], atan2(m[2], m[10]), angulo)
 
 externa func Nodo.oir_disparo(este, otro: Nodo, alcance: decimal) -> booleano:
     devolver falso
 
 externa func Nodo.recordar_objetivo(este, otro: Nodo):
-    pasar
+    si otro.existe():
+        a = l3_agente(l3_vivo(entero(este), "recordar_objetivo"))
+        a.recuerdo = l3_posicion_mundo(entero(otro))
 
 externa func Nodo.patrullar(este, velocidad: decimal):
-    pasar
+    h = l3_vivo(entero(este), "patrullar")
+    puntos: lista[entero] = []
+    nombres = l3_texto(h, "ruta_patru", "")
+    si nombres != "":
+        para nombre en dividir(nombres, ";"):
+            punto = l3_buscar(nombre)
+            si punto > 0:
+                agregar(puntos, punto)
+    sino:
+        para hijo en logica.hijos[h]:
+            si no logica.eliminado[hijo] y contiene(logica.grupos[hijo], "patrulla"):
+                agregar(puntos, hijo)
+    si largo(puntos) == 0:
+        devolver
+    a = l3_agente(h)
+    p = l3_posicion_mundo(puntos[a.patrulla % largo(puntos)])
+    origen = l3_posicion_mundo(h)
+    dx = p[0] - origen[0]
+    dz = p[2] - origen[2]
+    si dx * dx + dz * dz < 0.09:
+        a.patrulla = (a.patrulla + 1) % largo(puntos)
+        p = l3_posicion_mundo(puntos[a.patrulla])
+    l3_ir(h, p, velocidad)
 
 externa func Nodo.investigar(este, velocidad: decimal):
-    pasar
+    h = l3_vivo(entero(este), "investigar")
+    a = l3_agente(h)
+    l3_ir(h, a.recuerdo, velocidad)
 
 externa func Nodo.buscar_cobertura(este, otro: Nodo, velocidad: decimal):
-    pasar
+    si no otro.existe():
+        devolver
+    h = l3_vivo(entero(este), "buscar_cobertura")
+    origen = l3_posicion_mundo(entero(otro))
+    origen[1] += l3_numero(entero(otro), "altura", 1.8) * 0.86
+    a = l3_posicion_mundo(h)
+    a[1] += l3_numero(h, "altura", 1.8) * 0.86
+    mejor: lista[decimal] = []
+    cerca = 7.0
+    para punto en grupo("cobertura"):
+        p = l3_posicion_mundo(entero(punto))
+        p[1] = 1.0
+        dx = p[0] - a[0]
+        dy = p[1] - a[1]
+        dz = p[2] - a[2]
+        distancia = raiz(dx * dx + dy * dy + dz * dz)
+        si distancia > cerca:
+            continuar
+        dx = p[0] - origen[0]
+        dy = p[1] - origen[1]
+        dz = p[2] - origen[2]
+        alcance = raiz(dx * dx + dy * dy + dz * dz) - 0.35
+        si alcance > 0.0 y espacio3.rayo(origen[0], origen[1], origen[2], dx, dy, dz, alcance, -1.0, -1.0) >= 0:
+            mejor = p
+            cerca = distancia
+    si largo(mejor) > 0:
+        l3_ir(h, mejor, velocidad)
+    sino:
+        este.investigar(velocidad)
 
 externa func Nodo.apuntar_a(este, otro: Nodo):
-    pasar
+    si otro.existe():
+        este.mirar_a(otro)
+        logica.booleanos[l3_clave(entero(este), "apuntando")] = verdadero
 
 # ---------- crear: copiar un nodo de la escena ----------
 # Como `crear` de src/motor/mundo.js con un nombre de nodo: copia ese nodo (con sus hijos, sus propiedades, sus grupos
@@ -1714,6 +1780,7 @@ func cargar_logica(escena: texto):
 # El orden es el de `Mundo.paso`: empieza (la primera vez), se_pulsa y se_suelta, las esperas que acaban,
 # se_actualiza y los eliminados.
 func paso_logica(dt: decimal, acciones: lista[texto]):
+    paso3_dt = dt
     acciones_antes = acciones_ahora
     acciones_ahora = acciones
     si no logica_empezada:

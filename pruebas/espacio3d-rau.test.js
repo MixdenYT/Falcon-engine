@@ -187,3 +187,16 @@ test('A* en Rau cuenta la salida entre las 4000 visitas permitidas', () => {
   assert.equal(F.ruta(4001, 1, 0, 0, 0.5, 0, 0, 3999, 0, 1.8), 3999);
   assert.equal(F.ruta(4001, 1, 0, 0, 0.5, 0, 0, 4000, 0, 1.8), 0);
 });
+
+test('Rau limita la inclinación junto a una pared y orienta el cono de visión', () => {
+  const f = nucleo.espacio3d;
+  f.vaciar();
+  f.caja(0.3, 0, -1, 1, 2, 1, 0);
+  assert.ok(Math.abs(f.inclinacionLibre(0, 1, 0, 0, 1) - 0.135) < 1e-8);
+  assert.equal(f.inclinacionLibre(0, 1, 0, 0, -1), 0.28);
+  assert.equal(f.inclinacionLibre(0.2, 1, 0, 0, 1), 0);
+  assert.ok(f.enCono(0, -3, 0, 90));
+  assert.ok(!f.enCono(1, 0, 0, 90));
+  assert.ok(f.enCono(-1, 0, Math.PI / 2, 90));
+  f.vaciar();
+});

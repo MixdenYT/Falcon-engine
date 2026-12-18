@@ -2,8 +2,6 @@
 # exportar funciones a JS, así que aquí solo hay envolturas finas: la lógica está en módulos que también compilan a
 # nativo (fisica2d.rau).
 
-externa tipo Nucleo
-
 # La física 2D (`Fisica` de fisica2d.rau), con resultados que cruzan como números.
 clase Fisica2D extiende Nucleo:
     f = Fisica()

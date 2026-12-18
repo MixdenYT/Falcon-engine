@@ -68,6 +68,7 @@ function espacio3d(E, B) {
   const rayo = f('rayo'), rayoCamara = f('rayo_camara'), ruta = f('ruta'), celda = f('ruta_celda');
   return {
     vaciar: f('vaciar'),
+    inclinacionLibre: f('inclinacion_libre'), enCono: f('en_cono'),
     caja: f('caja'), // (x0, y0, z0, x1, y1, z1, dueño)
     rayo: (ox, oy, oz, dx, dy, dz, alcance, igA, igB) => Number(rayo(ox, oy, oz, dx, dy, dz, alcance, igA, igB)),
     rayoCamara: (ox, oy, oz, dx, dy, dz, alcance) => Number(rayoCamara(ox, oy, oz, dx, dy, dz, alcance)),

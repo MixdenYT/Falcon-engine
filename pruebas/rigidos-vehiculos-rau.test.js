@@ -19,6 +19,10 @@ function ejecutar(programa) {
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-fisica-'));
   try {
     for (const m of ['rigidos3d.rau', 'vehiculo3d.rau', 'fisica3d.rau']) copyFileSync(join(raiz, 'src/motor/rau', m), join(tmp, m));
+    if (programa === 'prueba_navegacion3d.rau') {
+      copyFileSync(join(raiz, 'src/motor/rau/espacio3d.rau'), join(tmp, 'espacio3d.rau'));
+      copyFileSync(join(raiz, 'src/motor/nativo/navegacion3d.rau'), join(tmp, 'navegacion3d.rau'));
+    }
     copyFileSync(join(raiz, 'pruebas/rau', programa), join(tmp, programa));
     const r = ejecutarRau(rau, tmp, programa);
     assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -30,3 +34,4 @@ function ejecutar(programa) {
 test('rigidos3d.rau: reposo, torres, rebotes, choques, rodadura, sueño y determinismo', { skip: saltar }, () => ejecutar('prueba_rigidos3d.rau'));
 test('vehiculo3d.rau: suspensión, aceleración y marchas, frenada, giro, freno de mano, aerodinámica, aparcado en un peralte y determinismo', { skip: saltar }, () => ejecutar('prueba_vehiculo3d.rau'));
 test('fisica3d.rau nativa: franjas, impulsos y contactos de pared, suelo y techo', { skip: saltar }, () => ejecutar('prueba_fisica3d.rau'));
+test('navegacion3d.rau: dos agentes conservan sus rutas y respetan las paredes', { skip: saltar }, () => ejecutar('prueba_navegacion3d.rau'));

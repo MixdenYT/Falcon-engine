@@ -1,7 +1,7 @@
 name: Pruebas nativas de Falcon en Windows
 on:
   push:
-    branches: [codex/rendimiento-rau]
+    branches: ['codex/*-rau']
   workflow_dispatch:
 
 permissions:

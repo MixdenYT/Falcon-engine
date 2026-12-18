@@ -182,9 +182,11 @@ export class Tactico3D {
   }
   detectar(n, objetivo, alcance = 18, angulo = 105) {
     if (!objetivo || objetivo._muerto || n._muerto || !this.d3.lineaVision(n, objetivo, numero(alcance, 18))) return false;
-    const a = this.ojos(n), b = this.ojos(objetivo), d = b.sub(a).setY(0).normalize();
+    const a = this.ojos(n), b = this.ojos(objetivo), d = b.sub(a).setY(0);
     const yaw = this.d3.obj(n)?.userData.visual?.rotation.y ?? (n.props.rotacion[1] || 0) * RAD;
-    return d.dot(new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw))) >= Math.cos(numero(angulo, 105) * RAD / 2);
+    const espacio = this.d3.m.nucleo?.espacio3d;
+    if (espacio) return !!espacio.enCono(d.x, d.z, yaw, numero(angulo, 105));
+    return d.normalize().dot(new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw))) >= Math.cos(numero(angulo, 105) * RAD / 2);
   }
   oir(n, objetivo, alcance = 12) {
     const t = this.disparos.get(objetivo?.id);

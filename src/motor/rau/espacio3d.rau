@@ -9,6 +9,8 @@
 # Los personajes no están aquí: se mueven entre rayo y rayo, y JS los prueba aparte.
 # El dueño de cada caja (un número por nodo, lo pone JS) va como decimal para no cruzar BigInt en cada caja.
 
+externa tipo Nucleo
+
 const SIN = -1
 const INF = 1e308 * 10.0  # Rau no divide entre cero: el infinito de `1 / 0` de JS se escribe aparte
 
@@ -85,6 +87,25 @@ clase Espacio3D extiende Nucleo:
     func rayo_camara(ox: decimal, oy: decimal, oz: decimal, dx: decimal, dy: decimal, dz: decimal, alcance: decimal) -> entero:
         devolver rayo_con_margen(ox, oy, oz, dx, dy, dz, alcance, SIN, SIN, 0.18, verdadero)
 
+    # Al asomarse, una pared que ya toca la cabeza impide el movimiento lateral.
+    func inclinacion_libre(x: decimal, y_: decimal, z: decimal, yaw: decimal, inclinacion: decimal) -> decimal:
+        distancia = abs(inclinacion) * 0.28
+        si distancia <= 0.00000028:
+            devolver 0.0
+        lado = 1.0
+        si inclinacion < 0.0:
+            lado = -1.0
+        si rayo_con_margen(x, y_, z, cos(yaw) * lado, 0.0, -sen(yaw) * lado, distancia + 0.015, SIN, SIN, 0.15, falso) < 0:
+            devolver distancia
+        devolver maximo(0.0, rt - 0.015)
+
+    func en_cono(dx: decimal, dz: decimal, yaw: decimal, grados: decimal) -> booleano:
+        l = raiz(dx * dx + dz * dz)
+        si l < 0.000001:
+            devolver verdadero
+        proyeccion = -sen(yaw) * dx - cos(yaw) * dz
+        devolver proyeccion >= l * cos(maximo(0.0, minimo(360.0, grados)) * PI / 360.0) - 0.000000001
+
     func rayo_con_margen(ox: decimal, oy: decimal, oz: decimal, dx: decimal, dy: decimal, dz: decimal, alcance: decimal, ig_a: decimal, ig_b: decimal, margen: decimal, ignorar_dentro: booleano) -> entero:
         # Vector3.normalize: divideScalar(length() || 1), que es multiplyScalar(1 / l).
         l = raiz(dx * dx + dy * dy + dz * dz)
@@ -102,9 +123,14 @@ clase Espacio3D extiende Nucleo:
         para i en rango(nb):
             si bdueno[i] == ig_a o bdueno[i] == ig_b:
                 continuar
-            # La cámara omite obstáculos que contienen su pivote, incluso tras expandirlos.
-            si ignorar_dentro y ox >= bx0[i] - margen y ox <= bx1[i] + margen y oy >= by0[i] - margen y oy <= by1[i] + margen y oz >= bz0[i] - margen y oz <= bz1[i] + margen:
-                continuar
+            si margen > 0.0 y ox >= bx0[i] - margen y ox <= bx1[i] + margen y oy >= by0[i] - margen y oy <= by1[i] + margen y oz >= bz0[i] - margen y oz <= bz1[i] + margen:
+                si ignorar_dentro:
+                    continuar
+                rt = 0.0
+                rx = ox
+                ry = oy
+                rz = oz
+                devolver i
             # Ray.intersectBox de three.js sobre la AABB expandida (margen cero para rayos generales).
             x0 = bx0[i] - margen
             y0 = by0[i] - margen

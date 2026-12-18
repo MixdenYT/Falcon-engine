@@ -18,7 +18,7 @@ const bool = (b) => (b ? 'verdadero' : 'falso');
 // Lo que el anfitrión 3D nativo acepta pero no hace (métodos y propiedades de Nodo, y funciones): se avisa al compilar.
 const SIN_EFECTO_METODOS = ['llamar', 'consultar', 'animar', 'parar_animacion',
   'poner', 'quitar', 'hay_mosaico', 'temblar', 'estallar', 'reproducir', 'parar', 'iniciar', 'animar_3d', 'equipar_arma', 'arma_dato', 'arma_libre', 'disparar_arma',
-  'interactuar', 'objetivo_interaccion', 'mover_puerta', 'detectar', 'oir_disparo', 'recordar_objetivo', 'patrullar', 'investigar', 'buscar_cobertura', 'apuntar_a',
+  'interactuar', 'objetivo_interaccion', 'mover_puerta', 'oir_disparo',
   'salto', 'velocidad_x', 'velocidad_y', 'velocidad_z', 'usa_gravedad', 'cuadro', 'voltear_h', 'imagen', 'zoom', 'emitiendo', 'opacidad'];
 const SIN_EFECTO_FUNCIONES = ['disparar_rayo'];
 

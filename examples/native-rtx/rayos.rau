@@ -1164,6 +1164,14 @@ titulo = "Falcon nativo RTX"
 si existe_archivo(proyecto + "/proyecto.falcon"):
     datos_proyecto = leer_json(leer_archivo(proyecto + "/proyecto.falcon"))
     titulo = texto_en(datos_proyecto, 0, "nombre", titulo)
+    nav = hijos(datos_proyecto, campo(datos_proyecto, 0, "navegacion"))
+    si largo(nav) == 4:
+        limites_validos = verdadero
+        para i en nav:
+            si datos_proyecto.tipo[i] != J_NUMERO:
+                limites_validos = falso
+        si limites_validos:
+            limites3 = [datos_proyecto.num[nav[0]], datos_proyecto.num[nav[1]], datos_proyecto.num[nav[2]], datos_proyecto.num[nav[3]]]
 # Exportado sin la licencia de publicación: versión de prueba (lo escribe src/principal/exportar.js).
 si existe_archivo(proyecto + "/.exportado.json"):
     datos_exportado = leer_json(leer_archivo(proyecto + "/.exportado.json"))
@@ -3228,8 +3236,12 @@ mientras no enlace y no cerrada y fallos == 0:
         e.piezas[e.jugador].m[7] = jp[1] + e.jugador_altura / 2
         e.piezas[e.jugador].m[11] = jp[2]
         # La cámara, detrás y por encima del personaje.
-        # shortcut: no esquiva las paredes; portar el rayo de cámara de control3d.js cuando moleste.
-        ojo = [jp[0] - delante[0] * 4.5, maximo(0.3, jp[1] + e.jugador_altura * 0.85 - delante[1] * 4.5), jp[2] - delante[2] * 4.5]
+        pivote_y = jp[1] + e.jugador_altura * 0.85
+        distancia_ojo = 4.5
+        si no e.jugador_primera:
+            espacio3.rayo_camara(jp[0], pivote_y, jp[2], -delante[0], -delante[1], -delante[2], distancia_ojo)
+            distancia_ojo = espacio3.r_t()
+        ojo = [jp[0] - delante[0] * distancia_ojo, maximo(0.3, pivote_y - delante[1] * distancia_ojo), jp[2] - delante[2] * distancia_ojo]
         si e.jugador_primera:
             # En primera persona: en los ojos (un poco por delante, para no ver el interior de la cápsula).
             ojo = [jp[0] + delante[0] * 0.2, jp[1] + e.jugador_altura * 0.92, jp[2] + delante[2] * 0.2]
@@ -3303,7 +3315,7 @@ mientras no enlace y no cerrada y fallos == 0:
             pos_npc = l3_posicion_mundo(h_npc)
             alto_npc = l3_numero(h_npc, "altura", 1.8)
             sol.empezar_personaje()
-            sol.mover(pos_npc[0], pos_npc[1], pos_npc[2], 0.38, alto_npc, alto_npc, mueve_npc_x, mueve_npc_z, l3_numero(h_npc, "emp_x", 0.0), l3_numero(h_npc, "emp_z", 0.0), potencia(0.05, dt), l3_numero(h_npc, "vy", 0.0), verdadero, e.jugador_gravedad, 1.0, dt)
+            sol.mover(pos_npc[0], pos_npc[1], pos_npc[2], l3_radio(h_npc), alto_npc, alto_npc, mueve_npc_x, mueve_npc_z, l3_numero(h_npc, "emp_x", 0.0), l3_numero(h_npc, "emp_z", 0.0), potencia(0.05, dt), l3_numero(h_npc, "vy", 0.0), verdadero, e.jugador_gravedad, 1.0, dt)
             npc_dx = sol.resultado_x() - pos_npc[0]
             npc_dy = sol.resultado_y() - pos_npc[1]
             npc_dz = sol.resultado_z() - pos_npc[2]
@@ -3311,9 +3323,10 @@ mientras no enlace y no cerrada y fallos == 0:
                 logica.px[h_npc] += npc_dx
                 logica.py[h_npc] += npc_dy
                 logica.pz[h_npc] += npc_dz
-                si mueve_npc_x != 0.0 o mueve_npc_z != 0.0:
+                si (mueve_npc_x != 0.0 o mueve_npc_z != 0.0) y no l3_booleano(h_npc, "apuntando", falso):
                     logica.ry[h_npc] = atan2(-mueve_npc_x, -mueve_npc_z) * 180.0 / PI
                 logica.cambio(h_npc)
+            logica.booleanos[l3_clave(h_npc, "apuntando")] = falso
             logica.numeros[l3_clave(h_npc, "vy")] = sol.resultado_vy()
             logica.numeros[l3_clave(h_npc, "emp_x")] = sol.resultado_emp_x()
             logica.numeros[l3_clave(h_npc, "emp_z")] = sol.resultado_emp_z()

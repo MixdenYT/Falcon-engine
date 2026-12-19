@@ -631,6 +631,7 @@ export async function crearVisor3D(contenedor, op = {}) {
 
   return {
     el: raiz,
+    animador: () => objetoSel()?.userData.animador,
     redibujar: () => { sucio = true; },
     destruir() {
       vivo = false;

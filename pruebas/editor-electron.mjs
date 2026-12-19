@@ -31,6 +31,26 @@ async function probar() {
   verificar(respuesta.includes('42'), respuesta);
   const { est, abrirDocumento } = window.__falconEditor;
   const { anadirNodo, moverNodo, duplicarNodos, eliminarNodos } = await import('falcon://app/src/editor/operaciones.js');
+  const { crearInferior } = await import('falcon://app/src/editor/paneles/inferior.js');
+  const { Animador3D } = await import('falcon://app/src/motor/animacion3d.js');
+  const { Group, AnimationClip, NumberKeyframeTrack } = await import('three');
+  const modelo = new Group();
+  const clip = new AnimationClip('saltar', 1, [new NumberKeyframeTrack('.position[y]', [0,1], [0,2])]);
+  const rig = new Animador3D(modelo, { saltar: clip });
+  const cont = document.createElement('div');
+  const panel = crearInferior(cont, { inicial: 'animacion', visor3D: { animador: () => rig, redibujar() {} } });
+  const cursor = cont.querySelector('.fila-anim input');
+  cursor.value = 0.5;
+  cursor.dispatchEvent(new Event('input'));
+  verificar(modelo.position.y === 1, 'posición intermedia de un clip 3D');
+  panel.destruir();
+  verificar(modelo.position.y === 0, 'restauración del modelo al cerrar la vista previa');
+  rig.destruir();
+  document.querySelector('.inferior [data-p="audio"]').click();
+  await esperar('.inferior .mezclador');
+  const mute = document.querySelector('.inferior .fila-anim [aria-pressed]');
+  mute.click();
+  verificar(mute.getAttribute('aria-pressed') === 'true', 'silenciar audio');
   const atajo = code => document.body.dispatchEvent(new KeyboardEvent('keydown', { code, ctrlKey: true, bubbles: true }));
   for (const dim of ['2D', '3D']) {
     const doc = await abrirDocumento(dim + '.fscn');

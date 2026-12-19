@@ -8,6 +8,10 @@ clase Recursos extiende Editor:
         devolver ext == "fscn" o ext == "bp" o ext == "malla" o ext == "mat"
 
     func referencia(campo: texto, ext: texto) -> booleano:
+        si campo == "animaciones_3d" o campo == "manos" o campo == "recorte_uv":
+            devolver ext == "json"
+        si campo == "clips":
+            devolver ext == "json" o ext == "glb" o ext == "gltf"
         devolver (contiene(campos, campo) o campo == "valor" o campo == "exportados" o campo == "parametros" o campo == "valores" o campo == "materiales") y contiene(extensiones, ext)
 
     func del_proyecto(ruta: texto) -> booleano:

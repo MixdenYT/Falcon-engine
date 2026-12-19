@@ -12,7 +12,7 @@ function recorrer(obj, visitar, campo = '', nodo = '') {
   for (const [k, v] of Object.entries(obj)) {
     const clave = Array.isArray(obj) ? campo : k;
     if (typeof v === 'string' && v && (recursos.referencia(clave, extension(v)) ||
-        (['exportados', 'parametros', 'valores', 'materiales'].includes(campo) && recursos.referencia(campo, extension(v))))) {
+        (['clips', 'exportados', 'parametros', 'valores', 'materiales'].includes(campo) && recursos.referencia(campo, extension(v))))) {
       visitar(obj, k, v, nombre || clave);
     } else if (typeof v === 'object') recorrer(v, visitar, clave, nombre);
   }
@@ -20,7 +20,9 @@ function recorrer(obj, visitar, campo = '', nodo = '') {
 
 export async function inspeccionar(proyecto, archivos, docs) {
   const fallos = [], existentes = new Set(archivos.filter(a => !a.carpeta).map(a => a.rel));
-  const revisar = (rel, datos) => recorrer(datos, (_, __, ruta, nodo) => {
+  const manifiestos = new Set();
+  const revisar = (rel, datos) => recorrer(datos, (_, clave, ruta, nodo) => {
+    if (clave === 'animaciones_3d' && existentes.has(ruta) && recursos.ruta_valida(ruta)) manifiestos.add(ruta);
     if (!existentes.has(ruta)) fallos.push({ escena: rel, nodo, ruta });
   });
   revisar(proyecto.rel(proyecto.archivo), proyecto.datos);
@@ -31,6 +33,10 @@ export async function inspeccionar(proyecto, archivos, docs) {
       if (!datos || typeof datos !== 'object' || (extension(rel) === 'fscn' && !datos.raiz)) throw Error('Estructura inválida');
       revisar(rel, datos);
     } catch (e) { fallos.push({ escena: rel, error: e.message }); }
+  }
+  for (const rel of manifiestos) {
+    try { revisar(rel, await proyecto.leerJSON(rel)); }
+    catch (e) { fallos.push({ escena: rel, error: e.message }); }
   }
   return fallos;
 }
@@ -68,6 +74,10 @@ export async function trasladarRecurso(p, archivos, docs, de, a, fs, aceptar) {
     }
     return datos;
   };
+  const manifiestos = new Set();
+  const registrar = datos => recorrer(datos, (_, clave, ruta) => {
+    if (clave === 'animaciones_3d' && recursos.ruta_valida(ruta) && archivos.some(f => f.rel === ruta && !f.carpeta)) manifiestos.add(ruta);
+  });
   const sustituir = datos => actualizar(datos, de, a);
   const importaciones = datos => {
     let cambios = 0;
@@ -83,7 +93,10 @@ export async function trasladarRecurso(p, archivos, docs, de, a, fs, aceptar) {
   };
   for (const { rel, carpeta } of archivos) {
     if (carpeta || !recursos.del_proyecto(rel) || !recursos.documento(extension(rel))) continue;
-    const datos = await revisar(rel, sustituir);
+    const datos = await revisar(rel, datos => {
+      if (extension(rel) === 'fscn') registrar(datos);
+      return sustituir(datos);
+    });
     if (extension(rel) === 'bp' && (ruta(rel) !== rel || afectados.has(rel))) {
       const viejo = generadoDe(rel), nuevo = generadoDe(ruta(rel));
       if (viejo !== nuevo && await p.existe(nuevo)) throw Error('Ya existe ' + nuevo);
@@ -96,6 +109,8 @@ export async function trasladarRecurso(p, archivos, docs, de, a, fs, aceptar) {
       }
     }
   }
+  for (const d of docs) if (d.tipo === 'escena') registrar(d.datos);
+  for (const rel of manifiestos) await revisar(rel, sustituir);
   await revisar(rutaProyecto, sustituir);
   const ajustes = '.falcon/importacion.json';
   if (await p.existe(ajustes)) await revisar(ajustes, importaciones);

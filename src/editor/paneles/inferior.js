@@ -1,4 +1,4 @@
-import { visor } from '../editor-rau.js';
+import { visor, instanciaEditor } from '../editor-rau.js';
 // Panel inferior: Salida, Depurador, consola de Águila, Animación y Audio.
 import { est, bus, documento, archivosDeTipo, registros } from '../estado.js';
 import { abrirArchivo } from '../acciones.js';
@@ -7,6 +7,7 @@ import { el, esc, $, $$, hora, pintarDeslizador } from '../../ui/componentes.js'
 import { nucleoRau } from '../../motor/nucleo-rau.js';
 import { crearInterprete, aTexto } from '../../aguila/index.js';
 
+const multimedia = instanciaEditor('Multimedia');
 let erroresJuego = 0;
 
 const TITULOS = { salida: 'Salida', depurador: 'Depurador', rendimiento: 'Rendimiento', aguila: 'Consola', animacion: 'Animación', audio: 'Audio' };
@@ -62,8 +63,8 @@ export function crearInferior(contenedor, op = {}) {
     if (actual === 'salida' || actual === 'depurador') pintarRegistro(cont, actual);
     else if (actual === 'rendimiento') limpiezas.push(pintarRendimiento(cont));
     else if (actual === 'aguila') pintarConsola(cont);
-    else if (actual === 'animacion') limpiezas.push(pintarAnimacion(cont));
-    else if (actual === 'audio') pintarAudio(cont);
+    else if (actual === 'animacion') limpiezas.push(op.visor3D ? animarRig(cont, op.visor3D) : pintarAnimacion(cont));
+    else if (actual === 'audio') limpiezas.push(pintarAudio(cont));
   }
 
   function pintarRendimiento(c) {
@@ -273,6 +274,63 @@ export async function irAError(archivo, linea) {
 }
 
 // ---------- Animación ----------
+function animarRig(c, vista) {
+  let rig, accion, jugando = false, instante = performance.now(), cursor, etiqueta;
+  const detener = () => {
+    if (accion) {
+      rig.mixer.stopAllAction();
+      rig.mixer.update(0);
+      vista.redibujar();
+    }
+    accion = null;
+  };
+  function preparar() {
+    detener();
+    rig = vista.animador();
+    jugando = false;
+    if (!rig?.acciones.size) {
+      c.replaceChildren(el('<div class="vacio-texto">Selecciona un personaje 3D con un modelo y clips de animación configurados.</div>'));
+      return;
+    }
+    const fila = el(`<div class="fila-anim"><select class="campo" aria-label="Clip del personaje" style="width:160px">${[...rig.acciones.keys()].map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select>
+      <button class="btn peq">Reproducir</button><input type="range" min="0" step="0.001" style="flex:1" aria-label="Tiempo de animación">
+      <output></output><span>${rig.bones.length} huesos</span></div>`);
+    c.replaceChildren(fila);
+    const clips = fila.querySelector('select'), boton = fila.querySelector('button');
+    cursor = fila.querySelector('input');
+    etiqueta = fila.querySelector('output');
+    const pausa = () => { jugando = false; boton.textContent = 'Reproducir'; };
+    boton.onclick = () => {
+      if (jugando) pausa();
+      else { jugando = true; instante = performance.now(); boton.textContent = 'Pausar'; }
+    };
+    clips.onchange = () => {
+      detener();
+      accion = rig.acciones.get(clips.value);
+      accion.reset().play();
+      cursor.max = accion.getClip().duration;
+      mostrar(0);
+    };
+    cursor.oninput = () => { pausa(); mostrar(Number(cursor.value)); };
+    clips.onchange();
+  }
+  function mostrar(t) {
+    accion.time = t;
+    rig.mixer.update(0);
+    cursor.value = t;
+    etiqueta.textContent = t.toFixed(2) + ' / ' + Number(cursor.max).toFixed(2) + ' s';
+    vista.redibujar();
+  }
+  preparar();
+  const reloj = setInterval(() => {
+    if (rig !== vista.animador()) preparar();
+    const ahora = performance.now();
+    if (jugando && accion) mostrar(multimedia.avanzar(accion.time, 0, Number(cursor.max), (ahora - instante) / 1000));
+    instante = ahora;
+  }, 33);
+  return () => { clearInterval(reloj); detener(); };
+}
+
 function pintarAnimacion(c) {
   const doc = est.activo;
   const n = doc && doc.nodoSel;
@@ -287,7 +345,7 @@ function pintarAnimacion(c) {
   const total = aj.columnas * aj.filas;
   const anims = (p.importacion[rel] ||= {}).animaciones ||= {};
   let elegida = Object.keys(anims)[0] || null;
-  let cuadro = 0;
+  let cuadro = 0, jugando = true;
   const img = new Image();
   img.src = p.url(rel);
   const caja = el('<div class="desplazable"></div>');
@@ -296,6 +354,7 @@ function pintarAnimacion(c) {
     const rango = elegida ? anims[elegida] : [0, total - 1];
     caja.innerHTML = `
       <div class="fila-anim"><b>${esc(sprite.nombre)}</b><span style="color:var(--texto-2)">${esc(rel)} · ${total} cuadros</span>
+        <button class="btn peq" data-a="reproducir">${jugando ? 'Pausar' : 'Reproducir'}</button>
         <select class="campo" style="width:150px;height:28px;margin-left:12px" data-a="anim">${Object.keys(anims).map(k => `<option ${k === elegida ? 'selected' : ''}>${esc(k)}</option>`).join('')}<option value="__nueva">+ Nueva animación…</option></select>
         ${elegida ? `<span style="color:var(--texto-2)">de</span><input class="campo mono" type="number" min="0" max="${total - 1}" value="${esc(rango[0])}" data-a="ini" style="width:64px;height:28px"><span style="color:var(--texto-2)">a</span><input class="campo mono" type="number" min="0" max="${total - 1}" value="${esc(rango[1])}" data-a="fin" style="width:64px;height:28px"><button class="btn fantasma peq" data-a="borrar">${icono('papelera', '', 14)}</button>` : ''}
         <span style="margin-left:auto;color:var(--texto-2);font-family:var(--mono)">animar("${esc(elegida || 'nombre')}")</span></div>
@@ -313,6 +372,15 @@ function pintarAnimacion(c) {
         cv.classList.toggle('actual', i === Math.floor(cuadro));
       });
     };
+    const boton = caja.querySelector('[data-a=reproducir]');
+    boton.onclick = () => { jugando = !jugando; boton.textContent = jugando ? 'Pausar' : 'Reproducir'; };
+    for (const cv of $$('.cuadro-anim', caja)) {
+      cv.tabIndex = 0;
+      cv.setAttribute('role', 'button');
+      cv.setAttribute('aria-label', 'Cuadro ' + cv.dataset.i);
+      cv.onclick = () => { if (jugando) boton.click(); cuadro = Number(cv.dataset.i); dibujar(); };
+      cv.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); cv.click(); } };
+    }
     img.onload = dibujar;
     dibujar();
     caja.querySelector('[data-a=anim]').onchange = async (e) => {
@@ -324,7 +392,7 @@ function pintarAnimacion(c) {
       pintarTodo();
     };
     const cambiarRango = async () => {
-      anims[elegida] = [Number(caja.querySelector('[data-a=ini]').value), Number(caja.querySelector('[data-a=fin]').value)].map(v => Math.max(0, Math.min(total - 1, v)));
+      anims[elegida] = [Number(caja.querySelector('[data-a=ini]').value), Number(caja.querySelector('[data-a=fin]').value)].map(v => multimedia.cuadro(v, total)).sort((a,b) => a-b);
       await p.guardarImportacion();
       pintarTodo();
     };
@@ -338,29 +406,67 @@ function pintarAnimacion(c) {
   const t = setInterval(() => {
     const ahora = performance.now();
     const rango = elegida ? anims[elegida] : [0, total - 1];
-    cuadro += (ahora - ult) / 1000 * (sprite.props.fps || 8);
+    const paso = (ahora - ult) / 1000 * (sprite.props.fps || 8);
     ult = ahora;
-    if (cuadro > rango[1] + 0.999 || cuadro < rango[0]) cuadro = rango[0];
+    if (!jugando) return;
+    if (cuadro < rango[0] || cuadro >= rango[1] + 1) cuadro = rango[0];
+    cuadro = multimedia.avanzar(cuadro, rango[0], rango[1] + 1, paso);
     $$('.cuadro-anim', caja).forEach(cv => cv.classList.toggle('actual', Number(cv.dataset.i) === Math.floor(cuadro)));
   }, 60);
   return () => clearInterval(t);
 }
 
 // ---------- Audio ----------
-let audioPrueba = null;
 function pintarAudio(c) {
   const p = est.proyecto;
   const vol = p.datos.volumen ||= { general: 1, musica: 0.7, efectos: 1 };
   const sonidos = archivosDeTipo('sonido');
   const caja = el(`<div class="desplazable">
     <div class="mezclador">${[['general', 'Volumen general'], ['musica', 'Música'], ['efectos', 'Efectos']].map(([k, t]) => `<div class="canal"><span>${t} <b class="mono" data-n="${k}">${Math.round(vol[k] * 100)} %</b></span><input type="range" class="deslizador" min="0" max="1" step="0.01" value="${esc(vol[k])}" data-k="${k}"></div>`).join('')}</div>
-    <div class="lista-sonidos">${sonidos.length ? sonidos.map(s => `<div class="chip-sonido" data-r="${esc(s.rel)}" title="${esc(s.rel)}">${icono('play', '', 13)}${esc(s.nombre)}</div>`).join('') : '<span class="vacio-texto">No hay sonidos en el proyecto. Impórtalos desde Recursos.</span>'}</div></div>`);
+    <div class="lista-sonidos">${sonidos.length ? sonidos.map(s => `<button class="chip-sonido" data-r="${esc(s.rel)}" title="${esc(s.rel)}">${icono('play', '', 13)}${esc(s.nombre)}</button>`).join('') : '<span class="vacio-texto">No hay sonidos en el proyecto. Impórtalos desde Recursos.</span>'}</div></div>`);
   c.append(caja);
-  $$('.deslizador', caja).forEach(i => { pintarDeslizador(i); i.oninput = () => { vol[i.dataset.k] = Number(i.value); caja.querySelector(`[data-n=${i.dataset.k}]`).textContent = Math.round(i.value * 100) + ' %'; }; i.onchange = () => p.guardar(); });
-  $$('.chip-sonido', caja).forEach(ch => ch.onclick = () => {
-    if (audioPrueba) audioPrueba.pause();
-    audioPrueba = new Audio(p.url(ch.dataset.r));
-    audioPrueba.volume = vol.general * vol.efectos;
-    audioPrueba.play();
+  const control = el('<div class="fila-anim"><button class="btn peq" disabled>Detener</button><button class="btn peq" aria-pressed="false">Silenciar</button><output aria-live="polite"></output></div>');
+  caja.prepend(control);
+  const [detener, silenciar] = control.querySelectorAll('button'), estado = control.querySelector('output');
+  let audio, canal, nombre, silencio = false;
+  function actualizar() {
+    if (!audio) return;
+    audio.volume = multimedia.volumen(vol.general, vol[canal], silencio);
+    estado.textContent = nombre + ' · ' + canal + ' · ' + Math.round(audio.volume * 100) + ' %';
+  }
+  const parar = () => {
+    if (audio) { audio.onended = audio.onerror = null; audio.pause(); audio.removeAttribute('src'); audio = null; }
+    detener.disabled = true;
+    estado.textContent = '';
+  };
+  detener.onclick = parar;
+  silenciar.onclick = () => {
+    silencio = !silencio;
+    silenciar.setAttribute('aria-pressed', String(silencio));
+    silenciar.textContent = silencio ? 'Activar sonido' : 'Silenciar';
+    actualizar();
+  };
+  $$('.deslizador', caja).forEach(i => {
+    pintarDeslizador(i);
+    i.setAttribute('aria-label', 'Volumen ' + i.dataset.k);
+    i.oninput = () => {
+      vol[i.dataset.k] = Number(i.value);
+      caja.querySelector(`[data-n=${i.dataset.k}]`).textContent = Math.round(i.value * 100) + ' %';
+      actualizar();
+    };
+    i.onchange = () => p.guardar();
   });
+  $$('.chip-sonido', caja).forEach(ch => ch.onclick = () => {
+    parar();
+    canal = multimedia.musica(ch.dataset.r) ? 'musica' : 'efectos';
+    nombre = ch.dataset.r;
+    const muestra = audio = new Audio(p.url(nombre));
+    const fallo = () => { if (audio === muestra) { parar(); estado.textContent = 'No se pudo reproducir ' + nombre; } };
+    audio.onended = parar;
+    audio.onerror = fallo;
+    detener.disabled = false;
+    actualizar();
+    audio.play().catch(fallo);
+  });
+  return parar;
 }

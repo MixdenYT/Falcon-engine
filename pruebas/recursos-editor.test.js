@@ -115,3 +115,35 @@ test('El nivel de detalle reduce una esfera sin dejar bordes abiertos ni alterar
   assert.ok([...aristas.values()].every(n => n === 2));
   assert.equal(visor.diferencia_ms(30,60), 1000/60);
 });
+
+test('El reloj Rau conserva el exceso al repetir un clip y el mezclador separa canales', async () => {
+  const { instanciaEditor } = await import('../src/editor/editor-rau.js');
+  const m = instanciaEditor('Multimedia');
+  assert.equal(m.avanzar(4.5, 2, 5, 1), 2.5);
+  assert.equal(m.avanzar(2, 2, 5, -0.5), 4.5);
+  assert.equal(m.avanzar(2, 2, 2, 1), 2);
+  assert.equal(m.cuadro(9.5, 4), 3);
+  assert.equal(m.cuadro(-1, 4), 0);
+  assert.ok(m.musica('Música/fondo.wav'));
+  assert.ok(!m.musica('sonidos/golpe.wav'));
+  assert.equal(m.volumen(0.5, 0.8, false), 0.4);
+  assert.equal(m.volumen(0.5, 0.8, true), 0);
+  assert.equal(m.volumen(2, 1, false), 1);
+});
+
+test('El traslado sigue manifiestos de animación 3D y deja intactos otros JSON', async () => {
+  const { p, disco, mover, archivos, doc } = entorno();
+  doc.datos.raiz.props.animaciones_3d = 'día/rig.json';
+  disco.set(doc.rel, doc.instantanea());
+  const texto = JSON.stringify({ clips: { correr: 'día/correr.glb' } });
+  for (const rel of ['día/rig.json', 'ajeno.json']) {
+    disco.set(rel, texto);
+    archivos.push({ rel });
+  }
+  const problemas = await inspeccionar(p, archivos, []);
+  assert.ok(problemas.some(f => f.ruta === 'día/correr.glb'));
+  await mover();
+  assert.equal((await p.leerJSON('dos/rig.json')).clips.correr, 'dos/correr.glb');
+  assert.equal(doc.datos.raiz.props.animaciones_3d, 'dos/rig.json');
+  assert.equal(disco.get('ajeno.json'), texto);
+});

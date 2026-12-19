@@ -71,6 +71,14 @@ async function probar() {
     await doc.guardar();
     verificar(!doc.sucio && est.modo === dim, 'guardar ' + dim);
   }
+  const navegar = key => document.querySelector('.docs [role="tab"][aria-selected="true"]')
+    .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  navegar('Home');
+  await esperar('.visor-2d canvas');
+  verificar(est.activo.rel === '2D.fscn', 'primera pestaña');
+  navegar('ArrowLeft');
+  await esperar('.visor-3d canvas');
+  verificar(est.activo.rel === '3D.fscn', 'última pestaña');
   atajo('KeyP');
   await esperar('.paleta-comandos input');
   const campo = document.querySelector('.paleta-comandos input');

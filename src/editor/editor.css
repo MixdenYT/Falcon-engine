@@ -633,7 +633,7 @@ canvas.soltar-encima { box-shadow: none !important; outline: 2px solid var(--ver
   scrollbar-width: thin;
 }
 :is(.barra-visor, .migas-recursos, .cab-material, .inferior .pestanas) > * { flex-shrink: 0; }
-.rejilla [role=button]:focus-visible, .modos button:focus-visible { outline: 2px solid var(--verde); outline-offset: -2px; }
+.rejilla [role=button]:focus-visible, .docs .doc:focus-visible, .modos button:focus-visible { outline: 2px solid var(--verde); outline-offset: -2px; }
 @media (max-width: 1330px) {
   .barra-titulo { height: 84px; padding-bottom: 40px; }
   .barra-titulo .centro { top: 43px; max-width: 100%; overflow-x: auto; }

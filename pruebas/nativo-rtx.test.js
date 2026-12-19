@@ -43,15 +43,29 @@ function wavDePrueba() {
   return b;
 }
 
-test('un .exe hecho solo con Rau traza rayos por hardware con Vulkan', { skip: sinEjemplo || (process.platform !== 'win32' && 'solo en Windows') }, (t) => {
+const fisica = process.env.FALCON_GPU_FISICA === '1';
+test('trazado Vulkan en Rau', { skip: !fisica && (sinEjemplo || (process.platform !== 'win32' && 'solo en Windows')) }, (t) => {
+  if (fisica) assert.equal(process.platform, 'win32', 'La prueba de GPU física requiere Windows x64 y Vulkan');
   const c = spawnSync(process.execPath, [join(raiz, 'herramientas/rtx-nativo.mjs')], { encoding: 'utf8', env: { ...process.env, GLSLANG: '' } });
-  if (c.status !== 0 && /Falta el compilador/.test(c.stderr)) return t.skip('falta el compilador de Rau para Windows x64 (RAU_DIR / RAU)');
+  if (!fisica && c.status !== 0 && /Falta el compilador/.test(c.stderr)) return t.skip('falta el compilador de Rau para Windows x64 (RAU_DIR / RAU)');
   assert.equal(c.status, 0, c.stdout + c.stderr);
   const tmp = mkdtempSync(join(tmpdir(), 'falcon-rtx-')), bmp = join(tmp, 'rayos.bmp');
   try {
-    const r = spawnSync(join(raiz, 'examples/native-rtx/build/falcon-rayos.exe'), [join(raiz, 'examples/native-rtx/escena-de-prueba'), '--segundos=1.5', '--captura=' + bmp, '--sin-vsync'], { encoding: 'utf8', timeout: tiempoVisor });
-    if (r.status !== 0 && /vkCreateDevice|vkCreateInstance/.test(r.stdout)) return t.skip('esta gráfica no tiene trazado de rayos por hardware');
+    const r = spawnSync(join(raiz, 'examples/native-rtx/build/falcon-rayos.exe'), [join(raiz, 'examples/native-rtx/escena-de-prueba'), '--segundos=1.5', '--captura=' + bmp, '--sin-vsync', ...(fisica ? ['--gpu-fisica'] : [])], { encoding: 'utf8', timeout: tiempoVisor });
+    if (!fisica && r.status !== 0 && /vkCreateDevice|vkCreateInstance/.test(r.stdout)) return t.skip('esta gráfica no tiene trazado de rayos por hardware');
+    if (!fisica && process.env.VK_DRIVER_FILES?.includes('lvp_icd')) {
+      const cpu = spawnSync(join(raiz, 'examples/native-rtx/build/falcon-rayos.exe'),
+        [join(raiz, 'examples/native-rtx/escena-de-prueba'), '--gpu-fisica', '--segundos=0.1'], { encoding: 'utf8', timeout: tiempoVisor });
+      assert.equal(cpu.status, 1, cpu.stdout + cpu.stderr);
+      assert.match(cpu.stdout, /se requiere una GPU/);
+    }
     assert.equal(r.status, 0, r.stdout + r.stderr);
+    const info = r.stdout.split(/\r?\n/).filter(l => /^(Gr.fica:|Vulkan deviceType:)/.test(l)).join(' ');
+    t.diagnostic(info);
+    if (fisica) {
+      assert.match(info, /Vulkan deviceType:\s*[12]\s+vendorID:/);
+      assert.doesNotMatch(info, /lavapipe|llvmpipe|swiftshader|software renderer/i);
+    }
     // 17: el cubo oculto también se carga (empieza sin verse; la lógica del juego puede mostrarlo).
     assert.match(r.stdout, /17 piezas, \d+ tri.ngulos, 2 luces, 1280.720: \d+ fotogramas/);
     assert.ok(existsSync(bmp), 'guarda la imagen');

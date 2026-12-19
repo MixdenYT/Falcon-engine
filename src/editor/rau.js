@@ -6,7 +6,8 @@ import { comprobarRau, errorDeCompilacion } from '../rau/puente.js';
 import { ErrorAguila } from '../aguila/index.js';
 import { TIPOS } from '../motor/tipos.js';
 import { esScriptRau } from '../motor/proyecto.js';
-import { sugerirRau } from './sugerencias-rau.js';
+import { instanciaEditor } from './editor-rau.js';
+import { API_MOTOR } from '../rau/api-motor.js';
 
 export const esRau = esScriptRau; // también los `.ara` de cuando Rau se llamaba Ara
 
@@ -144,3 +145,120 @@ export const PALABRAS_RAU = [
   { nombre: 'imprimir', titulo: 'imprimir(valor, …)', descripcion: 'Escribe en la consola de Salida.', ejemplo: 'imprimir("vida:", vida)' },
   { nombre: 'tipos', titulo: 'entero, decimal, texto, booleano', descripcion: 'Rau comprueba los tipos al compilar: 3 es entero y 3.0 es decimal. Convierte con entero(x), decimal(x) y texto(x).', ejemplo: 'monedas = 0\nvelocidad = 220.0\nmensaje = "Monedas: " + texto(monedas)' },
 ];
+
+const completar = instanciaEditor('Completar');
+completar.catalogo(true);
+const FUNCIONES_RAU = completar.texto().split(' ');
+completar.catalogo(false);
+const palabras = completar.texto().split(' ');
+const opciones = [];
+function registrar(item, tipo = '') {
+  completar.registrar(item.nombre, item.tipo, tipo);
+  opciones.push(item);
+}
+const firma = (nombre, params) => nombre + '(' + params.map(p => p.nombre).join(', ') + ')';
+const llamada = (nombre, params, retorno) => ({
+  nombre, tipo: 'funcion', etiqueta: firma(nombre, params), insertar: nombre + '()',
+  cursorAtras: params.length ? 1 : 0, desc: retorno || 'Función de Rau',
+});
+for (const [tipo, superior] of Object.entries(API_MOTOR.tipos)) completar.padre(tipo, superior || '');
+for (const [clave, tipo] of Object.entries(API_MOTOR.propiedades)) {
+  const [base, nombre] = clave.split('.');
+  registrar({ nombre, tipo: 'variable', desc: tipo }, base);
+}
+for (const tabla of [API_MOTOR.metodos, API_MOTOR.funciones]) {
+  for (const [clave, firmas] of Object.entries(tabla)) {
+    const [nombre, base] = clave.split('.').reverse();
+    const f = firmas[0];
+    registrar(llamada(nombre, f.params, f.retorno), base);
+  }
+}
+for (const [nombre, params] of Object.entries(API_MOTOR.eventos)) {
+  registrar({ nombre, tipo: 'evento', insertar: firma(nombre, params) + ':', etiqueta: firma(nombre, params), desc: 'Evento de Rau' });
+}
+for (const nombre of FUNCIONES_RAU) registrar(llamada(nombre, [{ nombre: '…' }]));
+for (const nombre of palabras) registrar({ nombre, tipo: 'palabra', desc: 'Palabra de Rau' });
+
+export function completarRau(texto, prefijo, { objeto, linea, columna }) {
+  const { simbolos, bloques } = simbolosRau(texto);
+  const aqui = texto.split('\n')[linea - 1]?.slice(0, columna) || '';
+  const evento = /^\s*cuando\s+[\p{L}_\d]*$/u.test(aqui);
+  const bloque = bloques.findLast(b => b.desde <= linea && linea <= b.hasta);
+  const local = [...simbolos.eventos, ...simbolos.funciones].find(f => f.linea === bloque?.desde);
+  const receptor = objeto === 'yo' ? simbolos.base || 'Nodo' :
+    objeto === 'otro' ? 'Nodo' : simbolos.variables.find(v => v.nombre === objeto)?.tipo || objeto || '';
+  const cantidad = completar.buscar(prefijo, receptor, evento);
+  const lista = [];
+  if (!evento && (!objeto || objeto === 'yo')) {
+    if (!objeto) {
+      for (const p of local?.params || []) lista.push({ nombre: p.split(':')[0].trim(), tipo: 'variable', desc: 'Parámetro' });
+      if (simbolos.clase) lista.push({ nombre: 'yo', tipo: 'variable', desc: simbolos.base });
+    }
+    for (const v of simbolos.variables) lista.push({ nombre: v.nombre, tipo: 'variable', desc: v.tipo });
+    for (const f of simbolos.funciones) lista.push(llamada(f.nombre, f.params.map(nombre => ({ nombre })), 'Función de este script'));
+  }
+  for (let i = 0; i < cantidad; i++) lista.push(opciones[completar.resultado(i)]);
+  const vistos = new Set(), resultado = [];
+  for (const item of lista) {
+    const orden = completar.puntuar(item.nombre);
+    if (orden < 0 || vistos.has(item.nombre)) continue;
+    vistos.add(item.nombre);
+    resultado.push({ ...item, orden });
+  }
+  return resultado.sort((a,b) => a.orden - b.orden);
+}
+
+const miembros = () => [...Object.keys(API_MOTOR.propiedades), ...Object.keys(API_MOTOR.metodos)].map((k) => k.split('.')[1]);
+
+/** Sin tildes ni mayúsculas, para comparar. */
+export const normal = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+const sugerencias = instanciaEditor('Sugerencias');
+export const distancia = sugerencias.distancia;
+
+export function parecido(nombre, candidatos) {
+  sugerencias.iniciar(nombre, normal(nombre));
+  for (const c of candidatos) if (sugerencias.candidato(c, normal(c))) break;
+  return sugerencias.texto() || null;
+}
+
+/** Los nombres que puede usar un script (para las variables): campos, parámetros, lo que se asigna y los de los eventos. */
+function nombresDelScript(texto, simbolos) {
+  const s = new Set(['yo', ...simbolos.variables.map((v) => v.nombre)]);
+  for (const f of simbolos.funciones) f.params.forEach((p) => s.add(p));
+  for (const e of simbolos.eventos) e.params.forEach((p) => s.add(p.split(':')[0].trim()));
+  for (const m of texto.matchAll(/^\s*([\p{L}_][\p{L}\p{N}_]*)\s*(?::[^=\n]+)?=(?!=)/gmu)) s.add(m[1]);
+  for (const m of texto.matchAll(/\bpara\s+([\p{L}_][\p{L}\p{N}_]*)\s+en\b/gu)) s.add(m[1]);
+  return [...s];
+}
+
+/**
+ * Para un error del compilador de Rau (`{ mensaje, linea, columna, columna_fin }`), lo que hay que decirle al
+ * estudiante y cómo arreglarlo: `{ explicacion, arreglo }`, o null si no es un nombre desconocido o no se parece a nada.
+ */
+export function sugerirRau(e, texto, simbolos) {
+  const categoria = completar.diagnostico(e.mensaje);
+  if (!categoria) return null;
+  const nombre = completar.texto();
+  let candidatos;
+  if (categoria === 1) candidatos = miembros();
+  else if (categoria === 2) candidatos = [...Object.keys(API_MOTOR.funciones), ...FUNCIONES_RAU, ...simbolos.funciones.map((f) => f.nombre)];
+  else if (categoria === 3) candidatos = Object.keys(API_MOTOR.eventos);
+  else candidatos = nombresDelScript(texto, simbolos);
+  const s = parecido(nombre, candidatos);
+  if (!s) {
+    // Dentro de una clase, «la variable no está definida» casi siempre es un campo que falta: la nota del compilador
+    // (sobre las variables del nivel superior) despista al empezar.
+    if (categoria === 4 && simbolos.clase) return { explicacion: `Si «${nombre}» es un dato del nodo, declárala arriba en la clase (por ejemplo «${nombre} = 0.0»); si es de este evento, dale un valor antes de usarla.`, arreglo: null };
+    return null;
+  }
+  const tildes = normal(nombre) === normal(s) ? ' Los nombres del motor van sin tildes.' : '';
+  // El nombre está justo en el tramo que marca el compilador; si no, se busca en la línea.
+  const linea = texto.replace(/\r\n?/g, '\n').split('\n')[e.linea - 1] || '';
+  let desde = e.columna - 1;
+  if (linea.slice(desde, desde + nombre.length) !== nombre) desde = linea.indexOf(nombre);
+  return {
+    explicacion: `¿Quisiste decir «${s}»?${tildes}`,
+    arreglo: desde >= 0 ? { titulo: `Cambiar por «${s}»`, cambios: [{ linea: e.linea, desde, hasta: desde + nombre.length, texto: s }] } : null,
+  };
+}

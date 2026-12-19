@@ -1,10 +1,10 @@
-// «¿Quisiste decir…?» en los errores de Rau del editor (src/editor/sugerencias-rau.js), con el compilador de verdad.
+// «¿Quisiste decir…?» en los errores de Rau del editor (src/editor/rau.js), con el compilador de verdad.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './dom.js';
 import { comprobarRau } from '../src/rau/puente.js';
 import { simbolosRau } from '../src/editor/rau.js';
-import { sugerirRau, distancia } from '../src/editor/sugerencias-rau.js';
+import { sugerirRau, distancia } from '../src/editor/rau.js';
 
 /** El primer error del script con esa línea dentro de `cuando se_actualiza`, y lo que se sugiere. */
 async function sugerencia(cuerpo, cabecera = '    cuando se_actualiza(delta):') {

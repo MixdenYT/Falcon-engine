@@ -1,0 +1,79 @@
+# Catálogo común a la corrección de nombres y el autocompletado.
+clase Completar extiende Editor:
+    salida = ""
+    funciones: lista[texto] = ["imprimir", "texto", "entero", "decimal", "abs", "raiz", "potencia", "minimo", "maximo", "piso", "techo", "redondear", "sen", "cos", "tan", "asen", "acos", "atan", "atan2", "largo", "agregar", "ordenar", "invertir", "sacar", "contiene", "claves", "valores", "tiene", "quitar", "mayusculas", "minusculas", "recortar", "reemplazar", "dividir", "unir", "aleatorio", "aleatorio_entre", "esperar", "rango"]
+    palabras: lista[texto] = ["clase", "extiende", "exportar", "cuando", "func", "devolver", "si", "sino", "mientras", "para", "en", "romper", "continuar", "pasar", "verdadero", "falso", "no", "segun", "caso", "const", "global", "estructura", "enumeracion", "importar"]
+    padres: diccionario[texto, texto] = {}
+    nombres: lista[texto] = []
+    tipos: lista[texto] = []
+    clases: lista[texto] = []
+    resultados: lista[entero] = []
+    prefijo = ""
+    receptor = ""
+    eventos = falso
+
+    func padre(tipo: texto, superior: texto):
+        padres[tipo] = superior
+
+    func registrar(nombre: texto, clase_item: texto, tipo: texto):
+        agregar(nombres, nombre)
+        agregar(clases, clase_item)
+        agregar(tipos, tipo)
+
+    func catalogo(es_funcion: booleano):
+        salida = unir(palabras, " ")
+        si es_funcion:
+            salida = unir(funciones, " ")
+
+    func visible(tipo: texto) -> booleano:
+        si receptor == "":
+            devolver tipo == ""
+        si tipo == "":
+            devolver falso
+        actual = receptor
+        mientras actual != "":
+            si actual == tipo:
+                devolver verdadero
+            si no tiene(padres, actual):
+                devolver falso
+            actual = padres[actual]
+        devolver falso
+
+    func puntuar(nombre: texto) -> entero:
+        limpio = minusculas(nombre)
+        si empieza_con(limpio, prefijo):
+            devolver largo(nombre)
+        si largo(prefijo) > 2 y posicion(limpio, prefijo) >= 0:
+            devolver 10000 + largo(nombre)
+        devolver -1
+
+    func buscar(inicio: texto, tipo: texto, solo_eventos: booleano) -> entero:
+        prefijo = minusculas(inicio)
+        receptor = tipo
+        eventos = solo_eventos
+        resultados = []
+        para i en rango(largo(nombres)):
+            si (clases[i] == "evento") == eventos y visible(tipos[i]) y puntuar(nombres[i]) >= 0:
+                agregar(resultados, i)
+        devolver largo(resultados)
+
+    func resultado(i: entero) -> entero:
+        devolver resultados[i]
+
+    # Devuelve la categoría del diagnóstico y deja el identificador en salida.
+    func diagnostico(mensaje: texto) -> entero:
+        salida = ""
+        partes = dividir(mensaje, "`")
+        si largo(partes) == 5 y partes[0] == "el tipo " y partes[4] == "":
+            si partes[2] == " no tiene la propiedad " o partes[2] == " no tiene el método ":
+                salida = partes[3]
+                devolver 1
+        si largo(partes) == 3:
+            salida = partes[1]
+            si partes[0] == "la función " y partes[2] == " no existe":
+                devolver 2
+            si partes[0] == "el evento " y partes[2] == " no existe":
+                devolver 3
+            si partes[0] == "la variable " y partes[2] == " no está definida":
+                devolver 4
+        devolver 0

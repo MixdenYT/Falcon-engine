@@ -12,6 +12,7 @@
     "prestart": "node herramientas/reconstruir-cqb.cjs",
     "pretest": "node herramientas/reconstruir-cqb.cjs",
     "test": "node pruebas/ejecutar.js",
+    "test:gpu": "node --input-type=module -e \"process.env.FALCON_GPU_FISICA='1'; await import('./pruebas/nativo-rtx.test.js')\"",
     "test:editor": "node pruebas/editor-electron.mjs",
     "build:win": "node herramientas/construir.js win32 x64",
     "build:linux": "node herramientas/construir.js linux x64",

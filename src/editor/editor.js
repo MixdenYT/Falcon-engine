@@ -149,8 +149,8 @@ function pintarModos() {
       irAModo(b.dataset.modo);
     };
     b.onkeydown = e => {
-      const destino = { ArrowRight: (i+1) % botones.length, ArrowLeft: (i+botones.length-1) % botones.length, Home: 0, End: botones.length-1 }[e.key];
-      if (destino === undefined) return;
+      const destino = documentos.navegar(i, botones.length, e.key);
+      if (destino < 0) return;
       e.preventDefault();
       e.stopPropagation();
       botones[destino].click();

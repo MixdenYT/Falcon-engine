@@ -3,7 +3,7 @@ import { icono, logo } from '../ui/iconos.js';
 import { el, esc, $, $$, dialogo, confirmar, avisar, menu, controlesVentana, barraArrastrable, activarGlobos, hace, urlArchivo, interruptor } from '../ui/componentes.js';
 import { PLANTILLAS, crearProyecto } from '../motor/plantillas.js';
 import { GUIAS } from '../ui/guias.js';
-import { LECCIONES } from '../editor/lecciones.js';
+import { LECCIONES } from '../editor/editor-rau.js';
 import { tarjetaApoyo, botonApoyo, iniciarComunidad } from './comunidad.js';
 import { aplicarAccesibilidad, atajosTamano, TAMANOS, NOMBRES_TAMANO } from '../ui/accesibilidad.js';
 

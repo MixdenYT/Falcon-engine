@@ -158,3 +158,37 @@ test('dos guardados simultáneos se escriben en orden y un fallo conserva el doc
   await assert.rejects(doc.guardar(), /sin espacio/);
   assert.ok(doc.sucio);
 });
+
+test('Curso en Rau mantiene diez lecciones, 32 pasos y condiciones de salto y distancia', async () => {
+  const { curso, LECCIONES } = await import('../src/editor/editor-rau.js');
+  assert.equal(LECCIONES.length, 10);
+  assert.equal(LECCIONES.flatMap(l => l.pasos).length, 32);
+  assert.equal(curso.indice(-3), 0);
+  assert.equal(curso.indice(100), 9);
+  assert.ok(curso.meta(-101,200));
+  assert.ok(!curso.meta(-100,200));
+  assert.ok(!curso.salto(true, true, true, false, true));
+  assert.ok(curso.salto(true, false, true, true, true));
+  assert.ok(curso.cumple_codigo('imprimir', '    cuando empieza():\n        imprimir("¡Hola!")'));
+  assert.ok(!curso.cumple_codigo('imprimir', '    cuando empieza():\n        # imprimir("hola")'));
+  assert.ok(!curso.cumple_codigo('incremento', '    cuando toca(otro):\n        pasar\n    cuando empieza():\n        monedas += 1'));
+  assert.ok(curso.cumple_codigo('incremento', '    cuando toca(otro):\n        si otro.es("Moneda"):\n            monedas += 1'));
+});
+
+test('El autocompletado Rau distingue eventos, miembros heredados y parámetros locales', async () => {
+  const { completarRau } = await import('../src/editor/rau.js');
+  const codigo = 'clase Caja extiende Nodo3D:\n    cuando se_actualiza(delta):\n        yo.rot\n    cuando empieza():\n        pasar';
+  const sugerir = (p, linea, columna, objeto) => completarRau(codigo,p,{ linea, columna, objeto }).map(x => x.nombre);
+  assert.deepEqual(sugerir('se_a',2,15), ['se_actualiza']);
+  assert.ok(sugerir('rot',3,14,'yo').includes('rotacion_y'));
+  assert.ok(!sugerir('impr',3,15,'yo').includes('imprimir'));
+  assert.ok(sugerir('del',3,11).includes('delta'));
+  assert.ok(!sugerir('del',5,11).includes('delta'));
+});
+
+test('Pestañas de Rau permiten recorrer extremos sin perder el índice', () => {
+  assert.equal(documentos.navegar(0, 3, 'ArrowLeft'), 2);
+  assert.equal(documentos.navegar(2, 3, 'ArrowRight'), 0);
+  assert.equal(documentos.navegar(1, 3, 'Home'), 0);
+  assert.equal(documentos.navegar(0, 0, 'End'), -1);
+});

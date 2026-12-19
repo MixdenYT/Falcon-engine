@@ -144,3 +144,27 @@ clase Documentos extiende Editor:
             modo(tipo_doc, dimension)
         sino:
             salida = tipo_doc
+
+    func navegar(indice: entero, cantidad: entero, tecla: texto) -> entero:
+        si cantidad <= 0:
+            devolver -1
+        si tecla == "Home":
+            devolver 0
+        si tecla == "End":
+            devolver cantidad - 1
+        si tecla == "ArrowRight":
+            devolver (indice + 1) % cantidad
+        si tecla == "ArrowLeft":
+            devolver (indice + cantidad - 1) % cantidad
+        devolver -1
+
+    func icono_pestana(tipo_doc: texto, dimension: texto):
+        salida = tipo_doc
+        si tipo_doc == "escena":
+            salida = "imagen"
+            si dimension == "3D":
+                salida = "cubo"
+        sino si tipo_doc == "malla":
+            salida = "cubo"
+        sino si tipo_doc == "script":
+            salida = "codigo"

@@ -35,3 +35,30 @@ export function instanciaEditor(clase) {
 
 export const documentos = instanciaEditor('Documentos');
 export const visor = instanciaEditor('Visores');
+
+// Lee tablas de texto declaradas por las clases de Rau, sin duplicar los datos.
+export function tablaRau(instancia, claves, cantidad = 'cantidad', leer = 'campo') {
+  return Array.from({ length: instancia[cantidad]() }, (_, i) => {
+    const fila = {};
+    claves.forEach((clave, j) => {
+      instancia[leer](i, j);
+      const valor = instancia.texto();
+      if (valor) fila[clave] = valor;
+    });
+    return fila;
+  });
+}
+
+export const curso = instanciaEditor('Curso');
+export const LECCIONES = tablaRau(curso, ['id', 'titulo', 'descripcion', 'codigo']);
+const pasos = tablaRau(curso, ['id', 'texto', 'pista', 'foco', 'coach', 'regla', 'evento', 'solucion'], 'cantidad_pasos', 'paso');
+pasos.forEach((paso, i) => { paso.indice = i; });
+for (const l of LECCIONES) l.pasos = pasos.filter(p => p.id === l.id);
+
+const catalogo = instanciaEditor('Recetas');
+export const RECETAS = tablaRau(catalogo, ['id', 'dim', 'base', 'titulo', 'descripcion', 'codigo']);
+export const recetasPara = dim => RECETAS.filter((_, i) => catalogo.disponible(i, dim));
+export function anadirReceta(textoScript, receta) {
+  catalogo.insertar(textoScript, receta.codigo);
+  return catalogo.texto();
+}

@@ -1,8 +1,8 @@
-// Las recetas del editor de scripts (src/editor/recetas.js) compilan tal cual en Rau, añadidas a un script normal.
+// Las recetas del editor de scripts (src/editor/editor-rau.js) compilan tal cual en Rau, añadidas a un script normal.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './dom.js';
-import { RECETAS, recetasPara, anadirReceta } from '../src/editor/recetas.js';
+import { RECETAS, recetasPara, anadirReceta } from '../src/editor/editor-rau.js';
 import { comprobarRau } from '../src/rau/puente.js';
 
 test('cada receta compila añadida al final de un script con su clase', async () => {

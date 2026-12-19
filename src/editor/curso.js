@@ -2,7 +2,7 @@
 import { est, bus, abrirDocumento, documento, refrescarArchivos, log, anotarEvento } from './estado.js';
 import { seleccionar, nuevoBlueprint, nuevoScript, dialogoExportar, nombreUnico } from './acciones.js';
 import { anadirNodo, cambiarNodo } from './operaciones.js';
-import { LECCIONES } from './lecciones.js';
+import { curso, LECCIONES } from './editor-rau.js';
 import { crearNodo, recorrer, buscarNodo } from '../motor/tipos.js';
 import { SCRIPTS } from '../motor/plantillas.js';
 import { blueprintVacio, idNodoBp } from '../motor/blueprints.js';
@@ -152,7 +152,7 @@ export const estadoCurso = { leccion: 0, hechos: new Set(), base: new Map() };
 
 export function cargarCurso() {
   const l = est.proyecto.datos.lecciones ||= {};
-  estadoCurso.leccion = Math.min(LECCIONES.length - 1, l.leccion || 0);
+  estadoCurso.leccion = curso.indice(Number.isSafeInteger(l.leccion) ? l.leccion : 0);
   estadoCurso.hechos = new Set((l.pasos && l.pasos[LECCIONES[estadoCurso.leccion].id]) || []);
   estadoCurso.base = new Map(est.eventos);
 }
@@ -168,6 +168,22 @@ async function guardarCurso() {
 export function leccionActual() { return LECCIONES[estadoCurso.leccion]; }
 export function pasoActual() { const l = leccionActual(); return l.pasos.findIndex((_, i) => !estadoCurso.hechos.has(i)); }
 
+// Adaptación del estado del editor a las reglas de curso.rau.
+function cumple(p) {
+  const bp = ed.blueprintDe('Jugador');
+  const g = bp?.grafos?.eventos;
+  const defs = new Map((g?.nodos || []).map(n => [n.id, n.def]));
+  const conexion = (de, salida, a, entrada) => g?.conexiones?.some(c =>
+    defs.get(c.de) === de && c.salida === salida && defs.get(c.a) === a && c.entrada === entrada);
+  const x = ed.nodo('Jugador')?.props.posicion?.[0], meta = ed.nodo('Meta')?.props.posicion?.[0];
+  return curso.comprobar(p.indice, p.evento && ed.ocurrio(p.evento), ed.seleccionado()?.nombre || '',
+    !!bp, ed.scriptDe('Jugador') || '', Number(ed.valorVivo('Jugador', 'monedas') || 0),
+    Number.isFinite(x) && Number.isFinite(meta), meta || 0, x || 0,
+    g?.nodos.some(n => n.def === 'lg_si'), g?.nodos.some(n => n.def === 'mv_suelo'),
+    conexion('ev_pulsar', 'salida', 'mv_saltar', 'entrada'), conexion('ev_pulsar', 'salida', 'lg_si', 'entrada'),
+    conexion('lg_si', 'verdadero', 'mv_saltar', 'entrada'), conexion('mv_suelo', 'valor', 'lg_si', 'condicion'));
+}
+
 // Revisa los pasos de la lección actual. Devuelve true si cambió algo.
 export function revisar() {
   const l = leccionActual();
@@ -177,7 +193,7 @@ export function revisar() {
     // Los pasos se completan en orden.
     if ([...Array(i).keys()].some(j => !estadoCurso.hechos.has(j))) return;
     let ok = false;
-    try { ok = !!p.comprobar(ed); } catch {}
+    try { ok = cumple(p); } catch {}
     if (ok) { estadoCurso.hechos.add(i); cambio = true; }
   });
   if (cambio) { guardarCurso(); bus.emit('curso:cambio'); }
@@ -185,7 +201,7 @@ export function revisar() {
 }
 
 export async function irALeccion(i) {
-  estadoCurso.leccion = Math.max(0, Math.min(LECCIONES.length - 1, i));
+  estadoCurso.leccion = curso.indice(i);
   const l = est.proyecto.datos.lecciones ||= {};
   estadoCurso.hechos = new Set((l.pasos && l.pasos[LECCIONES[estadoCurso.leccion].id]) || []);
   estadoCurso.base = new Map(est.eventos);
@@ -197,8 +213,21 @@ export async function irALeccion(i) {
 export async function solucionPaso() {
   const i = pasoActual();
   const p = leccionActual().pasos[i];
-  if (p && p.solucion) { await p.solucion(ed); setTimeout(revisar, 300); return true; }
-  return false;
+  if (!p?.solucion) return false;
+  const acciones = {
+    seleccionarPorNombre: () => ed.seleccionarPorNombre('Jugador'),
+    anadirBlueprintSencillo: () => ed.anadirBlueprintSencillo(),
+    conectarBloques: () => ed.conectarBloques('Jugador', 'ev_pulsar', 'salida', 'mv_saltar', 'entrada'),
+    abrirBlueprintDe: () => ed.abrirBlueprintDe('Jugador'),
+    anadirBloques: () => ed.anadirBloques('Jugador', ['lg_si', 'mv_suelo']),
+    solucionSueloBlueprint: () => ed.solucionSueloBlueprint('Jugador'),
+    anadirPrefab: () => ed.anadirPrefab(p.evento.slice('anadido:'.length).toLowerCase()),
+    crearScriptSencillo: () => ed.crearScriptSencillo('Jugador'),
+    abrirExportar: () => ed.abrirExportar(),
+  };
+  await acciones[p.solucion]();
+  setTimeout(revisar, 300);
+  return true;
 }
 
 let revisando = false;

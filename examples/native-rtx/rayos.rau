@@ -5,7 +5,7 @@
 # en cada fotograma, un shader de cómputo (rayos.comp) traza la escena a una imagen que se presenta con una cadena de
 # intercambio. Solo como ejecutable de Windows x64 (ver README.md de esta carpeta y docs/NATIVO.md de Rau).
 #
-# Uso: falcon-rayos.exe <carpeta del proyecto> [escena.fscn] [--segundos=N] [--captura=archivo.bmp] [--sin-vsync]
+# Uso: falcon-rayos.exe <carpeta del proyecto> [escena.fscn] [--segundos=N] [--captura=archivo.bmp] [--sin-vsync] [--gpu-fisica]
 #
 # Si la escena tiene un personaje con controles, se juega: WASD para andar, Espacio para saltar, Mayús para correr y
 # el ratón (clic para atraparlo, Esc para soltarlo) o las flechas para mirar. Se mueve con la física del motor
@@ -1095,12 +1095,15 @@ tamano_opcion = ""
 pantalla_completa = falso
 enlace = falso
 archivo_fotogramas = ""
+exigir_gpu = falso
 para a en argumentos_del_programa():
     partes = dividir(a, "=")
     si partes[0] == "--segundos" y largo(partes) > 1:
         segundos = decimal(partes[1])
     sino si partes[0] == "--captura" y largo(partes) > 1:
         captura = partes[1]
+    sino si a == "--gpu-fisica":
+        exigir_gpu = verdadero
     sino si a == "--sin-vsync":
         con_vsync = falso
     sino si a == "--coche":
@@ -1156,7 +1159,7 @@ si proyecto == "" y existe_archivo(carpeta_del_programa() + "\\juego\\proyecto.f
     proyecto = carpeta_del_programa() + "\\juego"
     exportado = verdadero
 si proyecto == "":
-    imprimir("Uso: falcon-rayos.exe <carpeta del proyecto> [escena.fscn] [--segundos=N] [--captura=archivo.bmp] [--sin-vsync]")
+    imprimir("Uso: falcon-rayos.exe <carpeta del proyecto> [escena.fscn] [--segundos=N] [--captura=archivo.bmp] [--sin-vsync] [--gpu-fisica]")
     salir(2)
 e = cargar_escena(proyecto, archivo_escena)
 # La ventana lleva el nombre del juego.
@@ -1383,20 +1386,35 @@ poner_i64(crear_sup, 32, ventana)
 bien(vkCreateWin32SurfaceKHR(instancia, direccion(crear_sup, 0), 0, direccion(s, 0)), "vkCreateWin32SurfaceKHR")
 superficie = leer_i64(s, 0)
 
-# La gráfica: la primera dedicada (tipo 2); si no hay, la primera que haya.
+# VkPhysicalDeviceType: integrada 1, dedicada 2, virtual 3, CPU 4.
 cuenta = bufer(4)
-vkEnumeratePhysicalDevices(instancia, direccion(cuenta, 0), 0)
-fisicos = bufer(8 * maximo(leer_i32(cuenta, 0), 1))
-vkEnumeratePhysicalDevices(instancia, direccion(cuenta, 0), direccion(fisicos, 0))
+si vkEnumeratePhysicalDevices(instancia, direccion(cuenta, 0), 0) != 0 o leer_i32(cuenta, 0) < 1:
+    imprimir("Vulkan: no hay dispositivos disponibles")
+    salir(1)
+fisicos = bufer(8 * leer_i32(cuenta, 0))
+si vkEnumeratePhysicalDevices(instancia, direccion(cuenta, 0), direccion(fisicos, 0)) != 0:
+    imprimir("Vulkan: no se pudo enumerar los dispositivos")
+    salir(1)
 props = bufer(824)
 fisico = 0
+prioridad_gpu = -1
 para i en rango(leer_i32(cuenta, 0)):
-    vkGetPhysicalDeviceProperties(leer_i64(fisicos, 8 * i), direccion(props, 0))
-    si fisico == 0 o leer_i32(props, 16) == 2:
-        fisico = leer_i64(fisicos, 8 * i)
+    candidato_gpu = leer_i64(fisicos, 8 * i)
+    vkGetPhysicalDeviceProperties(candidato_gpu, direccion(props, 0))
+    clase_gpu = leer_i32(props, 16)
+    preferencia = 0
+    si clase_gpu == 1 o clase_gpu == 2:
+        preferencia = clase_gpu
+    si preferencia > prioridad_gpu:
+        fisico = candidato_gpu
+        prioridad_gpu = preferencia
+si fisico == 0 o (exigir_gpu y prioridad_gpu < 1):
+    imprimir("Vulkan: se requiere una GPU física integrada o dedicada")
+    salir(1)
 vkGetPhysicalDeviceProperties(fisico, direccion(props, 0))
 nombre_gpu = texto_de_c(direccion(props, 20))
 imprimir("Gráfica:", nombre_gpu)
+imprimir("Vulkan deviceType:", leer_i32(props, 16), "vendorID:", leer_i32(props, 8), "deviceID:", leer_i32(props, 12))
 
 # Una familia de colas que haga cómputo (bit 2) y pueda presentar en la ventana.
 vkGetPhysicalDeviceQueueFamilyProperties(fisico, direccion(cuenta, 0), 0)
@@ -1407,6 +1425,10 @@ para i en rango(leer_i32(cuenta, 0)):
     vkGetPhysicalDeviceSurfaceSupportKHR(fisico, i, superficie, direccion(s, 0))
     si familia < 0 y leer_i32(familias, 24 * i) // 2 % 2 == 1 y leer_i32(s, 0) != 0:
         familia = i
+
+si familia < 0:
+    imprimir("Vulkan: falta una cola de cómputo con presentación")
+    salir(1)
 
 # El dispositivo, con las extensiones y las funciones de trazado de rayos encendidas.
 nombres_disp = ["VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_deferred_host_operations", "VK_KHR_swapchain"]

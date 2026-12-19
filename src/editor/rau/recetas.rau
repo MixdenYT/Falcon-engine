@@ -111,7 +111,10 @@ clase Recetas extiende Editor:
         requerida = fichas[indice][1]
         devolver requerida == "" o requerida == dimension
 
-    func insertar(base: texto, codigo: texto):
+    func insertar(original: texto, codigo: texto):
+        base = original
+        mientras termina_con(base, " ") o termina_con(base, "\t") o termina_con(base, "\n") o termina_con(base, "\r"):
+            base = subtexto(base, 0, largo(base) - 1)
         sangria = ""
         para linea en dividir(base, "\n"):
             si empieza_con(linea, "clase ") o empieza_con(linea, "clase\t"):

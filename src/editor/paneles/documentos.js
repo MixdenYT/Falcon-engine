@@ -1,30 +1,43 @@
 // Pestañas de documentos abiertos (nivel1 · menu · jugador.bp …).
 import { est, bus, activarDocumento, cerrarDocumento } from '../estado.js';
+import { documentos } from '../editor-rau.js';
 import { guardar } from '../acciones.js';
 import { icono } from '../../ui/iconos.js';
 import { el, esc, confirmar, menu } from '../../ui/componentes.js';
 
-const ICONO_DOC = { escena: (d) => d.dim === '3D' ? 'cubo' : 'imagen', blueprint: () => 'blueprint', script: () => 'codigo', material: () => 'material', malla: () => 'cubo' };
 const ETQ_DOC = { material: 'Material', malla: 'Malla' };
 
 export function crearPestanas(contenedor, op = {}) {
-  const raiz = el('<div class="docs"></div>');
+  const raiz = el('<div class="docs" role="tablist" aria-label="Documentos abiertos"></div>');
   contenedor.append(raiz);
   const pintar = () => {
+    const anterior = raiz.contains(document.activeElement);
     raiz.innerHTML = '';
-    for (const d of est.docs) {
-      const p = el(`<div class="doc ${d === est.activo ? 'activo' : ''}" title="${esc(d.rel)}">
-        ${icono(ICONO_DOC[d.tipo](d), '', 15)}<span>${esc(d.titulo)}</span>${ETQ_DOC[d.tipo] ? `<span class="tipo-doc">${ETQ_DOC[d.tipo]}</span>` : ''}
+    for (const [indice, d] of est.docs.entries()) {
+      documentos.icono_pestana(d.tipo, d.dim || '');
+      const actual = d === est.activo;
+      const p = el(`<div class="doc ${d === est.activo ? 'activo' : ''}" role="tab" aria-selected="${actual}" tabindex="${actual || (!est.activo && !indice) ? 0 : -1}" aria-label="${esc(d.rel)}${d.sucio ? ', sin guardar' : ''}" title="${esc(d.rel)}">
+        ${icono(documentos.texto(), '', 15)}<span>${esc(d.titulo)}</span>${ETQ_DOC[d.tipo] ? `<span class="tipo-doc">${ETQ_DOC[d.tipo]}</span>` : ''}
         ${d.sucio ? '<span class="sucio" title="Sin guardar"></span>' : ''}
         <span class="cerrar-doc" aria-label="Cerrar">${icono('cerrar', '', 13)}</span></div>`);
       p.onclick = (e) => { if (e.target.closest('.cerrar-doc')) cerrar(d); else activarDocumento(d); };
+      p.onkeydown = async e => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        const siguiente = documentos.navegar(indice, est.docs.length, e.key);
+        if (siguiente < 0 && !['Delete', 'Enter', ' '].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'Delete') await cerrar(d);
+        else activarDocumento(est.docs[siguiente < 0 ? indice : siguiente]);
+        requestAnimationFrame(() => document.querySelector('.docs .doc.activo')?.focus());
+      };
       p.onauxclick = (e) => { if (e.button === 1) cerrar(d); };
       p.oncontextmenu = (e) => {
         e.preventDefault();
         menu(e.clientX, e.clientY, [
           { texto: 'Guardar', icono: 'guardar', atajo: 'Ctrl S', accion: () => guardar(d), desactivado: !d.sucio },
           { texto: 'Cerrar', icono: 'cerrar', accion: () => cerrar(d) },
-          { texto: 'Cerrar las demás', accion: async () => { for (const x of [...est.docs]) if (x !== d) await cerrar(x); } },
+          { texto: 'Cerrar las demás', accion: async () => { for (const x of [...est.docs]) if (x !== d && !await cerrar(x)) break; } },
           '-',
           { texto: 'Mostrar en la carpeta', icono: 'carpeta', accion: () => window.falcon.sistema.mostrarEnCarpeta(est.proyecto.abs(d.rel)) },
         ]);
@@ -38,6 +51,7 @@ export function crearPestanas(contenedor, op = {}) {
     }
     if (op.derecha) { const d = el('<div class="derecha"></div>'); raiz.append(d); op.derecha(d); }
     const act = raiz.querySelector('.doc.activo');
+    if (anterior) act?.focus({ preventScroll: true });
     if (act) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   pintar();

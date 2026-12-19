@@ -77,7 +77,7 @@ clase Curso extiende Editor:
     func cumple_codigo(regla: texto, codigo: texto) -> booleano:
         dentro = falso
         para linea en dividir(reemplazar(codigo, "\t", "    "), "\n"):
-            orden = recortar(dividir(linea, "#")[0])
+            orden = linea_sin_comentario(linea)
             si orden == "":
                 continuar
             compacto = reemplazar(orden, " ", "")

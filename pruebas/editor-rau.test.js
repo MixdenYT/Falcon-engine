@@ -170,6 +170,7 @@ test('Curso en Rau mantiene diez lecciones, 32 pasos y condiciones de salto y di
   assert.ok(!curso.salto(true, true, true, false, true));
   assert.ok(curso.salto(true, false, true, true, true));
   assert.ok(curso.cumple_codigo('imprimir', '    cuando empieza():\n        imprimir("¡Hola!")'));
+  assert.ok(curso.cumple_codigo('imprimir', '    cuando empieza():\n        imprimir("Día #1") # mensaje'));
   assert.ok(!curso.cumple_codigo('imprimir', '    cuando empieza():\n        # imprimir("hola")'));
   assert.ok(!curso.cumple_codigo('incremento', '    cuando toca(otro):\n        pasar\n    cuando empieza():\n        monedas += 1'));
   assert.ok(curso.cumple_codigo('incremento', '    cuando toca(otro):\n        si otro.es("Moneda"):\n            monedas += 1'));
@@ -230,4 +231,19 @@ test('Los grafos prefieren el pin exacto, omiten campos fijos y respetan la dire
   assert.equal(pinPreferido(desde, { entradas }, compatibles).pin.n, 'x');
   assert.equal(pinPreferido({ ...desde, lado: 'e' }, { salidas: entradas.slice(0, 1) }, compatibles), null);
   assert.equal(pinPreferido({ ...desde, tipo: 'exec' }, { entradas }, compatibles), null);
+});
+
+test('El inspector distingue comentarios y literales con almohadilla, tildes y comillas', async () => {
+  const { simbolosRau, claseParaArchivo } = await import('../src/editor/rau.js');
+  const codigo = [
+    'clase Letrero extiende Nodo2D:',
+    '    exportar texto_cartel = "Día #3" # título',
+    '    exportar copia = "Una \\"cita #1\\""',
+    '    precio = -2.50 # descuento',
+    '    habilitado = verdadero # visible',
+    '    expresion = "a" + "b"',
+  ].join('\n');
+  const { simbolos } = simbolosRau(codigo);
+  assert.deepEqual(simbolos.variables.map(v => v.valor), ['Día #3', 'Una "cita #1"', -2.5, true, undefined]);
+  assert.equal(claseParaArchivo('árbol_azul.rau'), 'ÁrbolAzul');
 });

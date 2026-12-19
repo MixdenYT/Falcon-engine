@@ -104,7 +104,7 @@ async function probar() {
   await esperar('.dialogo input');
   document.querySelector('.dialogo input').value = 'Escenas';
   document.querySelector('.dialogo .principal').click();
-  await new Promise(resolve => setTimeout(resolve, 100));
+  for (let i = 0; i < 100 && !est.espacios.length; i++) await new Promise(resolve => setTimeout(resolve, 20));
   verificar(est.espacios[0]?.abiertas.length === 2, 'guardar grupo de pestañas');
   atajo('KeyP');
   await esperar('.paleta-comandos input');
@@ -122,6 +122,8 @@ async function probar() {
   await abrirDocumento('prueba.mat');
   await esperar('.disp-material .grafo .nodo-g');
   verificar(document.querySelectorAll('.disp-material .grafo .nodo-g').length > 1, 'grafo de material');
+  const parametro = document.querySelector('[data-a=hacer-param]');
+  verificar(parametro.getBoundingClientRect().right <= document.querySelector('.disp-material .col-der').getBoundingClientRect().right, 'parámetros de material dentro del panel');
   const perfil = document.querySelector('[data-luz]');
   perfil.selectedIndex = 1;
   perfil.dispatchEvent(new Event('change'));

@@ -264,7 +264,13 @@ export async function crearDisposicionBlueprints(contenedor) {
         pintar: (c) => {
           editorGen = crearEditorCodigo(c, { texto: resultado.codigo, soloLectura: true, tamFuente: 13 });
           resaltarCodigo();
-          return () => { editorGen && editorGen.destruir(); editorGen = null; };
+          const irAlOrigen = () => {
+            const linea = editorGen.lineaActual();
+            const origen = Object.entries(resultado.lineas).find(([, l]) => l === linea);
+            if (origen) irABloque(origen[0]);
+          };
+          c.addEventListener('dblclick', irAlOrigen);
+          return () => { c.removeEventListener('dblclick', irAlOrigen); editorGen && editorGen.destruir(); editorGen = null; };
         },
       },
     },
@@ -296,10 +302,9 @@ export async function crearDisposicionBlueprints(contenedor) {
     if (!n) {
       c.innerHTML = `<div class="cab-nodo-bp"><div class="caja-ico" style="color:var(--verde)">${icono('blueprint', '', 18)}</div><div><b>${esc(doc.nombre)}</b><span>Blueprint · ${bp().base ? esc(bp().base) : 'cualquier nodo'}</span></div></div>
         <p>${seleccion.length > 1 ? `${seleccion.length} bloques seleccionados. Pulsa Supr para borrarlos o C para rodearlos con un comentario.` : 'Selecciona un bloque para ver qué hace y cómo está conectado. Pulsa <b>Espacio</b> o haz clic derecho en el grafo para añadir bloques.'}</p>
-        ${resultado.errores.length ? `<div class="problema"><span class="marca-problema">!</span><div><b>${esc(resultado.errores[0].mensaje)}</b></div></div>` : ''}
-        ${resultado.avisos.slice(0, 4).map(a => `<div class="problema aviso"><span class="marca-problema">!</span><div class="crece" data-nodo="${esc(a.nodo)}"><span>${esc(a.mensaje)}</span></div></div>`).join('')}
+        ${[...resultado.errores, ...resultado.avisos].map(a => `<button type="button" class="problema ${resultado.avisos.includes(a) ? 'aviso' : ''}" data-nodo="${esc(a.nodo || '')}"><span class="marca-problema">!</span><span>${esc(a.mensaje)}</span></button>`).join('')}
         ${leyendaTipos()}<button class="btn principal ancho grande" data-a="probar" style="margin-top:20px">${icono('play', '', 14)}Compilar y probar</button>`;
-      $$('[data-nodo]', c).forEach(x => x.onclick = () => grafo.centrarEn(x.dataset.nodo));
+      $$('[data-nodo]', c).forEach(x => x.onclick = () => irABloque(x.dataset.nodo));
       $('[data-a=probar]', c).onclick = compilarYProbar;
       return;
     }
@@ -427,7 +432,22 @@ export async function crearDisposicionBlueprints(contenedor) {
     else { e.className = 'estado-compilado'; e.innerHTML = `${icono('check', '', 14)}Compilado a Rau`; }
   }
   async function compilar() { await guardar(doc); pintarEstado(); }
-  async function compilarYProbar() { await guardar(doc); await probar(); }
+  function irABloque(id) {
+    if (!id) return;
+    const k = Object.keys(bp().grafos).find(k => bp().grafos[k].nodos.some(n => n.id === id));
+    if (!k) return;
+    irAGrafo(k);
+    grafo.centrarEn(id);
+  }
+
+  async function compilarYProbar() {
+    if (!await guardar(doc)) {
+      const error = doc.ultimaCompilacion?.errores[0];
+      if (error) { irABloque(error.nodo); avisar(error.mensaje, 'error'); }
+      return;
+    }
+    await probar();
+  }
   $('[data-a=compilar]', panelGrafo).onclick = compilar;
   $('[data-a=codigo]', panelGrafo).onclick = () => { est._pestanaBp = 'generado'; inferior.mostrar('generado'); };
 

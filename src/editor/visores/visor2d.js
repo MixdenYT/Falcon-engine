@@ -221,6 +221,30 @@ export function crearVisor2D(contenedor, op = {}) {
       render.dibujarInterfaz(conBase(ctx, mUI), d.datos.raiz, { ancho: ce.w * ce.zoom, alto: ce.h * ce.zoom, escala: 1 }, { editor: true, mostrarOcultos: true });
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const actor = d.nodoSel;
+    if (ver.trayectoria && actor?.tipo === 'Personaje2D' && actor.props.usa_gravedad) {
+      const { velocidad, salto, gravedad } = actor.props;
+      const tiempo = calculo.vuelo(salto, gravedad);
+      const origen = geometria(d).get(actor.id);
+      if (origen && tiempo > 0) {
+        ctx.save();
+        ctx.setTransform(base(c, v));
+        ctx.translate(origen.m.e, origen.m.f);
+        ctx.strokeStyle = '#ffcb65';
+        ctx.lineWidth = 2 / c.zoom;
+        ctx.setLineDash([6 / c.zoom, 4 / c.zoom]);
+        ctx.beginPath();
+        for (const lado of [-1, 1]) {
+          ctx.moveTo(0, 0);
+          for (let i = 1; i <= 60; i++) {
+            const t = tiempo * i / 60;
+            ctx.lineTo(lado * velocidad * t, calculo.salto_y(salto, gravedad, t));
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
     if (ce && ver.camara) dibujarAreaCamara(ce, c);
     dibujarSeleccion(d, c);
     if (accion && accion.tipo === 'caja') {
@@ -462,12 +486,15 @@ export function crearVisor2D(contenedor, op = {}) {
     const n = d.nodoSel;
     const g = geometria(d).get(n.id);
     const T = n.props.tam_celda;
-    const k = `${Math.floor((raton.wx - g.m.e) / T)},${Math.floor((raton.wy - g.m.f) / T)}`;
+    calculo.pincel(Math.floor((raton.wx - g.m.e) / T), Math.floor((raton.wy - g.m.f) / T), ver.radio || 0, !!ver.circular);
     const borrar = accion.borrar || espacio;
-    if (borrar ? !(k in n.props.celdas) : n.props.celdas[k] === n.props.pincel) return;
+    const claves = calculo.texto().split(';').filter(k => k && (borrar ? k in n.props.celdas : n.props.celdas[k] !== (n.props.pincel ?? 0)));
+    if (!claves.length) return;
     d.cambiar((esc) => {
       const x = buscarNodo(esc.raiz, n.id);
-      if (borrar) delete x.props.celdas[k]; else x.props.celdas[k] = x.props.pincel ?? 0;
+      for (const k of claves) {
+        if (borrar) delete x.props.celdas[k]; else x.props.celdas[k] = x.props.pincel ?? 0;
+      }
     }, { fusionar: accion.clave, prop: 'celdas' });
     if (est.juego.activo) window.falcon.juego.enviar({ tipo: 'propiedad', id: n.id, clave: 'celdas', valor: buscarNodo(d.datos.raiz, n.id).props.celdas });
     sucio = true;
@@ -611,6 +638,9 @@ export function crearVisor2D(contenedor, op = {}) {
     pintarAj();
     $('[data-a=ver]', raiz).onclick = (e) => menuBajo(e.currentTarget, [
       { texto: 'Cuadrícula', marcado: ver.cuadricula, accion: () => { ver.cuadricula = !ver.cuadricula; sucio = true; } },
+      { texto: 'Salto previsto sin colisiones (Personaje2D)', marcado: ver.trayectoria, accion: () => { ver.trayectoria = !ver.trayectoria; sucio = true; } },
+      ...[0, 1, 2, 4].map(r => ({ texto: 'Pincel de ' + (2*r + 1) + ' celdas', marcado: (ver.radio || 0) === r, accion: () => { ver.radio = r; } })),
+      { texto: 'Pincel circular', marcado: ver.circular, accion: () => { ver.circular = !ver.circular; } },
       { texto: 'Formas de colisión', marcado: ver.colisiones, accion: () => { ver.colisiones = !ver.colisiones; sucio = true; } },
       { texto: 'Área de la cámara', marcado: ver.camara, accion: () => { ver.camara = !ver.camara; sucio = true; } },
       { texto: 'Nombre del seleccionado', marcado: ver.nombres, accion: () => { ver.nombres = !ver.nombres; sucio = true; } },

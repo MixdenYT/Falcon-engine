@@ -119,7 +119,14 @@ function pintarBarra() {
     barra.append(menus);
   }
   const centro = el('<div class="centro"><div class="segmentado modos"></div></div>');
-  barra.append(centro);
+  const laterales = el('<div class="laterales"><button class="btn peq" data-lado="izq" aria-expanded="false">Izquierda</button><button class="btn peq" data-lado="der" aria-expanded="false">Derecha</button></div>');
+  const mostrarLado = lado => {
+    $('#app').dataset.lado = lado;
+    for (const b of $$('[data-lado]', laterales)) b.setAttribute('aria-expanded', String(b.dataset.lado === lado));
+  };
+  mostrarLado('');
+  for (const b of $$('button', laterales)) b.onclick = () => mostrarLado($('#app').dataset.lado === b.dataset.lado ? '' : b.dataset.lado);
+  barra.append(centro, laterales);
   barra.append(el('<div class="zona-probar" style="margin-left:auto;display:flex"></div>'));
   barra.append(controlesVentana());
   pintarModos();
@@ -133,7 +140,23 @@ function pintarModos() {
   cont.setAttribute('role', 'tablist');
   cont.setAttribute('aria-label', 'Vistas del editor');
   cont.innerHTML = MODOS.map(m => `<button data-modo="${m.id}" role="tab" aria-selected="${est.modo === m.id}" data-ayuda="${m.ayuda}" class="${est.modo === m.id ? 'activo' : ''}">${sencillo ? '' : icono(m.icono, '', 16)}${m.texto}</button>`).join('');
-  $$('button', cont).forEach(b => b.onclick = () => irAModo(b.dataset.modo));
+  const botones = [...$$('button', cont)];
+  botones.forEach((b, i) => {
+    b.tabIndex = b.dataset.modo === est.modo ? 0 : -1;
+    b.onclick = () => {
+      const abierto = $('.laterales [aria-expanded=true]');
+      if (abierto) abierto.click();
+      irAModo(b.dataset.modo);
+    };
+    b.onkeydown = e => {
+      const destino = { ArrowRight: (i+1) % botones.length, ArrowLeft: (i+botones.length-1) % botones.length, Home: 0, End: botones.length-1 }[e.key];
+      if (destino === undefined) return;
+      e.preventDefault();
+      e.stopPropagation();
+      botones[destino].click();
+      $('button[aria-selected=true]', cont)?.focus();
+    };
+  });
 }
 
 function pintarProbar() {
@@ -324,7 +347,7 @@ function menus() {
       { texto: 'Detener', icono: 'stop', atajo: 'F8', desactivado: !est.juego.activo, accion: () => A.detener() },
       '-',
       { texto: 'Ver colisiones en el juego', marcado: !!est._colisiones, accion: () => { est._colisiones = !est._colisiones; A.enviarAlJuego({ tipo: 'colisiones', valor: est._colisiones }); } },
-      { texto: 'Comprobar todos los scripts', icono: 'check', accion: comprobarScripts },
+      { texto: 'Comprobar todos los scripts', icono: 'check', accion: () => A.comprobarScripts() },
       { texto: 'Compilar todos los Blueprints', icono: 'blueprint', accion: compilarTodos },
       { texto: 'Convertir los scripts de Águila a Rau…', icono: 'codigo', desactivado: !necesitaConversion(est.archivos.map(a => a.rel)), accion: () => ofrecerConversion(true) },
     ],
@@ -446,26 +469,6 @@ async function ofrecerConversion(pedida) {
   for (const q of res.quedan) log(`${q.agl}: ${q.problemas[0].mensaje}`, 'aviso', { archivo: q.agl, linea: q.problemas[0].linea });
   avisar(res.quedan.length ? `Convertidos ${res.convertidos.length}; ${res.quedan.length} siguen en Águila (mira CONVERSION_RAU.md).` : 'Proyecto convertido a Rau.', res.quedan.length ? 'aviso' : 'ok');
   if (est.activo) await relayout();
-}
-
-async function comprobarScripts() {
-  const { analizarCodigo } = await import('../aguila/index.js');
-  let total = 0;
-  for (const a of est.archivos.filter(x => x.rel.endsWith('.agl'))) {
-    const d = documento(a.rel);
-    const texto = d ? d.datos : await est.proyecto.leer(a.rel);
-    const r = analizarCodigo(texto, { archivo: a.rel });
-    for (const e of [...r.errores, ...r.avisos.filter(x => x.tipo === 'error')]) { total++; log(`${a.rel} · línea ${e.linea}: ${e.mensajeCorto}`, 'error', { archivo: a.rel, linea: e.linea }); }
-  }
-  // Los de Rau se compilan todos juntos.
-  const raus = est.archivos.filter(x => /\.(rau|ara)$/i.test(x.rel) && !x.rel.startsWith('generado/'));
-  if (raus.length) {
-    const { comprobarRau } = await import('../rau/puente.js');
-    const textos = new Map();
-    for (const a of raus) { const d = documento(a.rel); textos.set(a.rel, d ? d.datos : await est.proyecto.leer(a.rel)); }
-    for (const e of await comprobarRau(textos)) { total++; log(`${e.archivo} · línea ${e.linea}: ${e.mensaje}`, 'error', { archivo: e.archivo, linea: e.linea }); }
-  }
-  log(total ? `${total} problema(s) en los scripts` : 'Todos los scripts están bien escritos', total ? 'aviso' : 'ok');
 }
 
 async function compilarTodos() {

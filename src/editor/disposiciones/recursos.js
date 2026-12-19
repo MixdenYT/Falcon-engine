@@ -1,11 +1,11 @@
+import { inspeccionar, recursos } from '../referencias.js';
 // Modo Recursos: navegar, importar y configurar los archivos del proyecto.
-import { est, bus, abrirDocumento, documento, refrescarArchivos, escenasQueUsan, log } from '../estado.js';
-import { importarArchivos, dialogoImportar, abrirArchivo, renombrarArchivo, borrarArchivo, nuevaCarpeta } from '../acciones.js';
+import { est, bus, abrirDocumento, refrescarArchivos, escenasQueUsan, log } from '../estado.js';
+import { moverRecurso, importarArchivos, dialogoImportar, abrirArchivo, renombrarArchivo, borrarArchivo, nuevaCarpeta } from '../acciones.js';
 import { anadirNodo } from '../operaciones.js';
 import { crearInferior } from '../paneles/inferior.js';
-import { TIPOS_RECURSO, tipoRecurso, extension, nombreBase, carpetaDe, sinExtension, normalizarEscena } from '../../motor/proyecto.js';
+import { TIPOS_RECURSO, tipoRecurso, extension, nombreBase, carpetaDe, sinExtension } from '../../motor/proyecto.js';
 import { contarNodos } from '../../motor/blueprints.js';
-import { recorrer } from '../../motor/tipos.js';
 import { icono } from '../../ui/iconos.js';
 import { el, esc, $, $$, menu, avisar, interruptor, formatoTamano } from '../../ui/componentes.js';
 
@@ -71,20 +71,11 @@ export async function crearDisposicionRecursos(contenedor) {
 
   async function moverA(rel, carpeta) {
     const destino = (carpeta ? carpeta + '/' : '') + nombreBase(rel);
-    if (destino === rel) return;
-    if (est.archivos.some(a => a.rel === destino)) { avisar('Ya hay un archivo con ese nombre en esa carpeta.', 'error'); return; }
-    await window.falcon.fs.renombrar(est.proyecto.abs(rel), est.proyecto.abs(destino));
-    // Actualiza referencias en escenas.
-    for (const f of est.archivos.filter(x => /\.(fscn|mat|malla)$/.test(x.rel))) {
-      const d = documento(f.rel);
-      if (d) { const t = JSON.stringify(d.datos); if (t.includes(JSON.stringify(rel))) { d.datos = JSON.parse(t.split(JSON.stringify(rel)).join(JSON.stringify(destino))); d.marcarSucio(); } continue; }
-      const t = await est.proyecto.leer(f.rel).catch(() => null);
-      if (t && t.includes(JSON.stringify(rel))) await est.proyecto.escribir(f.rel, t.split(JSON.stringify(rel)).join(JSON.stringify(destino)));
+    if (await moverRecurso(rel, destino)) {
+      seleccionado = destino;
+      st.carpeta = carpeta;
+      pintarTodo();
     }
-    if (est.proyecto.importacion[rel]) { est.proyecto.importacion[destino] = est.proyecto.importacion[rel]; delete est.proyecto.importacion[rel]; await est.proyecto.guardarImportacion(); }
-    log(`Movido: ${rel} → ${destino}`);
-    seleccionado = destino;
-    await refrescarArchivos();
   }
 
   function pintarFiltros() {
@@ -104,11 +95,25 @@ export async function crearDisposicionRecursos(contenedor) {
   const panelCentro = el(`<section class="panel visor"><div class="migas-recursos">
     <button class="btn-icono" data-a="atras" data-ayuda="Carpeta superior">${icono('flechaIzquierda', '', 16)}</button><div class="ruta"></div>
     <div class="buscador">${icono('buscar', '', 15)}<input class="campo" placeholder="Buscar recursos" value="${esc(st.busqueda)}"></div>
+    <select class="campo" style="width:auto" aria-label="Alcance de búsqueda" data-alcance><option>Proyecto</option><option>Esta carpeta y subcarpetas</option></select>
     <div class="herramientas-visor"><button data-v="cuadricula" data-ayuda="Cuadrícula">${icono('plantillas', '', 15)}</button><button data-v="lista" data-ayuda="Lista">${icono('lista', '', 15)}</button></div>
+    <button class="btn peq" data-revertir hidden>Revertir traslado</button>
     <button class="btn principal peq" data-a="importar" style="height:34px">${icono('subir', '', 15)}Importar</button></div>
     <div class="desplazable zona-recursos" style="display:flex;flex-direction:column"><div class="rejilla"></div>
     <div class="zona-soltar"><span class="caja">${icono('subir', '', 20)}</span><div><b>Arrastra archivos aquí para importarlos</b><span>Imágenes, modelos 3D, sonidos, música y fuentes. Falcon los prepara automáticamente.</span></div></div></div></section>`);
   centro.append(panelCentro);
+  const revertir = $('[data-revertir]', panelCentro);
+  revertir.onclick = async () => {
+    const { de, a } = est.ultimoTraslado;
+    if (await moverRecurso(a, de)) {
+      seleccionado = de;
+      st.carpeta = carpetaDe(de);
+      pintarTodo();
+    }
+  };
+  const alcance = $('[data-alcance]', panelCentro);
+  alcance.selectedIndex = st.local ? 1 : 0;
+  alcance.onchange = () => { st.local = !!alcance.selectedIndex; pintarRejilla(); };
   $('[data-a=atras]', panelCentro).onclick = () => { if (st.carpeta) { st.carpeta = carpetaDe(st.carpeta); pintarTodo(); } };
   $('[data-a=importar]', panelCentro).onclick = () => dialogoImportar(st.carpeta || undefined);
   $('.buscador input', panelCentro).oninput = (e) => { st.busqueda = e.target.value; pintarRejilla(); };
@@ -141,7 +146,7 @@ export async function crearDisposicionRecursos(contenedor) {
     return est.archivos.filter(a => {
       if (a.carpeta) return false;
       if (a.rel === 'proyecto.falcon' || a.rel === 'proyecto.talon') return false;
-      if (q) return a.rel.toLowerCase().includes(q) && (st.filtro === 'todo' || tipoRecurso(a.rel) === st.filtro || (st.filtro === 'modelo' && tipoRecurso(a.rel) === 'malla'));
+      if (q) return recursos.buscar(a.rel, st.carpeta, q, !!st.local) && (st.filtro === 'todo' || tipoRecurso(a.rel) === st.filtro || (st.filtro === 'modelo' && tipoRecurso(a.rel) === 'malla'));
       if (st.filtro !== 'todo') return (tipoRecurso(a.rel) === st.filtro || (st.filtro === 'modelo' && tipoRecurso(a.rel) === 'malla')) && (a.rel.startsWith(st.carpeta ? st.carpeta + '/' : '') );
       return carpetaDe(a.rel) === st.carpeta;
     }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
@@ -188,6 +193,9 @@ export async function crearDisposicionRecursos(contenedor) {
   }
 
   function pintarRejilla() {
+    revertir.style.display = est.ultimoTraslado ? '' : 'none';
+    revertir.hidden = !est.ultimoTraslado;
+    if (est.ultimoTraslado) revertir.title = est.ultimoTraslado.a + ' → ' + est.ultimoTraslado.de;
     const c = $('.rejilla', panelCentro);
     const lista = archivosVisibles();
     const carpetas = st.filtro === 'todo' && !st.busqueda ? est.archivos.filter(a => a.carpeta && carpetaDe(a.rel) === st.carpeta) : [];
@@ -205,6 +213,23 @@ export async function crearDisposicionRecursos(contenedor) {
       pintarMiniSprites(c);
     }
     if (!lista.length && !carpetas.length) c.innerHTML = `<div class="vacio-texto" style="grid-column:1/-1;padding:30px">${st.busqueda ? 'Nada coincide con la búsqueda.' : 'Esta carpeta está vacía.'}</div>`;
+    const items = $$('[data-carpeta], [data-rel]', c);
+    items.forEach((x, i) => {
+      x.tabIndex = 0;
+      x.setAttribute('role', 'button');
+      x.onkeydown = e => {
+        if (e.key === 'Enter') x.ondblclick();
+        else if (e.key === ' ') x.click();
+        else if (e.key === 'F2' && x.dataset.rel) renombrarArchivo(x.dataset.rel);
+        else if (e.key === 'F10' && e.shiftKey && x.dataset.rel) {
+          const r = x.getBoundingClientRect();
+          menuRecurso(r.left, r.bottom, x.dataset.rel);
+        } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') items[i + (e.key === 'ArrowRight' ? 1 : -1)]?.focus();
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      };
+    });
     $$('[data-carpeta]', c).forEach(x => x.ondblclick = x.onclick = () => { st.carpeta = x.dataset.carpeta; st.abiertas.add(x.dataset.carpeta); pintarTodo(); });
     $$('[data-rel]', c).forEach(x => {
       x.onclick = () => { seleccionado = x.dataset.rel; $$('[data-rel]', c).forEach(y => y.classList.toggle('sel', y === x)); pintarDetalle(); };
@@ -275,7 +300,7 @@ export async function crearDisposicionRecursos(contenedor) {
     inicial: importaciones.length ? 'importacion' : 'salida',
     extra: {
       importacion: {
-        titulo: 'Importación',
+        titulo: 'Historial',
         pintar: (c) => {
           const caja = el('<div class="desplazable" style="padding-top:4px"></div>');
           c.append(caja);
@@ -291,9 +316,9 @@ export async function crearDisposicionRecursos(contenedor) {
         pintar: (c) => {
           const caja = el('<div class="desplazable registro"><div class="linea"><span class="txt" style="color:var(--texto-3)">Buscando…</span></div></div>');
           c.append(caja);
-          referenciasRotas().then(lista => {
-            caja.innerHTML = lista.length ? lista.map(r => `<div class="linea error enlace" data-e="${esc(r.escena)}"><span class="hora">${esc(r.escena)}</span><span class="txt">${esc(r.nodo)} usa «${esc(r.ruta)}», que no existe</span></div>`).join('') : '<div class="linea ok"><span class="txt">No hay referencias rotas: todos los archivos que usan las escenas existen.</span></div>';
-            $$('[data-e]', caja).forEach(x => x.onclick = () => abrirDocumento(x.dataset.e));
+          inspeccionar(est.proyecto, est.archivos, est.docs).then(lista => {
+            caja.innerHTML = lista.length ? lista.map(r => `<div class="linea error enlace" data-e="${esc(r.escena)}"><span class="hora">${esc(r.escena)}</span><span class="txt">${r.error ? esc(r.error) : esc(r.nodo) + ' usa «' + esc(r.ruta) + '», que no existe'}</span></div>`).join('') : '<div class="linea ok"><span class="txt">Sin errores en las referencias revisadas.</span></div>';
+            $$('[data-e]', caja).forEach(x => x.onclick = () => { if (x.dataset.e === est.proyecto.rel(est.proyecto.archivo)) avisar('Revisa la escena inicial en los ajustes del proyecto.', 'aviso'); else abrirDocumento(x.dataset.e).catch(e => avisar(e.message, 'error')); });
           });
         },
       },
@@ -305,25 +330,9 @@ export async function crearDisposicionRecursos(contenedor) {
     if (e) Object.assign(e, i); else importaciones.push({ ...i });
   });
 
-  async function referenciasRotas() {
-    const existentes = new Set(est.archivos.map(a => a.rel));
-    const r = [];
-    for (const a of est.archivos.filter(x => x.rel.endsWith('.fscn'))) {
-      const d = documento(a.rel);
-      let e;
-      try { e = d ? d.datos : normalizarEscena(await est.proyecto.leer(a.rel)); } catch { continue; }
-      recorrer(e.raiz, (n) => {
-        for (const ruta of [n.script, n.blueprint, n.props.imagen, n.props.sonido, n.props.material, n.props.fuente, n.props.escena, /\.(glb|gltf|malla)$/i.test(n.props.malla || '') ? n.props.malla : null]) {
-          if (ruta && !existentes.has(ruta)) r.push({ escena: a.rel, nodo: n.nombre, ruta });
-        }
-      });
-    }
-    return r;
-  }
-
   // ---------- Derecha ----------
   let pestanaDer = 'recurso';
-  const panelDer = el(`<section class="panel" style="flex:1"><div class="pestanas"><button data-p="recurso" class="activo">Recurso</button><button data-p="archivo">Importación</button></div><div class="desplazable cont-rec"></div></section>`);
+  const panelDer = el(`<section class="panel" style="flex:1"><div class="pestanas"><button data-p="recurso" class="activo">Recurso</button><button data-p="archivo">Archivo de origen</button></div><div class="desplazable cont-rec"></div></section>`);
   der.append(panelDer);
   $$('.pestanas button', panelDer).forEach(b => b.onclick = () => { pestanaDer = b.dataset.p; $$('.pestanas button', panelDer).forEach(x => x.classList.toggle('activo', x === b)); pintarDetalle(); });
   let audioPrev = null;
@@ -362,7 +371,7 @@ export async function crearDisposicionRecursos(contenedor) {
     if (oir) oir.onclick = () => { if (audioPrev) audioPrev.pause(); audioPrev = new Audio(est.proyecto.url(a.rel)); audioPrev.play(); };
     // Datos que se cargan aparte.
     const dims = $('.dims span:last-child', c);
-    if (t === 'imagen') { const img = new Image(); img.onload = () => { dims.textContent = `${img.width} × ${img.height} px${aj.columnas * aj.filas > 1 ? ` · cuadro ${Math.round(img.width / aj.columnas)} × ${Math.round(img.height / aj.filas)}` : ''}`; }; img.src = est.proyecto.url(a.rel); }
+    if (t === 'imagen') { const img = new Image(); img.onload = () => { dims.textContent = `${img.width} × ${img.height} px · ${formatoTamano(recursos.memoria(img.width, img.height, false))} RGBA8${aj.columnas * aj.filas > 1 ? ` · cuadro ${Math.round(img.width / aj.columnas)} × ${Math.round(img.height / aj.filas)}` : ''}`; }; img.src = est.proyecto.url(a.rel); }
     else if (t === 'sonido') { const au = new Audio(); au.onloadedmetadata = () => { dims.textContent = au.duration.toFixed(2).replace('.', ',') + ' s'; }; au.src = est.proyecto.url(a.rel); }
     else dims.textContent = formatoTamano(a.tamano);
     escenasQueUsan(a.rel).then(lista => {

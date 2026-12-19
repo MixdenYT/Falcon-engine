@@ -21,6 +21,14 @@ async function probar() {
     throw Error('No apareció ' + selector + ' ' + document.body.innerText.slice(-220));
   };
   await esperar('.visor-2d canvas');
+  document.querySelector('.inferior [data-p="aguila"]').click();
+  await esperar('.consola-entrada input');
+  const entrada = document.querySelector('.consola-entrada input');
+  entrada.value = '6 * 7';
+  entrada.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  await esperar('.consola-entrada input:enabled');
+  const respuesta = document.querySelector('.inferior .registro').innerText;
+  verificar(respuesta.includes('42'), respuesta);
   const { est, abrirDocumento } = window.__falconEditor;
   const { anadirNodo, moverNodo, duplicarNodos, eliminarNodos } = await import('falcon://app/src/editor/operaciones.js');
   const atajo = code => document.body.dispatchEvent(new KeyboardEvent('keydown', { code, ctrlKey: true, bubbles: true }));
@@ -62,6 +70,19 @@ async function probar() {
   await abrirDocumento('prueba.rau');
   await esperar('.entrada-dic.receta');
   verificar(est.modo === 'aguila', 'editor de scripts');
+  document.querySelector('[data-modo="recursos"]').click();
+  await esperar('[data-alcance]');
+  verificar(document.querySelector('.rejilla [data-rel]').tabIndex === 0, 'teclado de recursos');
+  const { moverRecurso } = await import('falcon://app/src/editor/acciones.js');
+  const traslado = moverRecurso('2D.fscn', 'Nivel.fscn');
+  await esperar('.dialogo .acciones .principal');
+  document.querySelector('.dialogo .acciones .principal').click();
+  verificar(await traslado && est.proyecto.datos.escena_principal === 'Nivel.fscn', 'traslado de la escena inicial');
+  document.querySelector('[data-revertir]').click();
+  await esperar('.dialogo .acciones .principal');
+  document.querySelector('.dialogo .acciones .principal').click();
+  await esperar('.rejilla [data-rel="2D.fscn"]');
+  verificar(est.proyecto.datos.escena_principal === '2D.fscn', 'revertir traslado');
   return 'editor-rau-ok';
 }
 
@@ -87,7 +108,7 @@ try {
     const escena = JSON.parse(readFileSync(join(tmp, dim + '.fscn'), 'utf8'));
     assert.equal(escena.raiz.hijos[0].hijos[0].nombre, 'Torre2');
   }
-  console.log('Editor en Electron: escenas 2D y 3D, árbol, historial, guardado, paleta, grafos y scripts correctos.');
+  console.log('Editor en Electron: escenas 2D y 3D, árbol, historial, guardado, paleta, grafos, scripts, consola Rau y traslado reversible correctos.');
 } finally {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
 }

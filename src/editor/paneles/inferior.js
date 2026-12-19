@@ -1,3 +1,4 @@
+import { visor } from '../editor-rau.js';
 // Panel inferior: Salida, Depurador, consola de Águila, Animación y Audio.
 import { est, bus, documento, archivosDeTipo, registros } from '../estado.js';
 import { abrirArchivo } from '../acciones.js';
@@ -77,7 +78,9 @@ export function crearInferior(contenedor, op = {}) {
         </select></label>
         <output data-k="margen">Esperando el primer segundo…</output>
         <button type="button" class="btn peq" disabled>Congelar métricas</button>
+        <button type="button" class="btn peq" data-base disabled>Fijar referencia</button>
       </div>
+      <div data-k="comparacion" class="rend-pie"></div>
       <div class="rend-grid">
         <div class="rend-metrica"><span>Ritmo del bucle</span><b data-k="fps">—</b></div>
         <div class="rend-metrica"><span>Llamadas de dibujo</span><b data-k="calls">—</b></div>
@@ -97,12 +100,28 @@ export function crearInferior(contenedor, op = {}) {
     const objetivo = panel.querySelector('select'), boton = panel.querySelector('button');
     const margen = panel.querySelector('output');
     let ultimo, mostrado, congelado = false, visual;
+    const fijarBase = panel.querySelector('[data-base]');
+    let referencia;
+    fijarBase.onclick = () => {
+      referencia = referencia ? null : { ...mostrado };
+      fijarBase.textContent = referencia ? 'Borrar referencia' : 'Fijar referencia';
+      comparar();
+    };
     function comparar() {
+      fijar('comparacion', '');
+      fijarBase.disabled = !referencia && !(mostrado?.fpsVisor > 0);
       const fps = mostrado?.fpsVisor;
       if (!(fps > 0) || !Number.isFinite(fps)) {
         margen.textContent = 'Esperando el primer segundo…';
         margen.removeAttribute('data-estado');
         return;
+      }
+      if (referencia) {
+        const delta = v => (v > 0 ? '+' : '') + numero(v);
+        fijar('comparacion', 'Frente a ' + numero(referencia.fpsVisor) + ' FPS · ' +
+          delta(visor.diferencia_ms(fps, referencia.fpsVisor)) + ' ms/cuadro · ' +
+          delta(mostrado.llamadasDibujo - referencia.llamadasDibujo) + ' dibujos · ' +
+          delta(mostrado.triangulos - referencia.triangulos) + ' triángulos');
       }
       const meta = Number(objetivo.value);
       const ms = visual ? visual.margenMs(fps, meta) : 1000 / meta - 1000 / fps;
@@ -171,7 +190,28 @@ export function crearInferior(contenedor, op = {}) {
     c.append(lista, entrada);
     const input = entrada.querySelector('input');
     const escribir = (t, tipo = '') => { lista.append(el(`<div class="linea ${tipo}"><span class="txt">${esc(t)}</span></div>`)); lista.scrollTop = lista.scrollHeight; };
-    escribir(est.juego.activo ? 'Conectado al juego: lo que escribas se ejecuta en el nodo observado.' : 'Consola: prueba cuentas y órdenes al momento. Con el juego en marcha, se ejecutan dentro del juego.', 'ok');
+    const lenguaje = el('<select class="campo" style="width:auto" aria-label="Lenguaje de consola"><option value="rau">Rau local</option><option value="aguila">Águila</option></select>');
+    entrada.prepend(lenguaje);
+    lenguaje.onchange = () => {
+      const local = lenguaje.value === 'rau';
+      input.placeholder = local ? '2 + 2  o  imprimir("hola")' : '2 + 2  o  mostrar("hola")';
+      escribir(local ? 'Rau · Cada orden se ejecuta por separado, sin acceso al proyecto.' :
+        est.juego.activo ? 'Águila · Conectado al nodo observado.' : 'Águila · Consola local.', 'ok');
+    };
+    lenguaje.onchange();
+    let worker, limite;
+    const terminar = () => {
+      clearTimeout(limite);
+      worker?.terminate();
+      worker = null;
+      input.disabled = lenguaje.disabled = false;
+    };
+    limpiezas.push(terminar);
+    const resolver = ({ texto, error }) => {
+      terminar();
+      escribir(error || texto || 'Listo', error ? 'error' : 'ok');
+      input.focus();
+    };
     let idx = historialConsola.length;
     let espera = new Map();
     limpiezas.push(bus.on('juego:resultado', (m) => {
@@ -187,6 +227,17 @@ export function crearInferior(contenedor, op = {}) {
       historialConsola.push(codigo); idx = historialConsola.length;
       input.value = '';
       escribir('› ' + codigo);
+      if (lenguaje.value === 'rau') {
+        try {
+          worker = new Worker(new URL('../consola-rau.js', import.meta.url), { type: 'module' });
+          input.disabled = lenguaje.disabled = true;
+          worker.onmessage = e => resolver(e.data);
+          worker.onerror = e => resolver({ error: e.message || 'No se pudo iniciar Rau.' });
+          limite = setTimeout(() => resolver({ error: 'Tiempo de ejecución agotado (5 s).' }), 5000);
+          worker.postMessage(codigo);
+        } catch (e) { resolver({ error: e.message }); }
+        return;
+      }
       if (est.juego.activo) {
         const id = Math.random().toString(36).slice(2);
         espera.set(id, true);

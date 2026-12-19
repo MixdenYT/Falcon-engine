@@ -102,6 +102,7 @@ export async function crearDisposicionAguila(contenedor) {
     pintarRuta(editor.lineaActual());
     pintarProblemas();
     pintarVariables();
+    return analisis;
   }
   const analizarLuego = debounce(analizar, 280);
 
@@ -170,7 +171,14 @@ export async function crearDisposicionAguila(contenedor) {
   $('[data-a=menos]', panelEd).onclick = () => tam(-1);
   $('[data-a=mas]', panelEd).onclick = () => tam(1);
   const gp = $('[data-a=guardar-probar]', panelEd);
-  if (gp) gp.onclick = async () => { await guardar(doc); editor.limpiarCambios(); if (analisis && analisis.errores.length) { avisar('Hay errores en el script: revísalos en Problemas.', 'error'); return; } await probar(); };
+  if (gp) gp.onclick = async () => {
+    const texto = editor.valor();
+    if (!await guardar(doc) || destruido || texto !== editor.valor()) return;
+    const actual = await analizar();
+    if (!actual || texto !== editor.valor() || doc.sucio) return;
+    if (actual.errores.length) { avisar('Revisa los errores del script en Problemas.', 'error'); return; }
+    await probar();
+  };
   const bBp = $('[data-a=bp]', panelEd);
   if (bBp) bBp.onclick = () => abrirDocumento(doc.rel.replace(/^generado\//, '').replace(/\.(rau|agl)$/, '.bp'));
 

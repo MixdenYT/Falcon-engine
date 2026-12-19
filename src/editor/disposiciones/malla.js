@@ -1,3 +1,4 @@
+import { vistaLod } from '../lod.js';
 import { visor } from '../editor-rau.js';
 // Editor de mallas (.malla): forma, materiales por ranura, LOD, colisión y física.
 import * as THREE from 'three';
@@ -25,7 +26,7 @@ export async function crearDisposicionMalla(contenedor) {
       const r = el('<button class="btn secundario peq">Reimportar</button>');
       r.onclick = () => { escena3.invalidarModelo(m().fuente); construir(); log(`Reimportado: ${m().fuente || 'forma básica'}`, 'ok'); };
       const g = el('<button class="btn principal peq">Guardar</button>');
-      g.onclick = async () => { await guardar(doc); bus.emit('malla:guardada', doc.rel); avisar('Malla guardada'); };
+      g.onclick = async () => { if (!await guardar(doc)) return; bus.emit('malla:guardada', doc.rel); avisar('Malla guardada'); };
       d.append(r, g);
     },
   });
@@ -35,7 +36,7 @@ export async function crearDisposicionMalla(contenedor) {
   // ---------- Izquierda ----------
   const panelBasicas = el(`<section class="panel" style="flex:none"><div class="cab-panel"><h3>Crear malla básica</h3></div><div class="basicas-malla">${PRIMITIVAS.map(p => `<button class="basica" data-p="${p}">${icono(NOMBRES_PRIM[p][1], '', 20)}${NOMBRES_PRIM[p][0]}</button>`).join('')}</div></section>`);
   const panelRanuras = el(`<section class="panel" style="flex:none"><div class="cab-panel"><h3>Materiales de la malla</h3><button class="btn-mas" data-ayuda="Añadir ranura">${icono('mas', '', 15)}</button></div><div class="ranuras"></div><p style="margin:0 12px 12px;font-size:12px;color:var(--texto-2);line-height:1.5">Arrastra un material desde Recursos encima de la ranura o de la propia malla.</p></section>`);
-  const panelLod = el(`<section class="panel" style="flex:1"><div class="cab-panel"><h3>Nivel de detalle</h3><span class="mono">LOD</span></div><div class="lods"></div></section>`);
+  const panelLod = el(`<section class="panel" style="flex:1"><div class="cab-panel"><h3>Vista previa de detalle</h3><span class="mono">LOD</span></div><div class="lods"></div></section>`);
   izq.append(panelBasicas, panelRanuras, panelLod);
   $$('[data-p]', panelBasicas).forEach(b => b.onclick = () => doc.cambiar(() => { m().primitiva = b.dataset.p; m().fuente = null; }));
   $('.btn-mas', panelRanuras).onclick = () => doc.cambiar(() => { m().ranuras.push({ nombre: 'ranura' + (m().ranuras.length + 1), material: '' }); });
@@ -68,7 +69,7 @@ export async function crearDisposicionMalla(contenedor) {
   const TEXTO_LOD = ['Máximo detalle · de cerca', 'Medio · a media distancia', 'Bajo · de lejos'];
   function pintarLod() {
     const c = $('.lods', panelLod);
-    const lods = m().lod && m().lod.length ? m().lod : [{ nivel: 0, distancia: 0 }];
+    const lods = m().lod && m().lod.length ? [...m().lod] : [{ nivel: 0, distancia: 0 }];
     while (lods.length < 3) lods.push({ nivel: lods.length, distancia: lods.length * 20 });
     c.innerHTML = lods.slice(0, 3).map((l, i) => `<div class="lod ${i === lodSel ? 'sel' : ''}" data-i="${i}"><b>LOD ${i}</b><span>${TEXTO_LOD[i]}</span>${i ? `<span class="mono" style="margin-left:auto;font-size:12px">${esc(l.distancia)} m</span>` : ''}</div>`).join('');
     $$('.lod', c).forEach(x => x.onclick = () => { lodSel = Number(x.dataset.i); pintarLod(); construir(); });
@@ -107,7 +108,16 @@ export async function crearDisposicionMalla(contenedor) {
   let orbita = { yaw: 0.75, pitch: 0.42, dist: 3 };
   let centroObj = new THREE.Vector3(0, 0.5, 0);
 
+  let revision = 0;
+  const reducidas = new Set();
+  function liberarLod() {
+    for (const g of reducidas) g.dispose();
+    reducidas.clear();
+  }
+
   async function construir() {
+    const version = ++revision;
+    liberarLod();
     if (objeto) scene.remove(objeto);
     ayudantes.clear();
     const nodoFalso = { id: 'previa', nombre: 'previa', tipo: 'Malla3D', props: { malla: '__x', material: '', color: '#8A8F8C', rugosidad: 0.7, metalico: 0, sombras: m().sombras !== false, escala: [1, 1, 1] }, hijos: [] };
@@ -119,8 +129,16 @@ export async function crearDisposicionMalla(contenedor) {
       obj.scale.multiplyScalar(m().escala || 1);
     }
     if (!obj) obj = new THREE.Mesh(geometriaPrimitiva('cubo'), new THREE.MeshStandardMaterial({ color: 0xff00ff, wireframe: true }));
-    // Simplificación aproximada para los LOD 1 y 2 (solo en la vista previa).
-    if (lodSel > 0) obj.traverse(o => { if (o.isMesh && o.geometry && o.geometry.index) { const g = o.geometry.clone(); const idx = g.index.array; const paso = lodSel === 1 ? 2 : 4; const nuevo = []; for (let i = 0; i < idx.length; i += 3 * paso) nuevo.push(idx[i], idx[i + 1], idx[i + 2]); g.setIndex(nuevo); o.geometry = g; } });
+    if (version !== revision) return;
+    if (lodSel > 0) {
+      const partes = [];
+      obj.traverse(o => { if (o.isMesh && !o.isSkinnedMesh && o.geometry) partes.push(o); });
+      for (const o of partes) {
+        const g = await vistaLod(o.geometry, lodSel);
+        if (version !== revision) { if (g !== o.geometry) g.dispose(); return; }
+        if (g !== o.geometry) { reducidas.add(g); o.geometry = g; }
+      }
+    }
     obj.traverse(o => { if (o.isMesh) { o.castShadow = m().sombras !== false; o.receiveShadow = true; } });
     objeto = obj;
     scene.add(obj);
@@ -270,7 +288,7 @@ export async function crearDisposicionMalla(contenedor) {
   }
 
   async function colocar() {
-    await guardar(doc);
+    if (!await guardar(doc)) return;
     let esc3 = est.docs.find(x => x.tipo === 'escena' && x.dim === '3D' && x.rel === est.ultimoDocDe.escena3D) || est.docs.find(x => x.tipo === 'escena' && x.dim === '3D');
     if (!esc3) { avisar('Abre una escena 3D para colocar la malla.', 'aviso'); return; }
     const d = m();
@@ -290,6 +308,7 @@ export async function crearDisposicionMalla(contenedor) {
   return {
     destruir: () => {
       quitar.forEach(f => f()); partes.forEach(p => p.destruir && p.destruir());
+      revision++; liberarLod();
       ro.disconnect(); renderer.dispose();
       window.removeEventListener('mousemove', mover); window.removeEventListener('mouseup', soltar);
     },

@@ -430,7 +430,7 @@ export async function crearVisor3D(contenedor, op = {}) {
   // ---------- Vista previa de la cámara del juego ----------
   function pintarPrevia() {
     let caja2 = raiz.querySelector('.vista-camara');
-    if (!previa) { if (caja2) caja2.remove(); return; }
+    if (!previa) { caja2?.remove(); renderPrevia?.dispose(); renderPrevia = null; return; }
     if (!caja2) {
       caja2 = el('<div class="vista-camara"><canvas></canvas><span class="etq">Cámara del juego</span></div>');
       $('.lienzo-visor', raiz).append(caja2);
@@ -440,14 +440,23 @@ export async function crearVisor3D(contenedor, op = {}) {
       renderPrevia.outputColorSpace = THREE.SRGBColorSpace;
     }
     const act = escena.camaraActiva();
-    if (!act) return;
     const cv = caja2.querySelector('canvas');
-    renderPrevia.setSize(cv.clientWidth, cv.clientHeight, false);
-    act.camara.aspect = cv.clientWidth / Math.max(1, cv.clientHeight);
-    act.camara.updateProjectionMatrix();
-    ayudantes.visible = false; gizmo.visible = false;
-    renderPrevia.render(escena.scene, act.camara);
-    ayudantes.visible = true; gizmo.visible = true;
+    caja2.querySelector('.etq').textContent = act ? act.nodo.nombre || 'Cámara del juego' : 'Activa una Cámara 3D para ver la escena';
+    cv.style.visibility = act ? 'visible' : 'hidden';
+    if (!act) return;
+    const { aspect } = act.camara;
+    const visibles = [ayudantes.visible, gizmo.visible];
+    try {
+      renderPrevia.setSize(cv.clientWidth, cv.clientHeight, false);
+      act.camara.aspect = cv.clientWidth / Math.max(1, cv.clientHeight);
+      act.camara.updateProjectionMatrix();
+      ayudantes.visible = false; gizmo.visible = false;
+      renderPrevia.render(escena.scene, act.camara);
+    } finally {
+      [ayudantes.visible, gizmo.visible] = visibles;
+      act.camara.aspect = aspect;
+      act.camara.updateProjectionMatrix();
+    }
   }
 
   // ---------- Barra ----------

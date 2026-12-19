@@ -30,7 +30,7 @@ export async function crearDisposicionMaterial(contenedor) {
       const des = el('<button class="btn secundario peq">Deshacer</button>');
       des.onclick = () => doc.deshacer();
       const g = el('<button class="btn principal peq">Guardar y aplicar</button>');
-      g.onclick = async () => { await guardar(doc); bus.emit('material:guardado', doc.rel); avisar('Material guardado y aplicado'); };
+      g.onclick = async () => { if (!await guardar(doc)) return; bus.emit('material:guardado', doc.rel); avisar('Material guardado y aplicado'); };
       d.append(des, g);
     },
   });

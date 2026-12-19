@@ -1,3 +1,4 @@
+import { trasladarRecurso, recursos } from './referencias.js';
 import { documentos } from './editor-rau.js';
 // Acciones del editor compartidas por todas las disposiciones.
 import { complementosDe, NIVELES_GRAFICOS, AJUSTES_GRAFICOS, nivelesDe, limpiarNiveles, escaladoDe } from '../motor/rtx.js';
@@ -16,9 +17,9 @@ const falcon = window.falcon;
 
 // ---------- Guardado ----------
 export async function guardar(doc = est.activo) {
-  if (!doc) return;
+  if (!doc || est.trasladando) return false;
   try {
-    if (!await doc.guardar()) return;
+    if (!await doc.guardar()) return false;
     if (doc.tipo === 'escena') { log(`Escena guardada: ${doc.rel}`); bus.emit('escena:guardada', doc); }
     else if (doc.tipo === 'blueprint') {
       const r = doc.ultimaCompilacion;
@@ -26,10 +27,12 @@ export async function guardar(doc = est.activo) {
       else log(`${doc.nombre} compilado a Rau sin errores`, 'ok');
       for (const a of r.avisos.slice(0, 3)) log(`Aviso: ${a.mensaje}`, 'aviso');
     } else log(`Guardado: ${doc.rel}`);
-    if (est.juego.activo && (doc.tipo === 'script' || doc.tipo === 'blueprint')) {
+    const valido = !doc.sucio && (doc.tipo !== 'blueprint' || !doc.ultimaCompilacion.errores.length);
+    if (valido && est.juego.activo && (doc.tipo === 'script' || doc.tipo === 'blueprint')) {
       falcon.juego.enviar({ tipo: 'script', archivo: doc.rel, texto: doc.tipo === 'script' ? doc.datos : JSON.stringify(doc.datos) });
     }
     await refrescarArchivos();
+    return valido && !doc.sucio;
   } catch (e) {
     log(`No se pudo guardar ${doc.rel}: ${e.message}`, 'error');
     avisar('No se pudo guardar: ' + e.message, 'error');
@@ -37,8 +40,47 @@ export async function guardar(doc = est.activo) {
 }
 
 export async function guardarTodo() {
+  if (est.trasladando) return false;
   for (const d of est.docs) if (d.sucio) await guardar(d);
   await est.proyecto.guardar();
+  return !haySinGuardar();
+}
+
+export async function comprobarScripts(silencioso = false) {
+  const { analizarCodigo } = await import('../aguila/index.js');
+  let total = 0;
+  for (const a of est.archivos.filter(x => !x.carpeta && recursos.del_proyecto(x.rel) && x.rel.endsWith('.agl'))) {
+    const d = documento(a.rel);
+    const texto = d ? d.datos : await est.proyecto.leer(a.rel);
+    const r = analizarCodigo(texto, { archivo: a.rel });
+    for (const e of [...r.errores, ...r.avisos.filter(x => x.tipo === 'error')]) { total++; log(`${a.rel} · línea ${e.linea}: ${e.mensajeCorto}`, 'error', { archivo: a.rel, linea: e.linea }); }
+  }
+  // Los de Rau se compilan todos juntos.
+  const raus = est.archivos.filter(x => !x.carpeta && recursos.del_proyecto(x.rel) && /\.(rau|ara)$/i.test(x.rel) && !x.rel.startsWith('generado/'));
+  if (raus.length) {
+    const { comprobarRau } = await import('../rau/puente.js');
+    const textos = new Map();
+    for (const a of raus) { const d = documento(a.rel); textos.set(a.rel, d ? d.datos : await est.proyecto.leer(a.rel)); }
+    for (const e of await comprobarRau(textos)) { total++; log(`${e.archivo} · línea ${e.linea}: ${e.mensaje}`, 'error', { archivo: e.archivo, linea: e.linea }); }
+  }
+  if (!silencioso || total) log(total ? `${total} problema(s) en los scripts` : 'Todos los scripts están bien escritos', total ? 'aviso' : 'ok');
+  return total === 0;
+}
+
+async function listoParaEjecutar() {
+  if (!await guardarTodo()) return false;
+  try {
+    for (const a of est.archivos) {
+      if (a.carpeta || !recursos.del_proyecto(a.rel) || !a.rel.endsWith('.bp')) continue;
+      const bp = documento(a.rel)?.datos ?? await est.proyecto.leerJSON(a.rel);
+      const error = compilarBlueprint(bp, a.rel).errores[0];
+      if (error) { avisar(a.rel + ' · ' + error.mensaje, 'error'); return false; }
+    }
+    if (!await comprobarScripts(true)) {
+      avisar('Corrige los errores de los scripts en Salida antes de continuar.', 'error');
+      return false;
+    }
+  } catch (e) { avisar(e.message, 'error'); return false; }
   return !haySinGuardar();
 }
 
@@ -46,7 +88,7 @@ export function haySinGuardar() { return est.docs.some(d => d.sucio); }
 
 // ---------- Probar ----------
 export async function probar(escena, { rtx = false } = {}) {
-  if (!await guardarTodo()) return;
+  if (!await listoParaEjecutar()) return;
   const p = est.proyecto;
   let rel = escena || p.datos.escena_principal;
   if (!rel) {
@@ -74,7 +116,7 @@ export function puedeProbarNativo() {
 /** Compila el juego entero (también sus scripts y Blueprints) a un .exe con Rau y lo abre. Tarda unos segundos. */
 export async function probarNativo() {
   if (!puedeProbarNativo()) { avisar('El juego 100 % Rau, de momento, es para juegos 3D en Windows x64.', 'aviso'); return; }
-  if (!await guardarTodo()) return;
+  if (!await listoParaEjecutar()) return;
   const d = est.activo && est.activo.tipo === 'escena' ? est.activo : null;
   const escena = d && d.datos?.tipo === '3D' ? d.rel : est.proyecto.datos.escena_principal;
   avisar('Compilando tu juego a código máquina con Rau…');
@@ -252,30 +294,30 @@ export async function renombrarArchivo(rel) {
   const nuevo = await pedirTexto({ titulo: 'Renombrar', etiqueta: 'Nuevo nombre', valor: viejo.replace(ext, ''), aceptar: 'Renombrar', validar: validarNombre });
   if (!nuevo) return;
   const destino = (carpetaDe(rel) ? carpetaDe(rel) + '/' : '') + nuevo + (nuevo.endsWith(ext) ? '' : ext);
-  if (est.archivos.some(a => a.rel === destino)) { avisar('Ya existe un archivo con ese nombre.', 'error'); return; }
-  await falcon.fs.renombrar(est.proyecto.abs(rel), est.proyecto.abs(destino));
-  const d = documento(rel);
-  if (d) { d.rel = destino; bus.emit('docs:lista'); }
-  await actualizarReferencias(rel, destino);
-  await refrescarArchivos();
-  log(`Renombrado: ${rel} → ${destino}`);
+  return moverRecurso(rel, destino);
 }
 
-// Cambia las referencias a un archivo en escenas y ajustes de importación.
-async function actualizarReferencias(de, a) {
-  const p = est.proyecto;
-  for (const f of est.archivos.filter(x => /\.(fscn|mat|malla)$/.test(x.rel))) {
-    const d = documento(f.rel);
-    if (d) {
-      const t = JSON.stringify(d.datos);
-      if (t.includes(JSON.stringify(de))) { d.datos = JSON.parse(t.split(JSON.stringify(de)).join(JSON.stringify(a))); d.marcarSucio(); bus.emit('doc:cambio', { doc: d, op: {} }); }
-      continue;
-    }
-    const texto = await p.leer(f.rel).catch(() => null);
-    if (texto && texto.includes(JSON.stringify(de))) await p.escribir(f.rel, texto.split(JSON.stringify(de)).join(JSON.stringify(a)));
-  }
-  if (p.importacion[de]) { p.importacion[a] = p.importacion[de]; delete p.importacion[de]; await p.guardarImportacion(); }
-  if (p.datos.escena_principal === de) { p.datos.escena_principal = a; await p.guardar(); }
+export async function moverRecurso(de, a) {
+  if (est.trasladando || de === a) return false;
+  est.trasladando = true;
+  try {
+    const ok = await trasladarRecurso(est.proyecto, est.archivos, est.docs, de, a, falcon.fs, afectados =>
+      confirmar({ titulo: 'Mover recurso', mensaje: [de + ' → ' + a, 'Archivos con referencias que cambiarán (' + afectados.length + ')', ...afectados].join('\n'), aceptar: 'Mover' }));
+    if (!ok) return false;
+    const mover = ruta => ruta && recursos.trasladar(ruta, de, a) ? recursos.texto() : ruta;
+    for (const k in est.ultimoDocDe) est.ultimoDocDe[k] = mover(est.ultimoDocDe[k]);
+    if (est._recursos) est._recursos.carpeta = mover(est._recursos.carpeta);
+    bus.emit('docs:lista');
+    for (const doc of est.docs) bus.emit('doc:cambio', { doc, op: { traslado: true } });
+    est.ultimoTraslado = { de, a };
+    log('Movido ' + de + ' → ' + a);
+    await refrescarArchivos();
+    return true;
+  } catch (e) {
+    log(e.message, 'error');
+    avisar(e.message, 'error');
+    return false;
+  } finally { est.trasladando = false; }
 }
 
 export async function borrarArchivo(rel) {
@@ -615,7 +657,7 @@ export async function dialogoExportar() {
     botones: [{ texto: 'Cerrar', valor: null }, {
       texto: 'Exportar', tipo: 'principal', icono: 'exportar', accion: async (dlg) => {
         if (!elegidas.size) { avisar('Elige al menos una plataforma.', 'aviso'); return false; }
-        if (!await guardarTodo()) return false;
+        if (!await listoParaEjecutar()) return false;
         const prog = c.querySelector('.progreso-export');
         prog.classList.remove('oculto');
         $$('.acciones button', dlg).forEach(b => b.disabled = true);

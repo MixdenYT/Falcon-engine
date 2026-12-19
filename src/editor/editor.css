@@ -625,3 +625,45 @@ canvas.soltar-encima { box-shadow: none !important; outline: 2px solid var(--ver
 .fila-nivel { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 700; }
 .fila-nivel.apagada { color: var(--texto-3); }
 .fila-nivel small { font-weight: 500; }
+
+/* El zoom de Electron reduce el ancho disponible en píxeles CSS. */
+.laterales { display: none; }
+.barra-visor, .migas-recursos, .cab-material, .inferior .pestanas {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+:is(.barra-visor, .migas-recursos, .cab-material, .inferior .pestanas) > * { flex-shrink: 0; }
+.rejilla [role=button]:focus-visible, .modos button:focus-visible { outline: 2px solid var(--verde); outline-offset: -2px; }
+@media (max-width: 1330px) {
+  .barra-titulo { height: 84px; padding-bottom: 40px; }
+  .barra-titulo .centro { top: 43px; max-width: 100%; overflow-x: auto; }
+  .barra-titulo .modos { width: max-content; }
+  .barra-titulo .menus { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+  .barra-titulo .menus button { padding: 0 6px; }
+  .barra-titulo .zona-probar, .barra-titulo .controles-ventana { flex: none; }
+  .barra-titulo .nombre-proyecto { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
+@media (max-width: 1050px) {
+  .barra-titulo .centro { left: 6px; right: 176px; transform: none; }
+  .barra-titulo .modos button { padding-inline: 8px; }
+  .laterales { display: flex; position: absolute; right: 6px; top: 46px; gap: 4px; }
+  .laterales button { padding-inline: 7px; }
+  .laterales button[aria-expanded=true] { color: var(--verde); background: var(--panel-elevado); }
+  .cuerpo, .disp-material { position: relative; }
+  #app :is(.col-izq,.col-der) {
+    display: none;
+    position: absolute;
+    top: 0;
+    bottom: 6px;
+    z-index: 20;
+    background: var(--fondo);
+    box-shadow: 0 8px 26px #0009;
+    overflow-y: auto;
+  }
+  #app[data-lado=izq] .col-izq { display: flex; left: 6px; }
+  #app[data-lado=der] .col-der { display: flex; right: 6px; }
+}
+@media (max-height: 580px) {
+  .inferior:not(.plegado) { height: 26vh; min-height: 106px; }
+}
+.dialogo > .sub { white-space: pre-line; overflow-wrap: anywhere; max-height: 45vh; overflow-y: auto; }

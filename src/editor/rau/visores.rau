@@ -1,5 +1,6 @@
 # Coordenadas lógicas, independientes de la densidad de píxeles del lienzo.
 clase Visores extiende Editor:
+    salida = ""
     func mundo(pixel: decimal, centro: decimal, ancho: decimal, zoom: decimal) -> decimal:
         devolver centro + (pixel - ancho / 2.0) / zoom
 
@@ -87,3 +88,33 @@ clase Visores extiende Editor:
 
     func capsula(primitiva: texto, ancho: decimal, alto: decimal, fondo: decimal) -> booleano:
         devolver primitiva == "capsula" o alto > maximo(ancho, fondo) * 1.8
+
+    # Integración semiimplícita a 60 Hz, sin choques.
+    func salto_y(salto: decimal, gravedad: decimal, t: decimal) -> decimal:
+        devolver t * (gravedad * (t + 1.0 / 60.0) / 2.0 - salto)
+
+    func vuelo(salto: decimal, gravedad: decimal) -> decimal:
+        si salto <= 0.0 o gravedad <= 0.0:
+            devolver 0.0
+        devolver maximo(0.0, 2.0 * salto / gravedad - 1.0 / 60.0)
+
+    func pincel(x: entero, fila: entero, radio: entero, circular: booleano):
+        salida = ""
+        si radio < 0 o radio > 8:
+            devolver
+        para j en rango(-radio, radio + 1):
+            para i en rango(-radio, radio + 1):
+                si no circular o i * i + j * j <= radio * radio:
+                    salida += texto(x + i) + "," + texto(fila + j) + ";"
+
+    func indices_lod(cantidad: entero, nivel: entero) -> entero:
+        si nivel <= 0 o cantidad < 12:
+            devolver cantidad
+        si nivel == 1:
+            devolver maximo(12, (cantidad // 6) * 3)
+        devolver maximo(12, (cantidad // 12) * 3)
+
+    func diferencia_ms(actual: decimal, referencia: decimal) -> decimal:
+        si actual <= 0.0 o referencia <= 0.0:
+            devolver 0.0
+        devolver 1000.0 / actual - 1000.0 / referencia

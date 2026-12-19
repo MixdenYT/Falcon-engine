@@ -1,0 +1,50 @@
+# Referencias estructuradas del proyecto. Los textos visibles nunca se reemplazan por coincidencia.
+clase Recursos extiende Editor:
+    salida = ""
+    campos: lista[texto] = ["abiertas", "escena_principal", "escena", "script", "blueprint", "imagen", "sonido", "material", "fuente", "malla", "archivo", "textura", "base", "musica", "modelo", "normal", "relieve", "icono", "cielo"]
+    extensiones: lista[texto] = ["fscn", "bp", "mat", "malla", "rau", "agl", "ara", "png", "jpg", "jpeg", "webp", "bmp", "gif", "glb", "gltf", "mp3", "wav", "ogg", "ttf", "otf", "woff", "woff2", "hdr", "exr", "ico"]
+
+    func documento(ext: texto) -> booleano:
+        devolver ext == "fscn" o ext == "bp" o ext == "malla" o ext == "mat"
+
+    func referencia(campo: texto, ext: texto) -> booleano:
+        devolver (contiene(campos, campo) o campo == "valor" o campo == "exportados" o campo == "parametros" o campo == "valores" o campo == "materiales") y contiene(extensiones, ext)
+
+    func del_proyecto(ruta: texto) -> booleano:
+        raiz = minusculas(dividir(ruta, "/")[0])
+        devolver raiz != ".git" y raiz != ".falcon" y raiz != "exportado" y raiz != "exportaciones" y raiz != "capturas"
+
+    func ruta_valida(ruta: texto) -> booleano:
+        si no del_proyecto(ruta) o minusculas(ruta) == "generado" o empieza_con(minusculas(ruta), "generado/") o ruta == "" o posicion(ruta, ":") >= 0 o posicion(ruta, "\\") >= 0:
+            devolver falso
+        para tramo en dividir(ruta, "/"):
+            si tramo == "" o tramo == "." o tramo == ".." o minusculas(tramo) == ".falcon":
+                devolver falso
+        devolver verdadero
+
+    func trasladar(ruta: texto, origen: texto, destino: texto) -> booleano:
+        salida = ruta
+        si ruta == origen:
+            salida = destino
+            devolver verdadero
+        si empieza_con(ruta, origen + "/"):
+            salida = destino + subtexto(ruta, largo(origen), largo(ruta))
+            devolver verdadero
+        devolver falso
+
+    func buscar(ruta: texto, carpeta: texto, filtro: texto, local: booleano) -> booleano:
+        si local y carpeta != "" y no empieza_con(ruta, carpeta + "/"):
+            devolver falso
+        devolver posicion(minusculas(ruta), minusculas(filtro)) >= 0
+
+    func memoria(ancho: entero, alto: entero, mipmaps: booleano) -> entero:
+        w = ancho
+        h = alto
+        total = 0
+        mientras w > 0 y h > 0:
+            total += w * h * 4
+            si no mipmaps o (w == 1 y h == 1):
+                romper
+            w = maximo(1, w // 2)
+            h = maximo(1, h // 2)
+        devolver total

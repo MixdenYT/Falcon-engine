@@ -10,6 +10,18 @@ clase Historial extiende Editor:
     revision = 0
     salida = ""
 
+    func leer_version(i: entero):
+        si i < largo(pasado):
+            salida = pasado[i]
+        sino:
+            salida = futuro[i - largo(pasado)]
+
+    func sustituir_version(i: entero, valor: texto):
+        si i < largo(pasado):
+            pasado[i] = valor
+        sino:
+            futuro[i - largo(pasado)] = valor
+
     func anteriores() -> entero:
         devolver largo(pasado)
 

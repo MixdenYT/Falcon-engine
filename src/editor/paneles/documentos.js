@@ -1,10 +1,11 @@
 // Pestañas de documentos abiertos (nivel1 · menu · jugador.bp …).
 import { est, bus, activarDocumento, cerrarDocumento } from '../estado.js';
-import { documentos } from '../editor-rau.js';
+import { documentos, instanciaEditor } from '../editor-rau.js';
 import { guardar } from '../acciones.js';
 import { icono } from '../../ui/iconos.js';
 import { el, esc, confirmar, menu } from '../../ui/componentes.js';
 
+const espacios = instanciaEditor('Espacios');
 const ETQ_DOC = { material: 'Material', malla: 'Malla' };
 
 export function crearPestanas(contenedor, op = {}) {
@@ -22,6 +23,18 @@ export function crearPestanas(contenedor, op = {}) {
         <span class="cerrar-doc" aria-label="Cerrar">${icono('cerrar', '', 13)}</span></div>`);
       p.onclick = (e) => { if (e.target.closest('.cerrar-doc')) cerrar(d); else activarDocumento(d); };
       p.onkeydown = async e => {
+        if (e.altKey && !e.ctrlKey && !e.metaKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+          e.preventDefault();
+          e.stopPropagation();
+          const destino = espacios.mover(indice, est.docs.length, e.key === 'ArrowRight');
+          if (indice !== destino) {
+            est.docs.splice(indice, 1);
+            est.docs.splice(destino, 0, d);
+            bus.emit('docs:lista');
+            raiz.querySelectorAll('.doc')[destino].focus();
+          }
+          return;
+        }
         if (e.altKey || e.ctrlKey || e.metaKey) return;
         const siguiente = documentos.navegar(indice, est.docs.length, e.key);
         if (siguiente < 0 && !['Delete', 'Enter', ' '].includes(e.key)) return;

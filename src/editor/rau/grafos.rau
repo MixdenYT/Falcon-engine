@@ -63,3 +63,21 @@ clase Grafo extiende Editor:
     # Solo una entrada de datos y una salida de ejecución por pin.
     func conservar(entrada: texto, salida: texto, mismo_destino: booleano, mismo_origen: booleano) -> booleano:
         devolver no ((entrada != "exec" y mismo_destino) o (salida == "exec" y mismo_origen))
+
+    # Primero el tipo exacto, después una conversión numérica, luego los
+    # comodines y por último las conversiones de presentación o condición.
+    func prioridad(origen: texto, candidato: texto, mismo_nombre: booleano, permitido: booleano) -> entero:
+        si no permitido o candidato == "opcion" o origen == "opcion":
+            devolver -1
+        puntos = 0
+        si origen == candidato:
+            puntos = 6
+        sino si origen == "exec" o candidato == "exec":
+            devolver -1
+        sino si (origen == "decimal" o origen == "entero") y (candidato == "decimal" o candidato == "entero"):
+            puntos = 4
+        sino si candidato == "cualquiera" o origen == "cualquiera":
+            puntos = 2
+        si mismo_nombre:
+            puntos += 1
+        devolver puntos

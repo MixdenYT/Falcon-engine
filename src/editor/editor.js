@@ -1,6 +1,6 @@
 import { documentos, instanciaEditor } from './editor-rau.js';
 // Editor de Falcon Engine: barra superior, modos, disposiciones y atajos.
-import { est, bus, abrirDocumento, activarDocumento, documento, refrescarArchivos, log, cerrarDocumento } from './estado.js';
+import { est, bus, abrirDocumento, cargarDocumento, activarDocumento, documento, refrescarArchivos, log, cerrarDocumento } from './estado.js';
 import * as A from './acciones.js';
 import { cerrar as cerrarDoc } from './paneles/documentos.js';
 import { duplicarNodos, copiarNodos, pegarNodos, eliminarNodos } from './operaciones.js';
@@ -10,10 +10,9 @@ import { cargarCompiladorBlueprints, compilarBlueprint } from '../motor/blueprin
 import { icono, logo } from '../ui/iconos.js';
 import { abrirPaleta } from './paleta.js';
 import { activarSoltarGlobal } from './soltar.js';
-import { crearBarraEstado, hojaAtajos } from './ayuda-rapida.js';
-import { mostrarRecorrido } from './recorrido.js';
+import { crearBarraEstado, hojaAtajos, mostrarRecorrido } from './ayuda-rapida.js';
 import { aplicarAccesibilidad, atajosTamano, TAMANOS, NOMBRES_TAMANO } from '../ui/accesibilidad.js';
-import { el, esc, $, $$, menuBajo, controlesVentana, barraArrastrable, activarGlobos, confirmar, avisar, dialogo } from '../ui/componentes.js';
+import { el, esc, $, $$, menuBajo, controlesVentana, barraArrastrable, activarGlobos, confirmar, avisar, pedirTexto, dialogo } from '../ui/componentes.js';
 
 const falcon = window.falcon;
 // Las vistas del editor. La ayuda dice, en una frase, para qué sirve cada una (se ve al pasar el ratón).
@@ -62,6 +61,8 @@ async function iniciar() {
   // Documentos de la última sesión (un .ara de antes puede haber pasado a .rau).
   let sesion = null;
   try { sesion = JSON.parse(await est.proyecto.leer('.falcon/editor.json')); } catch {}
+  if (Array.isArray(sesion?.espacios)) est.espacios = sesion.espacios.filter(e =>
+    typeof e?.nombre === 'string' && Array.isArray(e.abiertas) && e.abiertas.every(r => typeof r === 'string'));
   const abiertas = (sesion && sesion.abiertas) || (est.proyecto.datos.editor && est.proyecto.datos.editor.abiertas) || [est.proyecto.datos.escena_principal].filter(Boolean);
   const existe = (rel) => est.archivos.some(a => a.rel === rel);
   const actual = (rel) => (rel && !existe(rel) && /\.ara$/i.test(rel) ? rel.replace(/\.ara$/i, '.rau') : rel);
@@ -93,12 +94,72 @@ function modoDeDoc(d) {
   return documentos.texto();
 }
 
+const sesionActual = () => ({ abiertas: est.docs.map(d => d.rel), activo: est.activo?.rel || null, modo: est.modo });
+let escritura = Promise.resolve();
+function persistirSesion() {
+  clearTimeout(guardarSesion.t);
+  const contenido = JSON.stringify({ ...sesionActual(), espacios: est.espacios }, null, 2);
+  escritura = escritura.catch(() => {}).then(() => est.proyecto.escribir('.falcon/editor.json', contenido));
+  return escritura;
+}
 function guardarSesion() {
   clearTimeout(guardarSesion.t);
-  guardarSesion.t = setTimeout(() => {
-    est.proyecto.escribir('.falcon/editor.json', JSON.stringify({ abiertas: est.docs.map(d => d.rel), activo: est.activo?.rel || null, modo: est.modo }, null, 2)).catch(() => {});
-  }, 400);
+  guardarSesion.t = setTimeout(() => persistirSesion().catch(e => log(e.message, 'error')), 400);
 }
+
+async function guardarEspacio() {
+  const nombre = await pedirTexto({ titulo: 'Guardar espacio de trabajo', etiqueta: 'Nombre del grupo de pestañas', aceptar: 'Guardar' });
+  if (!nombre) return;
+  const previo = est.espacios.find(e => e.nombre === nombre);
+  if (previo && !await confirmar({ titulo: 'Reemplazar espacio', mensaje: nombre, aceptar: 'Reemplazar' })) return;
+  const anteriores = est.espacios;
+  est.espacios = [...anteriores.filter(e => e !== previo), { nombre, ...sesionActual() }];
+  try {
+    await persistirSesion();
+    avisar('Espacio guardado · ' + nombre, 'ok');
+  } catch (e) { est.espacios = anteriores; avisar(e.message, 'error'); }
+}
+
+async function quitarEspacio() {
+  const selector = el('<select class="campo" aria-label="Espacio de trabajo"></select>');
+  est.espacios.forEach((g, i) => selector.add(new Option(g.nombre, String(i))));
+  const ok = await dialogo({
+    titulo: 'Eliminar espacio de trabajo', sub: 'Los archivos y las pestañas abiertas se conservarán.', contenido: selector,
+    botones: [{ texto: 'Cancelar', valor: false }, { texto: 'Eliminar', tipo: 'peligro', valor: true }],
+  });
+  if (!ok) return;
+  const anteriores = est.espacios;
+  est.espacios = anteriores.filter((_, i) => i !== selector.selectedIndex);
+  try { await persistirSesion(); }
+  catch (e) { est.espacios = anteriores; avisar(e.message, 'error'); }
+}
+
+async function abrirEspacio(grupo) {
+  const orden = instanciaEditor('Espacios');
+  orden.iniciar(grupo.activo || '');
+  const cargados = new Map(), faltan = [];
+  for (const rel of new Set(grupo.abiertas)) {
+    if (!est.archivos.some(a => !a.carpeta && a.rel === rel)) { faltan.push(rel); continue; }
+    try {
+      const d = documento(rel) || await cargarDocumento(rel);
+      if (!d) { faltan.push(rel); continue; }
+      cargados.set(rel, d);
+      orden.incluir(rel, true, false);
+    } catch { faltan.push(rel); }
+  }
+  if (faltan.length) { avisar('No se pudo restaurar el grupo · ' + faltan.join(', '), 'error'); return; }
+  for (const d of est.docs) {
+    orden.incluir(d.rel, false, d.sucio || !!d.escribiendo);
+    cargados.set(d.rel, d);
+  }
+  const docs = Array.from({ length: orden.cantidad() }, (_, i) => { orden.ruta(i); return cargados.get(orden.texto()); });
+  orden.seleccionar();
+  est.docs.splice(0, est.docs.length, ...docs);
+  bus.emit('docs:lista');
+  activarDocumento(documento(orden.texto()));
+  if (grupo.modo === 'recursos') await irAModo('recursos');
+}
+
 
 // ---------- Barra superior ----------
 function pintarBarra() {
@@ -359,6 +420,10 @@ function menus() {
       { texto: 'Copiar', atajo: 'Ctrl C', desactivado: !esEscena || !d.seleccion.length, accion: () => copiarNodos(d) },
       { texto: 'Pegar', atajo: 'Ctrl V', desactivado: !esEscena || !est.portapapeles, accion: () => pegarNodos(d) },
       { texto: 'Eliminar', atajo: 'Supr', desactivado: !esEscena || !d.seleccion.length, accion: () => eliminarNodos(d) },
+      '-',
+      { texto: 'Guardar espacio de trabajo…', desactivado: !est.docs.length, accion: guardarEspacio },
+      est.espacios.length ? { texto: 'Eliminar espacio de trabajo…', accion: quitarEspacio } : null,
+      ...est.espacios.map(e => ({ texto: 'Abrir espacio · ' + e.nombre, accion: () => abrirEspacio(e) })),
       '-',
       { texto: 'Modo Sencillo', marcado: est.modoEditor === 'sencillo', accion: () => cambiarModoEditor('sencillo') },
       { texto: 'Ajustes de Falcon engine…', icono: 'ajustes', accion: () => { avisar('Los ajustes generales están en el gestor de proyectos › Ajustes.', 'aviso'); } },

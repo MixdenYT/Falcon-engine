@@ -35,6 +35,7 @@ export const est = {
   vivos: new Map(),      // nombre de nodo → { valores }
   eventos: new Map(),    // eventos de lecciones → número de veces
   portapapeles: null,
+  espacios: [],
   ultimoDocDe: {},       // tipo → rel del último documento usado
 };
 
@@ -156,8 +157,9 @@ export async function abrirDocumento(rel, op = {}) {
     try { d = await cargarDocumento(rel); }
     catch (e) { bus.emit('log', { tipo: 'error', texto: `No se pudo abrir ${rel}: ${e.message}` }); return null; }
     if (!d) return null;
-    est.docs.push(d);
-    bus.emit('docs:lista');
+    const abierto = documento(rel);
+    if (abierto) d = abierto;
+    else { est.docs.push(d); bus.emit('docs:lista'); }
   }
   if (op.activar !== false) activarDocumento(d);
   return d;

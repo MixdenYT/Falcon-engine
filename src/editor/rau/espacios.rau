@@ -1,0 +1,35 @@
+# La restauración carga primero todos los documentos. Las ediciones pendientes
+# que no pertenecen al grupo quedan al final, en el orden en que estaban.
+clase Espacios extiende Editor:
+    orden: lista[texto] = []
+    vistos: diccionario[texto, booleano] = {}
+    activo = ""
+    salida = ""
+
+    func iniciar(preferido: texto):
+        orden = []
+        vistos = {}
+        activo = preferido
+
+    func incluir(ruta: texto, del_grupo: booleano, pendiente: booleano):
+        si ruta != "" y (del_grupo o pendiente) y no tiene(vistos, ruta):
+            agregar(orden, ruta)
+            vistos[ruta] = verdadero
+
+    func cantidad() -> entero:
+        devolver largo(orden)
+
+    func ruta(i: entero):
+        salida = orden[i]
+
+    func seleccionar():
+        salida = activo
+        si no tiene(vistos, activo):
+            salida = ""
+            si largo(orden) > 0:
+                salida = orden[0]
+
+    func mover(i: entero, cantidad_docs: entero, derecha: booleano) -> entero:
+        si derecha:
+            devolver minimo(i + 1, cantidad_docs - 1)
+        devolver maximo(0, i - 1)

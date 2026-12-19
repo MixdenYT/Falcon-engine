@@ -62,3 +62,18 @@ export function anadirReceta(textoScript, receta) {
   catalogo.insertar(textoScript, receta.codigo);
   return catalogo.texto();
 }
+
+const conexiones = instanciaEditor('Grafo');
+
+// La paleta y la conexión automática comparten el mismo criterio.
+export function pinPreferido(desde, definicion, compatibles) {
+  const salida = desde.lado === 's';
+  let mejor = null;
+  for (const pin of salida ? definicion.entradas : definicion.salidas) {
+    if (pin.conectable === false) continue;
+    const permitido = salida ? compatibles(desde.tipo, pin.t) : compatibles(pin.t, desde.tipo);
+    const puntos = conexiones.prioridad(desde.tipo, pin.t, desde.pin === pin.n, permitido);
+    if (puntos >= 0 && (!mejor || puntos > mejor.puntos)) mejor = { pin, puntos };
+  }
+  return mejor;
+}

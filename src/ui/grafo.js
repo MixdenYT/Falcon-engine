@@ -1,4 +1,4 @@
-import { instanciaEditor, visor } from '../editor/editor-rau.js';
+import { instanciaEditor, visor, pinPreferido } from '../editor/editor-rau.js';
 // Editor de grafos de nodos (Blueprints y materiales).
 import { el, esc, $, $$ } from './componentes.js';
 import { icono } from './iconos.js';
@@ -240,12 +240,12 @@ export function crearGrafo(contenedor, op) {
       } else if (op.alPaleta) {
         // Soltar en vacío: buscar un bloque que encaje.
         const [mx, my] = aMundo(e.clientX, e.clientY);
-        const nuevo = await op.alPaleta(e.clientX, e.clientY, { desde: { tipo: a.origen.tipo, lado: a.lado }, x: mx, y: my });
+        const desde = { tipo: a.origen.tipo, lado: a.lado, pin: a.pin };
+        const nuevo = await op.alPaleta(e.clientX, e.clientY, { desde, x: mx, y: my });
         if (nuevo) {
           pintar();
           const d = op.definicion(nuevo);
-          const lista = a.lado === 's' ? d.entradas : d.salidas;
-          const pinNuevo = lista.find(p => p.conectable !== false && (a.lado === 's' ? op.compatibles(a.origen.tipo, p.t) : op.compatibles(p.t, a.origen.tipo)));
+          const pinNuevo = pinPreferido(desde, d, op.compatibles)?.pin;
           if (pinNuevo) conectar(a.nodo, a.lado, a.pin, nuevo.id, a.lado === 's' ? 'e' : 's', pinNuevo.n);
         }
       }
@@ -322,8 +322,9 @@ export function crearGrafo(contenedor, op) {
     if (idA === idB || ladoA === ladoB) return;
     let [de, salida, a, entrada] = ladoA === 's' ? [idA, pinA, idB, pinB] : [idB, pinB, idA, pinA];
     const nDe = g().nodos.find(n => n.id === de), nA = g().nodos.find(n => n.id === a);
+    if (!nDe || !nA || g().conexiones.some(c => c.de === de && c.salida === salida && c.a === a && c.entrada === entrada)) return;
     const pS = op.definicion(nDe).salidas.find(p => p.n === salida), pE = op.definicion(nA).entradas.find(p => p.n === entrada);
-    if (!pS || !pE || !op.compatibles(pS.t, pE.t)) { avisoTipo(pS, pE); return; }
+    if (!pS || !pE || pS.conectable === false || pE.conectable === false || !op.compatibles(pS.t, pE.t)) { avisoTipo(pS, pE); return; }
     op.cambiar((gr) => {
       // Una entrada de datos solo recibe un cable; una salida de ejecución solo da uno.
       gr.conexiones = gr.conexiones.filter(c => geometria.conservar(pE.t, pS.t,

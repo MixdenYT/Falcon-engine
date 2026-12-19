@@ -39,9 +39,19 @@ export async function crearDisposicionMaterial(contenedor) {
 
   // ---------- Vista previa ----------
   const panelPrev = el(`<section class="panel" style="flex:none"><div class="cab-panel"><h3>Vista previa</h3><span class="mono" style="font-family:var(--fuente);font-weight:600">Arrastra para girar</span></div>
-    <div class="vista-material"><canvas></canvas></div>
+    <div class="vista-material"><canvas></canvas><div class="separador-mat" hidden></div></div>
+    <div class="comparar-mat">
+      <select class="campo" aria-label="Iluminación de la vista previa" data-luz><option>Estudio</option><option>Lateral</option><option>Contraluz</option></select>
+      <button class="btn peq" data-comparar aria-pressed="false">Comparar</button>
+    </div>
+    <label class="corte-mat" hidden>Inicial <input type="range" min="0" max="100" value="50" aria-label="División entre el material inicial y el actual"> Actual</label>
     <div class="formas-vista"><button class="btn-icono activo" data-f="esfera">${icono('esfera', '', 16)}</button><button class="btn-icono" data-f="cubo">${icono('cubo', '', 16)}</button><button class="btn-icono" data-f="plano">${icono('plano', '', 16)}</button><button class="btn-icono" data-f="cilindro">${icono('cilindro', '', 16)}</button></div></section>`);
   izq.append(panelPrev);
+  const ajustes = instanciaEditor('Materiales');
+  const comparar = $('[data-comparar]', panelPrev);
+  const perfil = $('[data-luz]', panelPrev);
+  const corte = $('.corte-mat input', panelPrev);
+  const separador = $('.separador-mat', panelPrev);
   const lienzo = $('canvas', panelPrev);
   const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true, alpha: true });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -50,17 +60,17 @@ export async function crearDisposicionMaterial(contenedor) {
   aplicarReflejos(renderer, escena, 0.9);
   const cam = new THREE.PerspectiveCamera(35, 1, 0.1, 50);
   cam.position.set(0, 0.2, 3.2);
-  escena.add(new THREE.HemisphereLight(0xdfe8ff, 0x302820, 1.4));
+  const ambiente = new THREE.HemisphereLight(0xdfe8ff, 0x302820); escena.add(ambiente);
   const luz = new THREE.DirectionalLight(0xffffff, 2.2); luz.position.set(2, 3, 2.5); escena.add(luz);
   const luz2 = new THREE.DirectionalLight(0x9fc4ff, 0.6); luz2.position.set(-3, 1, -2); escena.add(luz2);
   const malla = new THREE.Mesh(geometriaPrimitiva('esfera'), new THREE.MeshStandardMaterial());
-  malla.scale.setScalar(1.55);
+  malla.scale.setScalar(ajustes.escala('esfera'));
   escena.add(malla);
   const texturas = new Map();
   const textura = (rel, { srgb } = {}) => {
     const k = rel + (srgb ? 's' : '');
     if (!texturas.has(k)) {
-      const t = new THREE.TextureLoader().load(est.proyecto.url(rel), () => pintarPrevia());
+      const t = new THREE.TextureLoader().load(est.proyecto.url(rel), () => dibujar());
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       if (srgb) t.colorSpace = THREE.SRGBColorSpace;
       texturas.set(k, t);
@@ -70,29 +80,72 @@ export async function crearDisposicionMaterial(contenedor) {
   let base = null;
   if (esInstancia) { try { base = await est.proyecto.leerJSON(mat().base); } catch { base = null; } }
   const datosEfectivos = () => esInstancia ? resolverInstancia(mat(), base) : mat();
-  function pintarPrevia() {
-    try {
-      malla.material = construirMaterial(THREE, datosEfectivos(), textura);
-    } catch (e) { console.warn(e); }
-    const r = lienzo.getBoundingClientRect();
+  let cerrado = false, inicial, dividido = false;
+  function dibujar() {
+    if (cerrado || !lienzo.clientWidth || !lienzo.clientHeight) return;
+    const w = lienzo.clientWidth, h = lienzo.clientHeight;
     renderer.setPixelRatio(window.devicePixelRatio || 1);
-    renderer.setSize(r.width, r.height, false);
-    cam.aspect = r.width / Math.max(1, r.height); cam.updateProjectionMatrix();
-    renderer.render(escena, cam);
+    renderer.setSize(w, h, false);
+    cam.aspect = w / h;
+    cam.updateProjectionMatrix();
+    if (!dividido || !inicial) { renderer.render(escena, cam); return; }
+    const punto = ajustes.corte(w, Number(corte.value));
+    separador.style.left = punto + 'px';
+    const actual = malla.material;
+    renderer.setScissorTest(true);
+    try {
+      malla.material = inicial;
+      renderer.setScissor(0, 0, punto, h);
+      renderer.render(escena, cam);
+      malla.material = actual;
+      renderer.setScissor(punto, 0, w - punto, h);
+      renderer.render(escena, cam);
+    } finally {
+      malla.material = actual;
+      renderer.setScissorTest(false);
+    }
   }
+  function pintarPrevia() {
+    if (cerrado) return;
+    try {
+      const nuevo = construirMaterial(THREE, datosEfectivos(), textura);
+      if (!inicial) inicial = nuevo.clone();
+      malla.material.dispose();
+      malla.material = nuevo;
+      dibujar();
+    } catch (e) { console.warn(e); }
+  }
+  perfil.onchange = () => {
+    const valor = i => ajustes.luz(perfil.selectedIndex, i);
+    ambiente.intensity = valor(0);
+    luz.intensity = valor(1);
+    luz2.intensity = valor(2);
+    escena.environmentIntensity = valor(3);
+    luz.position.set(valor(4), valor(5), valor(6));
+    dibujar();
+  };
+  comparar.onclick = () => {
+    dividido = !dividido;
+    comparar.setAttribute('aria-pressed', String(dividido));
+    comparar.textContent = dividido ? 'Ver actual' : 'Comparar';
+    corte.parentElement.hidden = separador.hidden = !dividido;
+    dibujar();
+  };
+  corte.oninput = dibujar;
+  perfil.onchange();
   let giro = null;
   lienzo.addEventListener('mousedown', (e) => { giro = { x: e.clientX, y: e.clientY }; });
-  const moverGiro = (e) => { if (!giro) return; malla.rotation.y += (e.clientX - giro.x) * 0.01; malla.rotation.x += (e.clientY - giro.y) * 0.01; giro = { x: e.clientX, y: e.clientY }; renderer.render(escena, cam); };
+  const moverGiro = (e) => { if (!giro) return; malla.rotation.y = ajustes.giro(malla.rotation.y, e.clientX - giro.x); malla.rotation.x = ajustes.giro(malla.rotation.x, e.clientY - giro.y); giro = { x: e.clientX, y: e.clientY }; dibujar(); };
   const soltarGiro = () => { giro = null; };
   window.addEventListener('mousemove', moverGiro); window.addEventListener('mouseup', soltarGiro);
   $$('[data-f]', panelPrev).forEach(b => b.onclick = () => {
     $$('[data-f]', panelPrev).forEach(x => x.classList.toggle('activo', x === b));
     malla.geometry = geometriaPrimitiva(b.dataset.f);
-    malla.scale.setScalar(b.dataset.f === 'esfera' ? 1.55 : b.dataset.f === 'plano' ? 2 : 1.2);
+    malla.scale.setScalar(ajustes.escala(b.dataset.f));
     malla.rotation.set(b.dataset.f === 'plano' ? 0.9 : 0.3, 0.6, 0);
     pintarPrevia();
   });
-  const ro = new ResizeObserver(() => pintarPrevia());
+  const ro = new ResizeObserver(dibujar);
   ro.observe(lienzo);
 
   // ---------- Plantillas ----------
@@ -301,7 +354,11 @@ export async function crearDisposicionMaterial(contenedor) {
   return {
     destruir: () => {
       quitar.forEach(f => f()); partes.forEach(p => p.destruir && p.destruir());
-      grafo && grafo.destruir(); ro.disconnect(); renderer.dispose();
+      cerrado = true;
+      grafo?.destruir(); ro.disconnect();
+      inicial?.dispose(); malla.material.dispose();
+      for (const t of texturas.values()) t.dispose();
+      renderer.dispose();
       window.removeEventListener('mousemove', moverGiro); window.removeEventListener('mouseup', soltarGiro);
     },
   };

@@ -6,6 +6,7 @@ import { crearInferior } from '../paneles/inferior.js';
 import { menuNuevo } from './escena.js';
 import { NODOS, CATEGORIAS, TIPOS_DATO, pinesDe, tituloNodo, compatibles, idNodoBp, generadoDe } from '../../motor/blueprints.js';
 import { compilarBlueprint } from '../../motor/blueprints-rau.js';
+import { pinPreferido } from '../editor-rau.js';
 import { crearGrafo } from '../../ui/grafo.js';
 import { crearEditorCodigo } from '../../ui/editor-codigo.js';
 import { icono } from '../../ui/iconos.js';
@@ -211,25 +212,25 @@ export async function crearDisposicionBlueprints(contenedor) {
         }
         for (const f of bp().funciones) base.push({ def: 'fn_llamar', titulo: `Llamar ${f.nombre}`, cat: 'Variables', extra: { funcion: f.nombre } });
         if (doc.vista.grafo !== 'eventos') base.push({ def: 'fn_devolver', titulo: 'Devolver', cat: 'Variables' });
-        return base.filter(o => {
-          if (!ctx || !ctx.desde) return true;
-          const tmp = { def: o.def, ...(o.extra || {}) };
-          const { entradas, salidas } = pinesDe(tmp, bp());
-          const lista2 = ctx.desde.lado === 's' ? entradas : salidas;
-          if (NODOS[o.def].soloValor && ctx.desde.lado === 's') return false;
-          return lista2.some(pp => ctx.desde.lado === 's' ? compatibles(ctx.desde.tipo, pp.t) : compatibles(pp.t, ctx.desde.tipo));
-        });
+        if (!ctx?.desde) return base;
+        const candidatos = [];
+        for (const o of base) {
+          const pin = pinPreferido(ctx.desde, defNodo({ def: o.def, ...o.extra }), compatibles);
+          if (pin) candidatos.push({ ...o, puntos: pin.puntos, destino: pin.pin.etq || pin.pin.n });
+        }
+        return candidatos.sort((a, b) => b.puntos - a.puntos);
       };
+      const catalogo = opciones();
       const pintarLista = () => {
         const q = input.value.toLowerCase();
-        items = opciones().filter(o => !q || o.titulo.toLowerCase().includes(q) || o.cat.toLowerCase().includes(q));
+        items = catalogo.filter(o => !q || o.titulo.toLowerCase().includes(q) || o.cat.toLowerCase().includes(q));
         foco = Math.min(foco, Math.max(0, items.length - 1));
         let cat = '';
         lista.innerHTML = '';
         items.forEach((o, i) => {
           if (o.cat !== cat) { cat = o.cat; lista.append(el(`<div class="cat">${esc(cat)}</div>`)); }
           const c = CATEGORIAS.find(x => x.id === o.cat);
-          const it = el(`<div class="item ${i === foco ? 'foco' : ''}"><span class="marca-cat" style="background:${c ? c.color : '#888'}"></span>${esc(o.titulo)}</div>`);
+          const it = el(`<div class="item ${i === foco ? 'foco' : ''}"><span class="marca-cat" style="background:${c ? c.color : '#888'}"></span>${esc(o.titulo)}${o.destino ? '<small style="margin-left:auto">' + esc(o.destino) + '</small>' : ''}</div>`);
           it.onmousedown = (e) => { e.preventDefault(); elegir(o); };
           lista.append(it);
         });

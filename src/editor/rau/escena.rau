@@ -1,0 +1,32 @@
+# El editor recorre el árbol en preorden. Al copiar una rama se omiten
+# sus descendientes, incluso cuando también están seleccionados.
+clase SeleccionEscena extiende Editor:
+    marcados: diccionario[texto, booleano] = {}
+    salida = ""
+
+    func iniciar():
+        marcados = {}
+
+    func marcar(id: texto, raiz: texto):
+        si id != raiz:
+            marcados[id] = verdadero
+
+    func incluir(id: texto) -> booleano:
+        devolver tiene(marcados, id)
+
+    func desplazar(valor: decimal, dimension: entero, eje: entero) -> decimal:
+        si dimension == 2:
+            devolver valor + 24.0
+        si dimension == 3 y eje == 0:
+            devolver valor + 1.0
+        devolver valor
+
+    func admite(origen: texto, destino: texto) -> booleano:
+        devolver (origen == "2D" o origen == "3D") y origen == destino
+
+    func pegar_al_lado(tipo_padre: texto) -> booleano:
+        devolver tipo_padre == "Sprite" o tipo_padre == "Colision"
+
+    func renombrar(actual: texto, nuevo: texto) -> booleano:
+        salida = recortar(nuevo)
+        devolver salida != "" y salida != actual

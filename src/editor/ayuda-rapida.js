@@ -8,38 +8,13 @@ import { icono } from '../ui/iconos.js';
 import { NOMBRES_TAMANO } from '../ui/accesibilidad.js';
 import { est, bus } from './estado.js';
 
-// Un consejo por vista: lo primero que conviene saber en ella.
-const CONSEJOS = {
-  escena2D: 'Arrastra imágenes o sonidos desde tu escritorio a la escena · Clic derecho en la escena para añadir un nodo',
-  escena3D: 'Arrastra modelos 3D desde tu escritorio a la escena · Clic derecho y WASD para moverte por ella',
-  blueprints: 'Clic derecho o Espacio en el lienzo para añadir un bloque · Une las salidas con las entradas arrastrando',
-  aguila: 'Ctrl+Espacio sugiere funciones · Pasa el ratón por una palabra para ver qué hace · F5 prueba el juego',
-  recursos: 'Arrastra archivos aquí para importarlos · Doble clic para abrir',
-  material: 'Une los bloques con la salida para cambiar el aspecto · La vista previa se actualiza sola',
-  malla: 'Selecciona caras o vértices y muévelos con el gizmo',
-  sencillo: 'Sigue las lecciones de la derecha · F5 prueba tu juego',
-};
+import { instanciaEditor, documentos, tablaRau } from './editor-rau.js';
 
-export const ATAJOS = [
-  ['Lo básico', [
-    ['F5', 'Probar el juego'], ['F6', 'Probar la escena abierta'], ['Mayús|F5', 'Probar 3D 100 % Rau, con trazado de rayos'], ['F7', 'Pausar o seguir'], ['F8', 'Detener la prueba'],
-    ['Ctrl|S', 'Guardar'], ['Ctrl|Mayús|S', 'Guardar todo'], ['Ctrl|Z', 'Deshacer'], ['Ctrl|Y', 'Rehacer'],
-  ]],
-  ['En la escena', [
-    ['Q', 'Seleccionar'], ['W', 'Mover'], ['E', 'Rotar'], ['R', 'Escalar'], ['B', 'Pincel de mosaicos (2D)'], ['F', 'Centrar la vista en lo seleccionado'],
-    ['Ctrl|D', 'Duplicar'], ['Ctrl|C · Ctrl|V', 'Copiar y pegar'], ['Supr', 'Eliminar'], ['Flechas', 'Mover lo seleccionado (con Mayús, más rápido)'],
-    ['Clic derecho|WASD', 'Volar por la escena 3D'], ['F2', 'Renombrar el nodo (en el árbol)'],
-  ]],
-  ['Encontrar cosas', [
-    ['Ctrl|P', 'Buscar una acción, un archivo o un nodo'], ['Ctrl|Mayús|F', 'Buscar texto en todos los scripts'], ['F1', 'Esta lista de atajos'],
-  ]],
-  ['Código de Rau', [
-    ['Ctrl|Espacio', 'Sugerencias'], ['Ctrl|F', 'Buscar en el archivo'], ['Ctrl|/', 'Comentar o descomentar líneas'],
-  ]],
-  ['Ventana', [
-    ['Ctrl|+', 'Agrandar la interfaz'], ['Ctrl|−', 'Achicar la interfaz'], ['Ctrl|0', 'Tamaño normal'], ['Ctrl|1…5', 'Cambiar de vista (2D, 3D, Blueprints, Rau, Recursos)'], ['Ctrl|W', 'Cerrar la pestaña'],
-  ]],
-];
+const ayuda = instanciaEditor('Ayuda');
+const PASOS = tablaRau(ayuda, ['sel', 'titulo', 'texto']);
+const combinaciones = tablaRau(ayuda, ['grupo', 'tecla', 'accion'], 'cantidad_atajos', 'atajo');
+export const ATAJOS = Object.entries(Object.groupBy(combinaciones, c => c.grupo))
+  .map(([grupo, filas]) => [grupo, filas.map(f => [f.tecla, f.accion])]);
 
 // Las teclas de una combinación van separadas por «|»; dos combinaciones que hacen lo mismo, por « · ».
 const teclas = (t) => t.split(' · ').map(g => g.split('|').map(k => `<span class="kbd">${esc(k)}</span>`).join('<span class="mas-tecla">+</span>')).join(' <span class="o-tecla">o</span> ');
@@ -66,7 +41,7 @@ export function crearBarraEstado(contenedor, vista, acciones) {
   contenedor.append(b);
   const txt = b.querySelector('.consejo .txt');
   let sobre = '';
-  const consejo = () => { txt.textContent = sobre || CONSEJOS[vista()] || ''; };
+  const consejo = () => { ayuda.consejo(vista() || '', sobre || ''); txt.textContent = ayuda.texto(); };
   // Lo que tiene debajo el ratón: su texto de ayuda se queda abajo mientras se lee.
   document.addEventListener('mouseover', (e) => {
     const t = e.target.closest?.('[data-ayuda]');
@@ -77,9 +52,8 @@ export function crearBarraEstado(contenedor, vista, acciones) {
     const sucios = est.docs.filter(d => d.sucio);
     const g = b.querySelector('.guardado');
     g.classList.toggle('sucio', sucios.length > 0);
-    g.innerHTML = sucios.length
-      ? `<i></i>${sucios.length === 1 ? `Sin guardar: ${esc(sucios[0].rel.split('/').pop())}` : `${sucios.length} archivos sin guardar`} · <span class="kbd">Ctrl S</span>`
-      : `<i></i>Todo guardado`;
+    ayuda.guardado(sucios.length, sucios[0]?.rel || '');
+    g.innerHTML = '<i></i>' + esc(ayuda.texto()) + (sucios.length ? ' · <span class="kbd">Ctrl S</span>' : '');
   };
   const tamano = (t) => { b.querySelector('.tam').textContent = (NOMBRES_TAMANO[t] || NOMBRES_TAMANO[1]).replace(/^.*\((.*)\)$/, '$1'); };
   b.querySelector('[data-a=buscar]').onclick = acciones.buscar;
@@ -90,4 +64,69 @@ export function crearBarraEstado(contenedor, vista, acciones) {
   consejo();
   tamano(est.ajustes?.tamInterfaz || 1);
   return { el: b, consejo, guardado, tamano };
+}
+
+let activo = null;
+
+/** Enseña el recorrido. `alTerminar()` se llama al acabarlo o saltarlo. */
+export function mostrarRecorrido(alTerminar = () => {}) {
+  if (activo) return;
+  const pasos = PASOS.filter(p => document.querySelector(p.sel)?.getClientRects().length);
+  if (!pasos.length) return;
+  const capa = el(`<div class="recorrido" role="dialog" aria-modal="true" aria-labelledby="recorrido-titulo">
+    <div class="foco-recorrido"></div>
+    <div class="tarjeta-recorrido" tabindex="-1">
+      <div class="paso-recorrido"></div>
+      <h3 id="recorrido-titulo"></h3>
+      <p></p>
+      <div class="botones-recorrido"><button class="btn secundario peq" data-a="saltar">Saltar</button><span class="crece"></span><button class="btn secundario peq" data-a="atras">Atrás</button><button class="btn principal peq" data-a="siguiente">Siguiente</button></div>
+    </div></div>`);
+  document.body.append(capa);
+  const foco = capa.querySelector('.foco-recorrido'), tarjeta = capa.querySelector('.tarjeta-recorrido');
+  const anterior = document.activeElement;
+  let i = 0;
+  const cerrar = () => {
+    capa.remove();
+    document.removeEventListener('keydown', teclas, true);
+    window.removeEventListener('resize', pintar);
+    activo = null;
+    anterior?.focus?.();
+    alTerminar();
+  };
+  function pintar() {
+    const p = pasos[i], zona = document.querySelector(p.sel);
+    if (!zona) { cerrar(); return; }
+    const r = zona.getBoundingClientRect(), m = 6;
+    Object.assign(foco.style, { left: `${r.left - m}px`, top: `${r.top - m}px`, width: `${r.width + 2 * m}px`, height: `${r.height + 2 * m}px` });
+    capa.querySelector('.paso-recorrido').textContent = `Paso ${i + 1} de ${pasos.length}`;
+    capa.querySelector('h3').textContent = p.titulo;
+    capa.querySelector('p').textContent = p.texto;
+    capa.querySelector('[data-a=atras]').hidden = i === 0;
+    capa.querySelector('[data-a=siguiente]').textContent = i === pasos.length - 1 ? '¡A crear!' : 'Siguiente';
+    // La tarjeta, al lado de la zona donde quepa (derecha, izquierda, debajo o encima), dentro de la ventana.
+    const limites = [r.left, r.top, r.right, r.bottom, tarjeta.offsetWidth, tarjeta.offsetHeight, innerWidth, innerHeight];
+    tarjeta.style.left = ayuda.coordenada(true, ...limites) + 'px';
+    tarjeta.style.top = ayuda.coordenada(false, ...limites) + 'px';
+    capa.querySelector('[data-a=siguiente]').focus();
+  }
+  const ir = (d) => { i = ayuda.avanzar(i, d, pasos.length); if (i < 0) cerrar(); else pintar(); };
+  function teclas(e) {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cerrar(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); ir(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); ir(-1); }
+    else if (e.key === 'Tab') {
+      // El foco se queda en la tarjeta.
+      const b = [...tarjeta.querySelectorAll('button:not([hidden])')];
+      const k = b.indexOf(document.activeElement);
+      e.preventDefault();
+      b[documentos.navegar(k, b.length, e.shiftKey ? 'ArrowLeft' : 'ArrowRight')]?.focus();
+    }
+  }
+  capa.querySelector('[data-a=saltar]').onclick = cerrar;
+  capa.querySelector('[data-a=atras]').onclick = () => ir(-1);
+  capa.querySelector('[data-a=siguiente]').onclick = () => ir(1);
+  document.addEventListener('keydown', teclas, true);
+  window.addEventListener('resize', pintar);
+  activo = { cerrar };
+  pintar();
 }

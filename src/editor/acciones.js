@@ -306,6 +306,10 @@ export async function moverRecurso(de, a) {
     if (!ok) return false;
     const mover = ruta => ruta && recursos.trasladar(ruta, de, a) ? recursos.texto() : ruta;
     for (const k in est.ultimoDocDe) est.ultimoDocDe[k] = mover(est.ultimoDocDe[k]);
+    for (const grupo of est.espacios) {
+      grupo.abiertas = grupo.abiertas.map(mover);
+      grupo.activo = mover(grupo.activo);
+    }
     if (est._recursos) est._recursos.carpeta = mover(est._recursos.carpeta);
     bus.emit('docs:lista');
     for (const doc of est.docs) bus.emit('doc:cambio', { doc, op: { traslado: true } });

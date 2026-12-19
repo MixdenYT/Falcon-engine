@@ -667,3 +667,8 @@ canvas.soltar-encima { box-shadow: none !important; outline: 2px solid var(--ver
   .inferior:not(.plegado) { height: 26vh; min-height: 106px; }
 }
 .dialogo > .sub { white-space: pre-line; overflow-wrap: anywhere; max-height: 45vh; overflow-y: auto; }
+.comparar-mat, .corte-mat:not([hidden]) { display:flex; align-items:center; gap:8px; padding:4px 10px; }
+.comparar-mat select, .corte-mat input { flex:1; min-width:0; }
+.separador-mat { position:absolute; inset-block:0; width:2px; background:var(--verde); pointer-events:none; }
+.disp-material .col-izq { overflow-y:auto; }
+@media (max-height: 740px) { .vista-material { height: min(30vh, 185px); } }

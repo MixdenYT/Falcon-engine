@@ -192,3 +192,42 @@ test('Pestañas de Rau permiten recorrer extremos sin perder el índice', () => 
   assert.equal(documentos.navegar(1, 3, 'Home'), 0);
   assert.equal(documentos.navegar(0, 0, 'End'), -1);
 });
+
+test('Materiales en Rau limita la división y mantiene perfiles de luz distintos', () => {
+  const m = instanciaEditor('Materiales');
+  assert.equal(m.corte(255, 50), 127);
+  assert.equal(m.corte(400, 130), 400);
+  assert.equal(m.corte(400, -1), 0);
+  assert.notEqual(m.luz(0, 1), m.luz(2, 1));
+  assert.equal(m.escala('plano'), 2);
+});
+
+test('Los espacios Rau respetan orden, pestaña activa y documentos sucios', () => {
+  const grupo = instanciaEditor('Espacios');
+  grupo.iniciar('viejo');
+  grupo.incluir('a', true, false);
+  grupo.incluir('b', true, true);
+  grupo.incluir('a', false, true);
+  grupo.incluir('viejo', false, false);
+  grupo.incluir('pendiente', false, true);
+  assert.equal(grupo.cantidad(), 3);
+  grupo.seleccionar();
+  assert.equal(grupo.texto(), 'a');
+  grupo.ruta(2);
+  assert.equal(grupo.texto(), 'pendiente');
+  assert.equal(grupo.mover(0, 3, false), 0);
+  assert.equal(grupo.mover(1, 3, true), 2);
+});
+
+test('Los grafos prefieren el pin exacto, omiten campos fijos y respetan la dirección', async () => {
+  const { pinPreferido } = await import('../src/editor/editor-rau.js');
+  const { compatibles } = await import('../src/motor/blueprints.js');
+  const desde = { lado: 's', tipo: 'decimal', pin: 'valor' };
+  const entradas = [{ n: 'etiqueta', t: 'texto' }, { n: 'cantidad', t: 'entero' },
+    { n: 'x', t: 'decimal' }, { n: 'valor', t: 'decimal' }];
+  assert.equal(pinPreferido(desde, { entradas }, compatibles).pin.n, 'valor');
+  entradas[3].conectable = false;
+  assert.equal(pinPreferido(desde, { entradas }, compatibles).pin.n, 'x');
+  assert.equal(pinPreferido({ ...desde, lado: 'e' }, { salidas: entradas.slice(0, 1) }, compatibles), null);
+  assert.equal(pinPreferido({ ...desde, tipo: 'exec' }, { entradas }, compatibles), null);
+});

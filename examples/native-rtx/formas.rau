@@ -8,7 +8,7 @@ const F_CILINDRO = 2
 const F_PLANO = 3
 const F_CONO = 4
 const F_CAPSULA = 5
-const GAJOS = 24
+const GAJOS = 96
 
 func tri(v: lista[decimal], a: lista[decimal], b: lista[decimal], c: lista[decimal]):
     para p en [a, b, c]:

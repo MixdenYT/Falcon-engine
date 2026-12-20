@@ -1,0 +1,477 @@
+
+importar codigo_rau
+importar panel
+importar identidad
+importar windows
+importar gestor
+importar nativo.bufer
+
+func id_r(c:entero) -> booleano:
+    devolver c == 95 o (c >= 65 y c <= 90) o (c >= 97 y c <= 122) o c >= 128
+
+func numero_r(c:entero) -> booleano:
+    devolver c >= 48 y c <= 57
+
+func pintar_linea_r(dc:entero,b:Bufer,n:entero,base:entero,sel:lista[entero]):
+    i = 0
+    mientras i < n y leer_u16(b,i*2) == 32:
+        si i%4 == 0 y i < 160 y (sel[0] == sel[1] o base+i < sel[0] o base+i >= sel[1]):
+            punto = SendMessageW(fuente,214,base+i,0)
+            si punto != -1:
+                bloque(dc,con_signo(punto%65536),con_signo(punto//65536%65536),1,altura_r,color(35,47,40))
+        i += 1
+    mientras i < n:
+        ini = i
+        c = leer_u16(b,i*2)
+        i += 1
+        tinta = -1
+        si c == 35:
+            tinta = color(127,151,137)
+            i = n
+        sino si c == 34 o c == 39:
+            tinta = oro_r
+            mientras i < n:
+                d = leer_u16(b,2*i)
+                i += 1
+                si d == c:
+                    romper
+                si d == 92 y i < n:
+                    i += 1
+        sino si numero_r(c):
+            tinta = color(255,172,111)
+            mientras i < n y (numero_r(leer_u16(b,i*2)) o leer_u16(b,i*2)==46):
+                i += 1
+        sino si id_r(c):
+            mientras i < n y (id_r(leer_u16(b,2*i)) o numero_r(leer_u16(b,2*i))):
+                i += 1
+            proximo = leer_u16(b,2*i)
+            poner_u16(b,2*i,0)
+            nom = de_windows(Bufer(direccion(b,2*ini),2*(i-ini+1)))
+            poner_u16(b,2*i,proximo)
+            si contiene("|clase|extiende|cuando|exportar|func|si|sino|y|o|no|mientras|para|en|devolver|importar|global|romper|const|","|"+nom+"|"):
+                tinta = menta_r
+            sino si proximo == 40:
+                tinta = celeste_r
+            sino si (c >= 65 y c <= 90) o contiene("|yo|verdadero|falso|entero|texto|decimal|booleano|lista|","|"+nom+"|"):
+                tinta = violeta_r
+        # EM_POSFROMCHAR usa unidades UTF-16 y ya descuenta el desplazamiento horizontal.
+        si tinta != -1 y (sel[0] == sel[1] o base+i <= sel[0] o base+ini >= sel[1]):
+            p = SendMessageW(fuente,214,base+ini,0)
+            si p != -1:
+                x = con_signo(p%65536)
+                yy = con_signo(p//65536%65536)
+                SetTextColor(dc,tinta)
+                TextOutW(dc,x,yy,direccion(b,2*ini),i-ini)
+
+func dibujar_op_r(dc:entero):
+    p = SendMessageW(fuente,214,fin_op_r,0)
+    si p == -1:
+        punto_op = bufer(8)
+        GetCaretPos(punto_op.dir)
+        cx = leer_i32(punto_op,0)
+        cy = leer_i32(punto_op,4)
+        soltar_bufer(punto_op)
+    sino:
+        cx = con_signo(p%65536)
+        cy = con_signo(p//65536%65536)
+    w_op_r = minimo(310,visor_w-112)
+    x_op_r = maximo(4,minimo(cx,visor_w-86-w_op_r))
+    cantidad = minimo(5,largo(opciones_r))
+    h = cantidad*28+12
+    y_op_r = cy+altura_r+4
+    si y_op_r+h > alto_rau-16:
+        y_op_r = maximo(0,cy-h-4)
+    x = x_op_r
+    yy = y_op_r
+    w = w_op_r
+    SetBkMode(dc,1)
+    caja_ui(dc,x,yy,w,h,color(22,29,25),color(54,85,66),9)
+    comienzo = maximo(0,seleccion_r-4)
+    para j en rango(cantidad):
+        i = comienzo+j
+        top = yy+6+j*28
+        tinta = blanco_g
+        si i == seleccion_r:
+            caja_ui(dc,x+5,top,w-10,28,color(26,69,46),color(26,69,46),6)
+            tinta = menta_r
+        etiqueta(dc,x+13,top,21,28,"‹›",celeste_r,mono,0)
+        etiqueta(dc,x+35,top,w-122,28,opciones_r[i],tinta,mono,0)
+        etiqueta(dc,x+w-84,top,70,28,clases_op_r[i],gris_g,normal,2)
+
+externa "user32.dll" func GetCaretPos(punto:entero) -> booleano
+
+func raton_op_r(msg:Bufer) -> booleano:
+    si largo(opciones_r) == 0:
+        devolver falso
+    m = leer_i32(msg,8)
+    si m == 513 o m == 516 o m == 522 o m == 161:
+        p = leer_i64(msg,24)
+        x = con_signo(p%65536)-x_op_r
+        yy = con_signo(p//65536%65536)-y_op_r-6
+        si m == 513 y leer_i64(msg,0) == fuente y x >= 0 y x < w_op_r y yy >= 0 y yy < 28*minimo(5,largo(opciones_r)):
+            seleccion_r = maximo(0,seleccion_r-4)+yy//28
+            completar_r()
+            devolver verdadero
+        cerrar_op_r()
+    devolver falso
+
+func colorear_r(sel:lista[entero]):
+    UpdateWindow(fuente)
+    oculto = GetFocus() == fuente y HideCaret(fuente)
+    dc = GetDC(fuente)
+    previo = SelectObject(dc,letra_r)
+    SetBkMode(dc,2)
+    SetBkColor(dc,base_g)
+    b = bufer(8196)
+    primera = SendMessageW(fuente,206,0,0)
+    total = SendMessageW(fuente,186,0,0)
+    para fila en rango(primera,minimo(total,primera+alto_rau//altura_r+1)):
+        poner_u16(b,0,4096)
+        n = SendMessageW(fuente,196,fila,b.dir)
+        si n > 0:
+            poner_u16(b,2*n,0)
+            pintar_linea_r(dc,b,n,SendMessageW(fuente,187,fila,0),sel)
+    soltar_bufer(b)
+    si largo(opciones_r) > 0:
+        dibujar_op_r(dc)
+    SelectObject(dc,previo)
+    ReleaseDC(fuente,dc)
+    si oculto:
+        ShowCaret(fuente)
+
+func parrafo_r(dc:entero,x:entero,yy:entero,w:entero,h:entero,s:texto,tinta:entero,letra:entero):
+    b = rectangulo(x,yy,w,h)
+    t = ancho(s)
+    anterior = SelectObject(dc,letra)
+    SetTextColor(dc,tinta)
+    DrawTextW(dc,t.dir,-1,b.dir,2064)
+    SelectObject(dc,anterior)
+    soltar_bufer(t)
+    soltar_bufer(b)
+
+func tecla_r(dc:entero,x:entero,yy:entero,w:entero,s:texto,id:entero,activo:booleano):
+    c = suave_r
+    tinta = blanco_g
+    si activo:
+        c = activo_r
+        tinta = menta_r
+    caja_ui(dc,x,yy,w,30,c,linea_g,7)
+    etiqueta(dc,x,yy,w,30,s,tinta,negrita,1)
+    zona_g(x,yy,w,30,id)
+
+func pasos_r(dc:entero,x:entero,yy:entero,id:entero):
+    para i en rango(2):
+        rotulos = ["‹","›"]
+        etiqueta(dc,x+26*i,yy,26,32,rotulos[i],menta_r,marca_falcon,1)
+        zona_g(x+26*i,yy,26,32,id+i)
+
+func lateral_r(dc:entero):
+    w = margen-12
+    alto = 53+minimo(4,largo(scripts_r))*30
+    caja_ui(dc,6,45,w,alto,base_g,linea_g,11)
+    etiqueta(dc,20,50,w-100,32,"Scripts",blanco_g,negrita,0)
+    si largo(scripts_r) > 4:
+        pasos_r(dc,margen-103,50,720)
+    tecla_r(dc,margen-45,51,30,"+",719,verdadero)
+    para j en rango(pagina_r,minimo(pagina_r+4,largo(scripts_r))):
+        yy = 88+30*(j-pagina_r)
+        tinta = gris_g
+        si rutas_r[j] == ruta:
+            caja_ui(dc,13,yy,w-14,28,activo_r,activo_r,6)
+            tinta = blanco_g
+            etiqueta(dc,margen-42,yy,26,28,"●",verde_g,normal,1)
+        icono_ui(dc,"codigo",22,yy+6,16,2)
+        etiqueta(dc,47,yy,w-79,28,scripts_r[j],tinta,normal,0)
+        zona_g(13,yy,w-14,28,1000+j)
+    arriba = 51+alto
+    caja_ui(dc,6,arriba,w,alto_ui-arriba-6,base_g,linea_g,11)
+    etiqueta(dc,20,arriba+5,w-70,33,"Diccionario Rau",blanco_g,negrita,0)
+    filas = maximo(1,(alto_ui-arriba-54)//60)
+    si filas < largo(titulos_r):
+        pasos_r(dc,margen-67,arriba+5,722)
+    inicio_dic = minimo(inicio_dic,maximo(0,largo(titulos_r)-filas))
+    para j en rango(inicio_dic,minimo(inicio_dic+filas,largo(titulos_r))):
+        yy = arriba+43+(j-inicio_dic)*60
+        fondo_dic = base_g
+        borde = linea_g
+        si j == ayuda_r y no simbolos_r:
+            fondo_dic = activo_r
+            borde = color(37,95,64)
+        caja_ui(dc,14,yy,w-16,54,fondo_dic,borde,8)
+        etiqueta(dc,24,yy+4,w-38,22,firmas_r[j],menta_r,mono,0)
+        etiqueta(dc,24,yy+24,w-38,23,pistas_r[j],gris_g,normal,0)
+        zona_g(14,yy,w-16,54,800+j)
+
+func inspector_r(dc:entero,fila:entero):
+    x = ancho_ui-lado+6
+    w = lado-12
+    caja_ui(dc,x,45,w,alto_ui-51,base_g,linea_g,11)
+    tecla_r(dc,x+10,54,73,"Ayuda",710,no simbolos_r)
+    tecla_r(dc,x+89,54,92,"Símbolos",711,simbolos_r)
+    x += 14
+    w -= 28
+    arriba = 99
+    si no simbolos_r:
+        etiqueta(dc,x,94,w,26,firmas_r[ayuda_r],celeste_r,mono,0)
+        parrafo_r(dc,x,127,w,77,docs_r[ayuda_r],blanco_g,normal)
+        etiqueta(dc,x,204,w,25,"EJEMPLO",gris_r,negrita,0)
+        caja_ui(dc,x,234,w,85,oscuro_g,linea_g,8)
+        parrafo_r(dc,x+9,243,w-18,72,ejemplos_r[ayuda_r],blanco_g,mini_r)
+        tecla_r(dc,x,327,w,"+   Insertar ejemplo",712,verdadero)
+        bloque(dc,x,374,w,1,linea_g)
+        arriba = 388
+    etiqueta(dc,x,arriba,w-57,31,mayusculas(clase_r),gris_r,negrita,0)
+    filas = maximo(1,(alto_ui-arriba-53)//31)
+    inicio_sim = minimo(inicio_sim,maximo(0,largo(nombres_r)-filas))
+    si largo(nombres_r) > filas:
+        pasos_r(dc,x+w-48,arriba,724)
+    si largo(nombres_r) == 0:
+        parrafo_r(dc,x,arriba+38,w,56,"Aquí aparecerán variables, funciones y eventos.",gris_r,normal)
+    para i en rango(inicio_sim,minimo(largo(nombres_r),inicio_sim+filas)):
+        yy = arriba+36+(i-inicio_sim)*31
+        tinta = color(190,224,109)
+        icono = "●"
+        si tipos_r[i] == "cuando":
+            tinta = celeste_r
+            icono = "◆"
+        si tipos_r[i] == "func":
+            tinta = violeta_r
+            icono = "ƒ"
+        si fila == lineas_r[i]:
+            caja_ui(dc,x-4,yy,w+8,29,suave_r,suave_r,6)
+        etiqueta(dc,x,yy,14,29,icono,tinta,normal,0)
+        etiqueta(dc,x+19,yy,w-76,29,nombres_r[i],blanco_g,mono,0)
+        etiqueta(dc,x+w-56,yy,56,29,"L "+texto(lineas_r[i]+1),gris_r,normal,2)
+        zona_g(x,yy,w,29,1000000+i)
+    si alto_ui > arriba+144+31*largo(nombres_r):
+        bloque(dc,x,alto_ui-91,w,1,linea_g)
+        etiqueta(dc,x,alto_ui-79,w,27,"Completar",gris_g,normal,0)
+        etiqueta(dc,x+w-135,alto_ui-79,135,27,"Ctrl + Espacio",blanco_g,mono,2)
+        etiqueta(dc,x,alto_ui-49,w,27,"Consultar palabra",gris_g,normal,0)
+        etiqueta(dc,x+w-65,alto_ui-49,65,27,"F1",blanco_g,mono,2)
+
+
+func pintar_programacion():
+    si cambios_rau:
+        analizar_r()
+        InvalidateRect(fuente,0,falso)
+    sel = limites_r()
+    fila = SendMessageW(fuente,201,sel[1],0)
+    columna = sel[1]-SendMessageW(fuente,187,fila,0)
+    salida = GetDC(principal)
+    dc = CreateCompatibleDC(salida)
+    bitmap = CreateCompatibleBitmap(salida,ancho_ui,alto_ui)
+    viejo = SelectObject(dc,bitmap)
+    zonas_g = []
+    cabecera_editor(dc)
+    si no foco_rau:
+        lateral_r(dc)
+        inspector_r(dc,fila)
+    x = margen
+    w = visor_w
+    fin = x+w
+    base = dy_rau+alto_rau
+    caja_ui(dc,x,87,w,base-79,base_g,linea_g,10)
+    contexto_r = "clase  "+clase_r
+    para i en rango(largo(lineas_r)):
+        si lineas_r[i] <= fila y (tipos_r[i] == "cuando" o tipos_r[i] == "func"):
+            contexto_r = clase_r+"    ›    "+tipos_r[i]+"  "+nombres_r[i]
+    etiqueta(dc,x+16,88,w-332,46,contexto_r,blanco_g,negrita,0)
+    tecla_r(dc,fin-320,96,119,"Buscar   Ctrl+F",701,consulta_rau)
+    tecla_r(dc,fin-195,96,40,"A−",702,falso)
+    tecla_r(dc,fin-151,96,40,"A+",703,falso)
+    foco = "Foco   F11"
+    si foco_rau:
+        foco = "Salir   F11"
+    tecla_r(dc,fin-105,96,95,foco,704,foco_rau)
+    bloque(dc,x+1,134,w-2,1,linea_g)
+    si consulta_rau:
+        caja_ui(dc,x+13,138,w-259,30,suave_r,verde_g,6)
+        etiqueta(dc,fin-241,138,103,30,aviso_r,oro_r,normal,1)
+        tecla_r(dc,fin-135,138,37,"↑",705,falso)
+        tecla_r(dc,fin-92,138,37,"↓",706,falso)
+        tecla_r(dc,fin-49,138,37,"×",707,falso)
+    primera = SendMessageW(fuente,206,0,0)
+    total = SendMessageW(fuente,186,0,0)
+    punto = bufer(8)
+    MapWindowPoints(fuente,principal,punto.dir,1)
+    origen = leer_i32(punto,4)
+    soltar_bufer(punto)
+    posicion_inicial = SendMessageW(fuente,214,SendMessageW(fuente,187,primera,0),0)
+    si posicion_inicial != -1:
+        origen += con_signo(posicion_inicial//65536%65536)
+    para i en rango(primera,minimo(total,primera+(base-origen)//altura_r)):
+        yy = origen+(i-primera)*altura_r
+        tinta = color(128,140,133)
+        si i == fila:
+            tinta = menta_r
+            caja_ui(dc,x+4,yy,43,altura_r,activo_r,activo_r,5)
+        si i == error_r:
+            tinta = color(255,136,124)
+        etiqueta(dc,x+4,yy,37,altura_r,texto(i+1),tinta,mono,2)
+        zona_g(x+1,yy,52,altura_r,2000000+i)
+    bloque(dc,x+48,dy_rau,1,alto_rau,linea_g)
+    caja_ui(dc,x,base+13,w,alto_ui-base-19,base_g,linea_g,9)
+    si salida_abierta y no foco_rau:
+        tecla_r(dc,x+10,base+21,103,"Problemas",708,contenido_salida == 0)
+        tecla_r(dc,x+118,base+21,76,"Salida",709,contenido_salida == 1)
+        tecla_r(dc,fin-44,base+21,34,"−",713,falso)
+        si contenido_salida == 1:
+            etiqueta(dc,x+18,base+55,w-36,31,estado,gris_g,mono,0)
+        sino:
+            tinta = menta_r
+            linea = "Sin avisos"
+            info = "Comillas, paréntesis y corchetes equilibrados"
+            si nota_r != "":
+                linea = nota_r
+                info = ""
+                tinta = oro_r
+                si error_r >= 0:
+                    linea = "Línea "+texto(error_r+1)+"   ·   "+nota_r
+                    info = consejo_r
+                    zona_g(x+12,base+53,w-24,43,714)
+                    si arreglo_r != "":
+                        tecla_r(dc,fin-120,base+58,104,"Arreglar",717,verdadero)
+            etiqueta(dc,x+18,base+53,22,44,"●",tinta,negrita,0)
+            espacio_aviso = w-56
+            si arreglo_r != "":
+                espacio_aviso -= 120
+            etiqueta(dc,x+41,base+54,espacio_aviso,22,linea,blanco_g,negrita,0)
+            etiqueta(dc,x+41,base+75,espacio_aviso,21,info,gris_g,normal,0)
+        bloque(dc,x+1,alto_ui-41,w-2,1,linea_g)
+    pie = alto_ui-40
+    texto_estado = "Guardado"
+    tono = menta_r
+    si modificado:
+        texto_estado = "Sin guardar"
+        tono = oro_r
+    etiqueta(dc,x+15,pie,126,33,"●   "+texto_estado,tono,normal,0)
+    si no salida_abierta y no foco_rau:
+        leyenda = "Problemas   ↑"
+        si error_r >= 0:
+            leyenda = "1 aviso   ↑"
+        etiqueta(dc,x+138,pie,102,33,leyenda,gris_g,negrita,0)
+        zona_g(x+133,pie,114,33,708)
+    lugar = "Ln "+texto(fila+1)+"   Col "+texto(columna+1)
+    si sel[1] > sel[0]:
+        lugar += "   ·   "+texto(sel[1]-sel[0])+" sel."
+    si w > 645:
+        lugar += "      Espacios  4      UTF-8      Rau"
+    etiqueta(dc,x+246,pie,w-260,33,lugar,gris_g,normal,2)
+    presentar_ui(dc,salida,bitmap,viejo)
+    colorear_r(sel)
+
+func control_r(id:entero):
+    repintar = verdadero
+    si id == 701:
+        consulta_rau = verdadero
+        distribuir()
+        SetFocus(busqueda_rau)
+        SendMessageW(busqueda_rau,177,0,-1)
+    sino si id == 702 o id == 703:
+        tamano_r(tam_r+2*(id-702)-1)
+    sino si id == 704:
+        foco_rau = no foco_rau
+        redimensionar = verdadero
+        SetFocus(fuente)
+    sino si id == 705 o id == 706:
+        buscar_r(id == 705)
+    sino si id == 707:
+        consulta_rau = falso
+        redimensionar = verdadero
+        SetFocus(fuente)
+    sino si id == 708 o id == 709:
+        contenido_salida = id-708
+        salida_abierta = verdadero
+        redimensionar = verdadero
+    sino si id == 710 o id == 711:
+        simbolos_r = id == 711
+        inicio_sim = 0
+    sino si id == 712:
+        insertar_ejemplo_r()
+    sino si id == 713:
+        salida_abierta = falso
+        redimensionar = verdadero
+    sino si id == 714 y error_r >= 0:
+        ir_r(error_r)
+    sino si id == 715:
+        tamano_r(14)
+    sino si id == 716:
+        SendMessageW(fuente,199,0,0)
+    sino si id == 717:
+        corregir_r()
+    sino si id == 720 o id == 721:
+        pagina_r = maximo(0,minimo(largo(scripts_r)-4,pagina_r+4*(2*(id-720)-1)))
+    sino si id == 722 o id == 723:
+        inicio_dic = maximo(0,inicio_dic+maximo(1,(alto_ui-160-minimo(4,largo(scripts_r))*30)//60)*(2*(id-722)-1))
+    sino si id == 724 o id == 725:
+        inicio_sim = maximo(0,inicio_sim+2*(id-724)-1)
+    sino si id >= 800 y id < 800+largo(titulos_r):
+        ayuda_r = id-800
+        simbolos_r = falso
+    sino si id >= 2000000:
+        ir_r(id-2000000)
+    sino si id >= 1000000 y id < 1000000+largo(lineas_r):
+        ir_r(lineas_r[id-1000000])
+        para j en rango(largo(titulos_r)):
+            si titulos_r[j] == nombres_r[id-1000000]:
+                ayuda_r = j
+            sino si tipos_r[id-1000000] == "exportar":
+                ayuda_r = 1
+
+func atajo_r(k:entero) -> booleano:
+    ctrl = GetKeyState(17)<0 o GetKeyState(17)%65536 >= 32768
+    retro_r = GetKeyState(16)<0 o GetKeyState(16)%65536 >= 32768
+    si largo(opciones_r) > 0:
+        si k == 38 o k == 40:
+            seleccion_r = (seleccion_r+k-39+largo(opciones_r))%largo(opciones_r)
+            repintar = verdadero
+            devolver verdadero
+        si k == 13 o k == 9:
+            completar_r()
+            devolver verdadero
+        cerrar_op_r()
+        si k == 27:
+            devolver verdadero
+    si ctrl y k == 190 y GetFocus() == fuente:
+        corregir_r()
+    sino si ctrl y k == 32 y GetFocus() == fuente:
+        sugerir_r()
+    sino si k == 112:
+        consultar_r()
+    sino si k == 119:
+        foco_rau = falso
+        control_r(708)
+        si error_r >= 0:
+            ir_r(error_r)
+    sino si ctrl y k == 70:
+        control_r(701)
+    sino si ctrl y (k == 187 o k == 107):
+        control_r(703)
+    sino si ctrl y (k == 189 o k == 109):
+        control_r(702)
+    sino si ctrl y k == 48:
+        control_r(715)
+    sino si ctrl y k == 65:
+        SendMessageW(GetFocus(),177,0,-1)
+        repintar = verdadero
+    sino si k == 122 o (k == 27 y no consulta_rau y foco_rau):
+        control_r(704)
+    sino si k == 27 y consulta_rau:
+        control_r(707)
+    sino si k == 114 o (k == 13 y GetFocus() == busqueda_rau):
+        si consulta_rau:
+            buscar_r(retro_r)
+        sino:
+            control_r(701)
+    sino si k == 9 y GetFocus() == fuente y no ctrl:
+        indentar_r(retro_r)
+    sino si k == 13 y GetFocus() == fuente y no ctrl:
+        prefijo = prefijo_r()
+        espacio = sangria_r(prefijo)
+        si termina_con(recortar(prefijo),":"):
+            espacio += "    "
+        insertar_r("\r\n"+espacio)
+    sino:
+        devolver falso
+    devolver verdadero

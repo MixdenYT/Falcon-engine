@@ -1,0 +1,934 @@
+importar windows
+importar texturas2d
+importar modelos
+importar documento
+importar json
+importar nativo.bufer
+
+externa "gdi32.dll" func ChoosePixelFormat(dc:entero,p:entero) -> i32
+externa "gdi32.dll" func SetPixelFormat(dc:entero,n:i32,p:entero) -> booleano
+externa "gdi32.dll" func SwapBuffers(dc:entero) -> booleano
+externa "opengl32.dll" func wglCreateContext(dc:entero) -> entero
+externa "opengl32.dll" func wglMakeCurrent(dc:entero,gl:entero) -> booleano
+externa "opengl32.dll" func wglDeleteContext(gl:entero) -> booleano
+externa "opengl32.dll" func glViewport(x:i32,yy:i32,w:i32,h:i32)
+externa "opengl32.dll" func glEnable(k:u32)
+externa "opengl32.dll" func glDisable(k:u32)
+externa "opengl32.dll" func glClearColor(r:f32,g:f32,b:f32,a:f32)
+externa "opengl32.dll" func glClear(k:u32)
+externa "opengl32.dll" func glMatrixMode(k:u32)
+externa "opengl32.dll" func glLoadIdentity()
+externa "opengl32.dll" func glPushMatrix()
+externa "opengl32.dll" func glPopMatrix()
+externa "opengl32.dll" func glRotated(a:decimal,x:decimal,yy:decimal,z:decimal)
+externa "opengl32.dll" func glTranslated(x:decimal,yy:decimal,z:decimal)
+externa "opengl32.dll" func glScaled(x:decimal,yy:decimal,z:decimal)
+externa "opengl32.dll" func glOrtho(a:decimal,b:decimal,c:decimal,d:decimal,e:decimal,f:decimal)
+externa "opengl32.dll" func glReadPixels(x:i32,yy:i32,w:i32,h:i32,f:u32,t:u32,b:entero)
+externa "opengl32.dll" func glLineWidth(an:f32)
+externa "opengl32.dll" func glLightfv(luz:u32,clave:u32,datos:entero)
+externa "opengl32.dll" func glPolygonMode(c:u32,m:u32)
+externa "opengl32.dll" func glCallList(i:u32)
+externa "glu32.dll" func gluPerspective(f:decimal,aspecto:decimal,cerca:decimal,lejos:decimal)
+externa "glu32.dll" func gluNewQuadric() -> entero
+externa "glu32.dll" func gluSphere(q:entero,r:decimal,lon:i32,lat:i32)
+externa "glu32.dll" func gluCylinder(q:entero,a:decimal,b:decimal,h:decimal,n:i32,k:i32)
+externa "glu32.dll" func gluDisk(q:entero,a:decimal,b:decimal,n:i32,k:i32)
+
+global dcgl = 0
+global contexto = 0
+global esfera = 0
+global giro = -24.0
+global altura = 22.0
+global distancia = 26.0
+global centro_x = 0.0
+global centro_y = 1.5
+global centro_z = 0.0
+global plano = falso
+global ortografica = falso
+
+# Tiempo transcurrido en el hilo del visor. SwapBuffers puede incluir la espera de sincronización.
+externa "kernel32.dll" func QueryPerformanceFrequency(p:entero) -> booleano
+externa "kernel32.dll" func QueryPerformanceCounter(p:entero) -> booleano
+global reloj_visor = bufer(8)
+global frecuencia_visor = 0
+global preparar_us = 0
+global dibujar_us = 0
+global presentar_us = 0
+global muestras_visor = 0
+global historial_us: lista[entero] = []
+
+func ahora_visor() -> entero:
+    si frecuencia_visor == 0:
+        QueryPerformanceFrequency(reloj_visor.dir)
+        frecuencia_visor = maximo(1,leer_i64(reloj_visor,0))
+    QueryPerformanceCounter(reloj_visor.dir)
+    devolver leer_i64(reloj_visor,0)
+
+func milis_visor(t:entero) -> texto:
+    devolver texto(t//1000)+","+texto(t//100%10)+texto(t//10%10)+" ms"
+global rejilla_2d = verdadero
+global cobertura_2d = falso
+global mostrar_colisiones = verdadero
+global lotes_sprite = 0
+global total_sprite = 0
+global agrupar_sprite = verdadero
+global rehacer_listas = verdadero
+global alambre = falso
+
+func iniciar_gl(v:entero) -> booleano:
+    dcgl = GetDC(v)
+    b = bufer(40)
+    poner_u16(b,0,40)
+    poner_u16(b,2,1)
+    poner_i32(b,4,37)
+    poner_u8(b,9,32)
+    poner_u8(b,23,24)
+    ok = SetPixelFormat(dcgl,ChoosePixelFormat(dcgl,b.dir),b.dir)
+    soltar_bufer(b)
+    contexto = wglCreateContext(dcgl)
+    si no ok o contexto == 0 o no wglMakeCurrent(dcgl,contexto):
+        devolver falso
+    esfera = gluNewQuadric()
+    direccion_luz = bufer(16)
+    poner_f32(direccion_luz,0,-0.43)
+    poner_f32(direccion_luz,4,0.72)
+    poner_f32(direccion_luz,8,0.54)
+    poner_f32(direccion_luz,12,0)
+    glLightfv(16384,4611,direccion_luz.dir)
+    soltar_bufer(direccion_luz)
+    glDisable(3024)
+    devolver verdadero
+
+func canal(c: texto, i:entero) -> decimal:
+    b = bytes(c)
+    si largo(b) != 7:
+        devolver 0.65
+    devolver decimal(hexadecimal(b[i])*16+hexadecimal(b[i+1]))/255.0
+
+func caja(r:decimal,g:decimal,b:decimal,id: booleano):
+    caras = [[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]]
+    tonos = [0.72,0.84,0.44,1.0,0.59,0.69]
+    glBegin(7)
+    para i en rango(6):
+        si no id:
+            glColor3d(r*tonos[i],g*tonos[i],b*tonos[i])
+        para k en caras[i]:
+            glVertex3d(decimal(k%2)-0.5,decimal(k//2%2)-0.5,decimal(k//4)-0.5)
+    glEnd()
+
+func transformar(d:Documento,i:entero) -> booleano:
+    si i < 0:
+        devolver verdadero
+    si no transformar(d,d.padres[i]):
+        devolver falso
+    j = d.j
+    n = d.nodos[i]
+    si no cierto_en(j,n,"visible",verdadero) o cierto_en(j,n,"eliminado",falso):
+        devolver falso
+    p = campo(j,n,"props")
+    a = vector_en(j,p,"posicion",0.0)
+    s = vector_en(j,p,"escala",1.0)
+    glTranslated(a[0],a[1],a[2])
+    si plano:
+        glRotated(numero_en(j,p,"rotacion",0.0),0,0,1)
+    sino:
+        rot = vector_en(j,p,"rotacion",0.0)
+        glRotated(rot[1],0,1,0)
+        glRotated(rot[0],1,0,0)
+        glRotated(rot[2],0,0,1)
+    glScaled(s[0],s[1],s[2])
+    devolver verdadero
+
+global sustitucion_gl = ""
+
+func objeto(d:Documento,i:entero,id:booleano,marco:booleano):
+    j = d.j
+    n = d.nodos[i]
+    t = texto_en(j,n,"tipo","")
+    p = campo(j,n,"props")
+    si no plano y no contiene(["Malla3D","Personaje3D","Luz3D","Camara3D","Coche3D"],t):
+        devolver
+    si plano y no contiene(["Sprite","Plataforma","Mosaicos","Fondo","Colision","Area2D","Personaje2D","Camara2D"],t):
+        devolver
+    si plano y no id y no marco y contiene(["Area2D","Personaje2D","Camara2D"],t):
+        devolver
+    si plano y t == "Colision" y no mostrar_colisiones y no marco:
+        devolver
+    si plano y t == "Fondo" y id:
+        devolver
+    glPushMatrix()
+    si no transformar(d,i):
+        glPopMatrix()
+        devolver
+    c = texto_en(j,p,"color","#91A8B9")
+    r = canal(c,1)
+    g = canal(c,3)
+    b = canal(c,5)
+    si id:
+        k = i+1
+        glColor3d(decimal(k%256)/255.0,decimal(k//256%256)/255.0,decimal(k//65536%256)/255.0)
+    sino si marco:
+        glColor3d(0.25,1.0,0.78)
+        glScaled(1.025,1.025,1.025)
+    sino:
+        glColor3d(r,g,b)
+    forma = texto_en(j,p,"malla","cubo")
+    iluminado = no plano y no id y no marco y (t == "Personaje3D" o contiene(["esfera","cilindro","cono","capsula"],forma))
+    si iluminado:
+        glEnable(2977)
+        glEnable(2903)
+        glEnable(16384)
+        glEnable(2896)
+    si plano:
+        si cobertura_2d y no id y no marco:
+            si t != "Colision":
+                glEnable(3042)
+                glBlendFunc(1,1)
+                glColor3d(0.23,0.115,0.022)
+                pintar_objeto_2d(j,p,t,verdadero,falso)
+                glDisable(3042)
+        sino:
+            pintar_objeto_2d(j,p,t,id,marco)
+    sino si termina_con(minusculas(forma),".glb"):
+        lista_gl = lista_modelo(forma)
+        si sustitucion_gl != "":
+            lista_gl = lista_modelo(sustitucion_gl)
+        si lista_gl > 0:
+            si id o marco:
+                lista_gl += 1
+            glCallList(lista_gl)
+        sino:
+            caja(1,0.12,0.45,id o marco)
+    sino si t == "Luz3D":
+        si no id y no marco:
+            glColor3d(1,0.83,0.32)
+        gluSphere(esfera,0.15,10,6)
+    sino si t == "Personaje3D" o forma == "capsula":
+        radio = maximo(0.01,numero_en(j,p,"radio",0.325))
+        alto_cuerpo = maximo(0.0,numero_en(j,p,"altura",1.8)-2*radio)
+        si t == "Personaje3D":
+            glTranslated(0,radio,0)
+        sino:
+            glTranslated(0,-alto_cuerpo/2,0)
+        glRotated(-90,1,0,0)
+        gluSphere(esfera,radio,48,28)
+        si alto_cuerpo > 0.0:
+            gluCylinder(esfera,radio,radio,alto_cuerpo,48,1)
+            glTranslated(0,0,alto_cuerpo)
+            gluSphere(esfera,radio,48,28)
+    sino si forma == "esfera":
+        gluSphere(esfera,0.5,72,48)
+    sino si forma == "cilindro" o forma == "cono":
+        sup = 0.5
+        si forma == "cono":
+            sup = 0.0
+        glRotated(-90,1,0,0)
+        glTranslated(0,0,-0.5)
+        gluCylinder(esfera,0.5,sup,1,96,1)
+        gluDisk(esfera,0,0.5,96,1)
+        si sup > 0.0:
+            glTranslated(0,0,1)
+            gluDisk(esfera,0,sup,96,1)
+    sino:
+        si forma == "plano":
+            glScaled(1,0.005,1)
+        caja(r,g,b,id o marco)
+    si iluminado:
+        glDisable(2896)
+        glDisable(16384)
+        glDisable(2903)
+        glDisable(2977)
+    glPopMatrix()
+
+func cuadricula():
+    glBegin(1)
+    para k en rango(-50,51):
+        glColor3d(0.15,0.19,0.24)
+        si k%5 == 0:
+            glColor3d(0.22,0.27,0.32)
+        si plano:
+            glColor3d(0.078,0.102,0.09)
+            si k%5 == 0:
+                glColor3d(0.112,0.145,0.126)
+            glVertex3d(k*32,-1600,0)
+            glVertex3d(k*32,1600,0)
+            glVertex3d(-1600,k*32,0)
+            glVertex3d(1600,k*32,0)
+        sino:
+            glVertex3d(k,-0.01,-50)
+            glVertex3d(k,-0.01,50)
+            glVertex3d(-50,-0.01,k)
+            glVertex3d(50,-0.01,k)
+    glEnd()
+
+func miniaturas():
+    mientras largo(iconos_glb) < largo(listas_glb):
+        i = largo(iconos_glb)
+        b = bufer(128*128*4)
+        agregar(iconos_glb,b)
+        si listas_glb[i] == 0:
+            continuar
+        l = limites_glb[i]
+        r = 0.62*maximo(0.001,maximo(l[3]-l[0],maximo(l[4]-l[1],l[5]-l[2])))
+        glViewport(0,0,128,128)
+        glEnable(2929)
+        glClearColor(0.102,0.129,0.114,1)
+        glClear(16640)
+        glMatrixMode(5889)
+        glLoadIdentity()
+        glOrtho(-r,r,-r,r,-4*r,4*r)
+        glMatrixMode(5888)
+        glLoadIdentity()
+        glRotated(14,1,0,0)
+        glRotated(-26,0,1,0)
+        glTranslated(-0.5*(l[0]+l[3]),-0.5*(l[1]+l[4]),-0.5*(l[2]+l[5]))
+        glCallList(listas_glb[i])
+        glReadPixels(0,0,128,128,32993,5121,b.dir)
+
+func dibujar(d:Documento,seleccion:entero,w:entero,h:entero,px:entero,py:entero) -> entero:
+    si w <= 0 o h <= 0 o contexto == 0:
+        devolver -1
+    id = px >= 0
+    inicio_dibujo = ahora_visor()
+    glViewport(0,0,w,h)
+    glClearColor(0.07,0.094,0.13,1)
+    si plano:
+        glClearColor(0.043,0.055,0.049,1)
+    si id:
+        glClearColor(0,0,0,1)
+    glClear(16640)
+    glMatrixMode(5889)
+    glLoadIdentity()
+    si plano:
+        glDisable(2929)
+        dx = distancia*decimal(w)/decimal(h)
+        glOrtho(-dx,dx,distancia,-distancia,-1000,1000)
+    sino:
+        glEnable(2929)
+        si ortografica:
+            alto_proyeccion = distancia*0.509525
+            ancho_proyeccion = alto_proyeccion*decimal(w)/decimal(h)
+            glOrtho(-ancho_proyeccion,ancho_proyeccion,-alto_proyeccion,alto_proyeccion,0.04,5000)
+        sino:
+            gluPerspective(54,decimal(w)/decimal(h),0.04,5000)
+    glMatrixMode(5888)
+    glLoadIdentity()
+    si no plano:
+        glTranslated(0,0,-distancia)
+        glRotated(altura,1,0,0)
+        glRotated(giro,0,1,0)
+    si plano y alinear_pixel:
+        factor_px = decimal(h)/(2.0*distancia)
+        glTranslated((redondear(decimal(w)*0.5-centro_x*factor_px)-decimal(w)*0.5)/factor_px,(redondear(decimal(h)*0.5-centro_y*factor_px)-decimal(h)*0.5)/factor_px,-centro_z)
+    sino:
+        glTranslated(-centro_x,-centro_y,-centro_z)
+    si no id:
+        si no plano o (rejilla_2d y no cobertura_2d):
+            cuadricula()
+    si rehacer_listas:
+        si no plano:
+            preparar_glb(d)
+        sino:
+            preparar_2d(d)
+        preparar_recorte(d)
+        preparar_bloques(d)
+        para modo en rango(2):
+            glNewList(modo+1,4864)
+            si plano y modo == 0 y agrupar_sprite:
+                dibujar_lotes_2d(d)
+            sino:
+                para i en rango(largo(d.nodos)):
+                    si no recorte_registrado[i]:
+                        objeto(d,i,modo==1,falso)
+            glEndList()
+        rehacer_listas = falso
+    si id:
+        glCallList(2)
+        recortar_gl(w,h,verdadero)
+        pixel = bufer(4)
+        glReadPixels(px,h-1-py,1,1,6408,5121,pixel.dir)
+        valor_id = leer_u8(pixel,0)+256*leer_u8(pixel,1)+65536*leer_u8(pixel,2)
+        soltar_bufer(pixel)
+        devolver valor_id-1
+    preparado = ahora_visor()
+    si alambre y no plano:
+        glPolygonMode(1032,6913)
+    glCallList(1)
+    vectores_activos = 0
+    si tam_vec_w!=w o tam_vec_h!=h:
+        prev_vectores = {}
+        tam_vec_w = w
+        tam_vec_h = h
+    recortar_gl(w,h,falso)
+    si plano:
+        glPolygonMode(1032,6913)
+        glColor3d(0.42,0.53,0.46)
+        plano_2d(0,0,ancho_camara,alto_camara,-1,0)
+        glPolygonMode(1032,6914)
+    si seleccion >= 0 y seleccion < largo(d.nodos) y no (plano y cobertura_2d):
+        glPolygonMode(1032,6913)
+        glDisable(2929)
+        glLineWidth(2)
+        si seleccion < largo(forma_marco):
+            sustitucion_gl = forma_marco[seleccion]
+        objeto(d,seleccion,falso,verdadero)
+        sustitucion_gl = ""
+        glLineWidth(1)
+    glPolygonMode(1032,6914)
+    si ver_vectores_gl y no plano:
+        pintar_vectores_gl(w,h)
+    enviado = ahora_visor()
+    si no medir_sin_presentar:
+        SwapBuffers(dcgl)
+    presentado = ahora_visor()
+    preparar_us = (preparado-inicio_dibujo)*1000000//frecuencia_visor
+    dibujar_us = (enviado-preparado)*1000000//frecuencia_visor
+    presentar_us = (presentado-enviado)*1000000//frecuencia_visor
+    muestras_visor += 1
+    agregar(historial_us,preparar_us+dibujar_us+presentar_us)
+    si largo(historial_us) > 48:
+        sacar(historial_us,0)
+    devolver -1
+
+func pintar_objeto_2d(j:Json,p:entero,t:texto,id:booleano,marco:booleano):
+    w = numero_en(j,p,"ancho",36.0)
+    h = numero_en(j,p,"alto",36.0)
+    f = indice_2d(texto_en(j,p,"imagen",""))
+    con_imagen = f >= 0 y atlas_2d[f] != 0 y no id y no marco
+    si con_imagen:
+        glEnable(3042)
+        glBlendFunc(770,771)
+        glEnable(3553)
+        glBindTexture(3553,atlas_2d[f])
+        glColor4d(1,1,1,numero_en(j,p,"opacidad",1.0))
+    si t=="Mosaicos" y tiene(bloques_celda,p):
+        para id_b en bloques_celda[p]:
+            glCallList(id_b)
+    sino si t == "Mosaicos":
+        glBegin(7)
+        tam = numero_en(j,p,"tam_celda",32)
+        para celda en hijos(j,campo(j,p,"celdas")):
+            coord = dividir(j.clave[celda],",")
+            si largo(coord) == 2 y es_entero(coord[0]) y es_entero(coord[1]) y j.tipo[celda] == J_NUMERO:
+                vertices_2d(entero(coord[0])*tam,entero(coord[1])*tam,tam,tam,f,entero(j.num[celda]))
+        glEnd()
+    sino si t == "Fondo":
+        plano_2d(0,0,ancho_camara,alto_camara,f,0)
+    sino si t == "Colision" y no id y no marco:
+        glPolygonMode(1032,6913)
+        glColor3d(0.18,0.58,0.38)
+        plano_2d(-w/2,-h/2,w,h,-1,0)
+        glPolygonMode(1032,6914)
+    sino:
+        si cierto_en(j,p,"voltear_h",falso):
+            glScaled(-1,1,1)
+        plano_2d(-w/2,-h/2,w,h,f,entero(numero_en(j,p,"cuadro",0.0)))
+        si t == "Plataforma" y no id y no marco:
+            c = texto_en(j,p,"color_borde","#5CC35A")
+            glColor3d(canal(c,1),canal(c,3),canal(c,5))
+            plano_2d(-w/2,-h/2,w,minimo(8.0,h*0.35),-1,0)
+    si con_imagen:
+        glBindTexture(3553,0)
+        glDisable(3553)
+        glDisable(3042)
+
+
+# Solo OpenGL. Vulkan conserva los objetos fuera del encuadre para sombras y reflejos.
+externa "opengl32.dll" func glGetFloatv(nombre:u32,dst:entero)
+estructura RecorteGL:
+    nodo: entero
+    lista_id: entero
+    px: decimal
+    py: decimal
+    pz: decimal
+    radio: decimal
+    limite: decimal
+    cambio: decimal
+    pixeles: decimal
+    radio_original: decimal
+    uid: texto
+    profundidad: decimal
+    lejano: texto
+    caras: entero
+    caras_lod: entero
+
+global recortes_gl: lista[RecorteGL] = []
+global recorte_registrado: lista[booleano] = []
+global forma_marco: lista[texto] = []
+global fuera_gl = 0
+global alinear_pixel = falso
+global lod_gl = 0
+global enviados_gl = 0
+global envio_nodo_gl: lista[entero] = []
+global recorte_activo = verdadero
+global medir_sin_presentar = falso
+
+# Esfera conservadora en torno al origen del nodo. Incluye escala, rotación y cizalla heredadas.
+func radio_modelo_gl(mat:Bufer,r:texto) -> decimal:
+    b = limites_glb[ids_modelo[r]]
+    longitud = 0.0
+    para eje en rango(3):
+        max_eje = 0.0
+        para col en rango(3):
+            max_eje += abs(leer_f32(mat,16*col+4*eje))*maximo(abs(b[col]),abs(b[col+3]))
+        longitud += max_eje*max_eje
+    devolver raiz(longitud)+0.01
+
+func preparar_recorte(d:Documento):
+    si largo(recortes_gl) > 0:
+        glDeleteLists(10000000,largo(recortes_gl)*4)
+    si largo(celdas_gl)>0:
+        glDeleteLists(30000000,largo(celdas_gl)*2)
+    celdas_gl = []
+    indices_sector: diccionario[texto,entero] = {}
+    recortes_gl = []
+    recorte_registrado = []
+    forma_marco = []
+    envio_nodo_gl = []
+    posiciones_sprite = []
+    mat = bufer(64)
+    glPushMatrix()
+    para i en rango(largo(d.nodos)):
+        agregar(recorte_registrado,falso)
+        agregar(forma_marco,"")
+        agregar(envio_nodo_gl,0)
+        n = d.nodos[i]
+        si plano:
+            coords: lista[decimal] = []
+            si texto_en(d.j,n,"tipo","") == "Sprite" y agrupar_sprite y no cobertura_2d:
+                glLoadIdentity()
+                si transformar(d,i):
+                    glGetFloatv(2982,mat.dir)
+                    para eje en [0,4,16,20,48,52,56]:
+                        agregar(coords,leer_f32(mat,eje))
+            agregar(posiciones_sprite,coords)
+            continuar
+        si texto_en(d.j,n,"tipo","") != "Malla3D":
+            continuar
+        p = campo(d.j,n,"props")
+        f = texto_en(d.j,p,"malla","")
+        limite = maximo(0.0,minimo(5000.0,numero_en(d.j,p,"distancia_dibujo",0.0)))
+        glb = lista_modelo(f) > 0
+        si no glb y limite <= 0.0:
+            si f=="cubo" y cierto_en(d.j,p,"opt_sector",falso):
+                recorte_registrado[i] = verdadero
+                glLoadIdentity()
+                si transformar(d,i):
+                    glGetFloatv(2982,mat.dir)
+                    agrupar_sector(i,mat,indices_sector)
+            continuar
+        recorte_registrado[i] = verdadero
+        glLoadIdentity()
+        si no transformar(d,i):
+            continuar
+        glGetFloatv(2982,mat.dir)
+        radio_caja = -1.0
+        original_lod = -1.0
+        lod = ""
+        caras = 0
+        otras = 0
+        si glb:
+            radio_caja = radio_modelo_gl(mat,f)
+            original_lod = radio_caja
+            caras = tris_modelo[ids_modelo[f]]
+            lejano = texto_en(d.j,p,"lod_modelo","")
+            si lejano != f y lista_modelo(lejano) > 0:
+                lod = lejano
+                radio_caja = maximo(radio_caja,radio_modelo_gl(mat,lod))
+                otras = tris_modelo[ids_modelo[lod]]
+        inicio = 10000000+4*largo(recortes_gl)
+        cambio = maximo(1.0,minimo(5000.0,numero_en(d.j,p,"lod_desde",25.0)))
+        agregar(recortes_gl,RecorteGL(i,inicio,leer_f32(mat,48),leer_f32(mat,52),leer_f32(mat,56),radio_caja,limite,cambio,maximo(0.0,numero_en(d.j,p,"lod_px",0.0)),original_lod,texto_en(d.j,n,"id",""),0.0,lod,caras,otras))
+        para modo en rango(4):
+            si modo >= 2:
+                si lod == "":
+                    romper
+                sustitucion_gl = lod
+            glNewList(inicio+modo,4864)
+            objeto(d,i,modo%2==1,falso)
+            glEndList()
+        sustitucion_gl = ""
+    glPopMatrix()
+    soltar_bufer(mat)
+    compilar_sectores(d)
+
+func recortar_gl(w:entero,h:entero,id:booleano):
+    fuera_gl = 0
+    lod_gl = 0
+    enviados_gl = 0
+    si plano:
+        devolver
+    ca = cos(giro*PI/180.0)
+    sa = sen(giro*PI/180.0)
+    cb = cos(altura*PI/180.0)
+    sb = sen(altura*PI/180.0)
+    ry = 0.509526
+    rx = ry*decimal(w)/decimal(h)
+    mx = raiz(1.0+rx*rx)
+    my = raiz(1.0+ry*ry)
+    sectores_vistos = 0
+    para j en rango(largo(celdas_gl)):
+        celda = celdas_gl[j]
+        px = celda.x-centro_x
+        py = celda.y_-centro_y
+        pz = celda.z-centro_z
+        ex = ca*px+sa*pz
+        z1 = -sa*px+ca*pz
+        ey = cb*py-sb*z1
+        z = distancia-(sb*py+cb*z1)
+        r = celda.radio
+        fuera = z+r<0.04 o z-r>5000.0
+        si ortografica:
+            fuera = fuera o abs(ex)>distancia*rx+r o abs(ey)>distancia*ry+r
+        sino:
+            fuera = fuera o abs(ex)>z*rx+r*mx o abs(ey)>z*ry+r*my
+        si fuera y recorte_activo:
+            fuera_gl += largo(celda.miembros)
+            continuar
+        lista_s = 30000000+2*j
+        si id:
+            lista_s += 1
+        glCallList(lista_s)
+        sectores_vistos += 1
+    para obj en recortes_gl:
+        px = obj.px-centro_x
+        py = obj.py-centro_y
+        pz = obj.pz-centro_z
+        ex = ca*px+sa*pz
+        z1 = -sa*px+ca*pz
+        ey = cb*py-sb*z1
+        z = distancia-(sb*py+cb*z1)
+        dist2 = ex*ex+ey*ey+z*z
+        r = obj.radio
+        fuera = obj.limite>0.0 y dist2 > obj.limite*obj.limite
+        si r >= 0.0 y recorte_activo:
+            fuera = fuera o z+r < 0.04 o z-r > 5000.0
+            si ortografica:
+                fuera = fuera o abs(ex)>distancia*rx+r o abs(ey)>distancia*ry+r
+            sino:
+                fuera = fuera o abs(ex)>z*rx+r*mx o abs(ey)>z*ry+r*my
+        si fuera:
+            envio_nodo_gl[obj.nodo] = 0
+            fuera_gl += 1
+            continuar
+        obj.profundidad = z
+        si ver_vectores_gl y no id:
+            vector_marco(obj,w,h,ex,ey,z)
+        llamada = obj.lista_id
+        si id:
+            llamada += 1
+        cambio = obj.cambio
+        distancia_lod = dist2
+        si obj.pixeles>0.0:
+            cambio = obj.radio_original*decimal(h)/(ry*obj.pixeles)
+            distancia_lod = maximo(0.0,z)*maximo(0.0,z)
+            si ortografica:
+                distancia_lod = distancia*distancia
+        si forma_marco[obj.nodo] != "":
+            cambio *= 0.9
+        si obj.lejano != "" y distancia_lod>cambio*cambio:
+            llamada += 2
+            forma_marco[obj.nodo] = obj.lejano
+            envio_nodo_gl[obj.nodo] = obj.caras_lod
+            enviados_gl += obj.caras_lod
+            lod_gl += 1
+        sino:
+            envio_nodo_gl[obj.nodo] = obj.caras
+            enviados_gl += obj.caras
+            forma_marco[obj.nodo] = ""
+        glCallList(llamada)
+
+
+# Agrupar tramos contiguos. El pase de identificación mantiene un color distinto por nodo.
+global posiciones_sprite: lista[lista[decimal]] = []
+
+func cerrar_lote_2d():
+    glEnd()
+    glBindTexture(3553,0)
+    glDisable(3553)
+    glDisable(3042)
+
+func punto_sprite(m:lista[decimal],x:decimal,yy:decimal,u:decimal,v:decimal):
+    glTexCoord2d(u,v)
+    glVertex3d(m[4]+m[0]*x+m[2]*yy,m[5]+m[1]*x+m[3]*yy,m[6])
+
+func dibujar_lotes_2d(d:Documento):
+    activo = -1
+    si no cobertura_2d:
+        total_sprite = 0
+        lotes_sprite = 0
+    para i en rango(largo(d.nodos)):
+        n = d.nodos[i]
+        t = texto_en(d.j,n,"tipo","")
+        si t == "Colision" y no mostrar_colisiones:
+            continuar
+        si no contiene(["Sprite","Fondo","Mosaicos","Colision","Plataforma"],t):
+            continuar
+        p = campo(d.j,n,"props")
+        f = -1
+        si t == "Sprite" y no cobertura_2d:
+            si largo(posiciones_sprite[i]) == 0:
+                continuar
+            f = indice_2d(texto_en(d.j,p,"imagen",""))
+            si f >= 0 y atlas_2d[f] == 0:
+                f = -1
+        si activo != f:
+            si activo >= 0:
+                cerrar_lote_2d()
+            activo = f
+            si f >= 0:
+                lotes_sprite += 1
+                glEnable(3042)
+                glBlendFunc(770,771)
+                glEnable(3553)
+                glBindTexture(3553,atlas_2d[f])
+                glBegin(7)
+        si f < 0:
+            objeto(d,i,falso,falso)
+            continuar
+        total_sprite += 1
+        glColor4d(1,1,1,numero_en(d.j,p,"opacidad",1.0))
+        dx = numero_en(d.j,p,"ancho",36.0)*0.5
+        dy = numero_en(d.j,p,"alto",36.0)*0.5
+        si cierto_en(d.j,p,"voltear_h",falso):
+            dx = -dx
+        cols = columnas_2d[f]
+        filas = filas_2d[f]
+        cuadro = entero(numero_en(d.j,p,"cuadro",0.0))
+        cuadro = (cuadro%(cols*filas)+cols*filas)%(cols*filas)
+        du = 1.0/cols
+        dv = 1.0/filas
+        u = cuadro%cols*du
+        v = cuadro//cols*dv
+        m = posiciones_sprite[i]
+        punto_sprite(m,-dx,-dy,u,v)
+        punto_sprite(m,dx,-dy,u+du,v)
+        punto_sprite(m,dx,dy,u+du,v+dv)
+        punto_sprite(m,-dx,dy,u,v+dv)
+    si activo >= 0:
+        cerrar_lote_2d()
+
+
+# Bloques de 16 por 16. Las listas guardan solo vértices y UV. Textura, color, transformación
+# e identificador de selección pertenecen a la llamada del nodo y no invalidan la geometría.
+global bloques_celda: diccionario[entero,lista[entero]] = {}
+global claves_bloque: lista[texto] = []
+global firma_bloque: lista[texto] = []
+global borde_bloque: lista[texto] = []
+global lista_bloque: lista[entero] = []
+global bloques_nuevos = 0
+global bloques_vecinos = 0
+global lotes_mapa = verdadero
+
+func preparar_bloques(d:Documento):
+    bloques_celda = {}
+    bloques_nuevos = 0
+    bloques_vecinos = 0
+    previos: diccionario[texto,entero] = {}
+    para i en rango(largo(claves_bloque)):
+        previos[claves_bloque[i]] = i
+    libres: lista[entero] = []
+    grupos: diccionario[texto,entero] = {}
+    etiquetas: lista[texto] = []
+    geometria: lista[lista[entero]] = []
+    celda_p: lista[entero] = []
+    indices: lista[entero] = []
+    tamanos: lista[decimal] = []
+    firmas: lista[texto] = []
+    bordes: lista[texto] = []
+    si plano y lotes_mapa:
+        para n en d.nodos:
+            si texto_en(d.j,n,"tipo","")!="Mosaicos":
+                continuar
+            p = campo(d.j,n,"props")
+            f = indice_2d(texto_en(d.j,p,"imagen",""))
+            tam = numero_en(d.j,p,"tam_celda",32)
+            cab = texto(tam)+"/"
+            si f>=0:
+                cab += texto(columnas_2d[f])+"x"+texto(filas_2d[f])
+            mapas: lista[entero] = []
+            bloques_celda[p] = mapas
+            para celda en hijos(d.j,campo(d.j,p,"celdas")):
+                c = dividir(d.j.clave[celda],",")
+                si largo(c)!=2 o no es_entero(c[0]) o no es_entero(c[1]) o d.j.tipo[celda]!=J_NUMERO:
+                    continuar
+                a = entero(c[0])
+                b = entero(c[1])
+                # División entera hacia abajo también con coordenadas negativas.
+                bx = (a-(a%16+16)%16)//16
+                by = (b-(b%16+16)%16)//16
+                k = "{n}/{bx}/{by}"
+                si no tiene(grupos,k):
+                    grupos[k] = largo(etiquetas)
+                    agregar(etiquetas,k)
+                    agregar(celda_p,p)
+                    agregar(indices,f)
+                    agregar(tamanos,tam)
+                    vec: lista[entero] = []
+                    agregar(geometria,vec)
+                    agregar(firmas,cab)
+                    agregar(bordes,"")
+                j = grupos[k]
+                valor = entero(d.j.num[celda])
+                agregar(geometria[j],a)
+                agregar(geometria[j],b)
+                agregar(geometria[j],valor)
+                dato = "/{a},{b},{valor}"
+                firmas[j] += dato
+                si a-16*bx==0 o a-16*bx==15 o b-16*by==0 o b-16*by==15:
+                    bordes[j] += dato
+    para i en rango(largo(claves_bloque)):
+        si no tiene(grupos,claves_bloque[i]):
+            glDeleteLists(lista_bloque[i],1)
+        sino:
+            agregar(libres,lista_bloque[i])
+    ocupados: diccionario[entero,booleano] = {}
+    para id_b en libres:
+        ocupados[id_b] = verdadero
+    listas: lista[entero] = []
+    proxima = 20000000
+    para j en rango(largo(etiquetas)):
+        k = etiquetas[j]
+        rehacer = verdadero
+        id_b = 0
+        si tiene(previos,k):
+            i = previos[k]
+            id_b = lista_bloque[i]
+            rehacer = firma_bloque[i]!=firmas[j]
+            si borde_bloque[i]!=bordes[j]:
+                c = dividir(k,"/")
+                para delta en [[-1,0],[1,0],[0,-1],[0,1]]:
+                    vecino = c[0]+"/"+texto(entero(c[1])+delta[0])+"/"+texto(entero(c[2])+delta[1])
+                    si tiene(grupos,vecino):
+                        # Las UV son independientes en el atlas de Falcon, sin autotiles.
+                        bloques_vecinos += 1
+        sino:
+            mientras tiene(ocupados,proxima):
+                proxima += 1
+            id_b = proxima
+            proxima += 1
+        agregar(listas,id_b)
+        agregar(bloques_celda[celda_p[j]],id_b)
+        si rehacer:
+            bloques_nuevos += 1
+            glNewList(id_b,4864)
+            glBegin(7)
+            tam = tamanos[j]
+            v = geometria[j]
+            para l en rango(largo(v)//3):
+                vertices_2d(v[l*3]*tam,v[l*3+1]*tam,tam,tam,indices[j],v[l*3+2])
+            glEnd()
+            glEndList()
+    claves_bloque = etiquetas
+    firma_bloque = firmas
+    borde_bloque = bordes
+    lista_bloque = listas
+
+
+# Sectores opcionales para cubos del visor. La lista de identificación conserva el ID por pieza.
+estructura SectorGL:
+    x: decimal
+    y_: decimal
+    z: decimal
+    radio: decimal
+    miembros: lista[entero]
+
+global celdas_gl: lista[SectorGL] = []
+global sectores_vistos = 0
+
+func agrupar_sector(i:entero,mat:Bufer,indices:diccionario[texto,entero]):
+    x = leer_f32(mat,48)
+    y_ = leer_f32(mat,52)
+    z = leer_f32(mat,56)
+    k = texto(entero(redondear(x/16.0)))+"/"+texto(entero(redondear(y_/16.0)))+"/"+texto(entero(redondear(z/16.0)))
+    si no tiene(indices,k):
+        indices[k] = largo(celdas_gl)
+        piezas: lista[entero] = []
+        agregar(celdas_gl,SectorGL(x,y_,z,0.0,piezas))
+    celda = celdas_gl[indices[k]]
+    ex = x-celda.x
+    ey = y_-celda.y_
+    ez = z-celda.z
+    r = 0.0
+    para eje en rango(3):
+        q = 0.0
+        para col en rango(3):
+            q += abs(leer_f32(mat,16*col+4*eje))*0.5
+        r += q*q
+    celda.radio = maximo(celda.radio,raiz(ex*ex+ey*ey+ez*ez)+raiz(r)+0.01)
+    agregar(celda.miembros,i)
+
+func compilar_sectores(d:Documento):
+    para j en rango(largo(celdas_gl)):
+        para modo en rango(2):
+            glNewList(30000000+2*j+modo,4864)
+            para i en celdas_gl[j].miembros:
+                objeto(d,i,modo==1,falso)
+            glEndList()
+
+
+# Diagnóstico de movimiento de los pivotes GLB en píxeles de la pantalla.
+global ver_vectores_gl = falso
+global prev_vectores: diccionario[texto,lista[decimal]] = {}
+global sig_vectores: diccionario[texto,lista[decimal]] = {}
+global lineas_mov: lista[lista[decimal]] = []
+global vectores_activos = 0
+global tam_vec_w = 0
+global tam_vec_h = 0
+
+func vector_marco(obj:RecorteGL,w:entero,h:entero,x:decimal,y_:decimal,z:decimal):
+    si z<0.04 o obj.uid=="":
+        devolver
+    escala = decimal(h)/(2.0*z*0.509525)
+    si ortografica:
+        escala = decimal(h)/(2.0*distancia*0.509525)
+    u = decimal(w)*0.5+x*escala
+    v = decimal(h)*0.5+y_*escala
+    si u<0 o u>decimal(w) o v<0 o v>decimal(h):
+        devolver
+    sig_vectores[obj.uid] = [u,v,obj.px,obj.py,obj.pz]
+    si tiene(prev_vectores,obj.uid):
+        anterior = prev_vectores[obj.uid]
+        du = u-anterior[0]
+        dv = v-anterior[1]
+        marca = 0.0
+        si abs(du)+abs(dv)>0.25:
+            vectores_activos += 1
+            marca = 1.0
+            si obj.px!=anterior[2] o obj.py!=anterior[3] o obj.pz!=anterior[4]:
+                marca = 2.0
+        agregar(lineas_mov,[u,v,du,dv,marca])
+
+func pintar_vectores_gl(w:entero,h:entero):
+    glMatrixMode(5889)
+    glPushMatrix()
+    glLoadIdentity()
+    glOrtho(0,w,0,h,-1,1)
+    glMatrixMode(5888)
+    glPushMatrix()
+    glLoadIdentity()
+    glDisable(2929)
+    glLineWidth(2)
+    glBegin(1)
+    para v en lineas_mov:
+        si v[4]==0.0:
+            glColor3d(0.7,0.74,0.72)
+        sino:
+            si v[4]==1.0:
+                glColor3d(0.3,0.78,1.0)
+            sino:
+                glColor3d(1.0,0.7,0.18)
+            glVertex3d(v[0]-v[2],v[1]-v[3],0)
+            glVertex3d(v[0],v[1],0)
+        glVertex3d(v[0]-1.5,v[1],0)
+        glVertex3d(v[0]+1.5,v[1],0)
+    glEnd()
+    glLineWidth(1)
+    glPopMatrix()
+    glMatrixMode(5889)
+    glPopMatrix()
+    glMatrixMode(5888)
+    prev_vectores = sig_vectores
+    sig_vectores = {}
+    lineas_mov = []

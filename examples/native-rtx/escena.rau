@@ -4,6 +4,9 @@
 importar json
 importar formas
 importar glb
+importar humedad
+
+global admitir_lod = verdadero
 
 estructura Pieza:
     forma: entero            # índice de su forma (ver `formas_de`)
@@ -19,13 +22,30 @@ estructura Luz:
     alcance: decimal
     radio: decimal           # de lo que emite (una bombilla, o el objeto que brilla): el rayo de sombra para antes
 
+estructura ClipMalla:
+    segundos: decimal
+    claves: lista[lista[decimal]]
+
+estructura ParteAnimada:
+    pieza: entero
+    clip: entero
+    ultimo: entero
+    distancia: decimal
+    delta: lista[decimal]
+
 estructura Escena:
+    clips_malla: lista[ClipMalla]
+    indices_clip: diccionario[texto,entero]
+    partes_animadas: lista[ParteAnimada]
+    clip_actual: entero
+    paso_animacion: decimal
     piezas: lista[Pieza]
     luces: lista[Luz]
     sol_dir: lista[decimal]
     sol_color: lista[decimal]
     cielo: lista[decimal]
     horizonte: lista[decimal]
+    densidad_aire: decimal
     ambiente: decimal
     camara: lista[decimal]
     fov: decimal
@@ -52,6 +72,10 @@ estructura Escena:
     pieza_propia: lista[booleano]
     pieza_visible: lista[booleano]
     luz_id: lista[texto]
+    luz_esencial: lista[booleano]
+    marcar_luz: booleano
+    cupo_luz: entero
+    zonas_opt: lista[lista[decimal]]
     luz_factor: lista[decimal]
     luz_malla: lista[booleano]
     sol_id: texto
@@ -59,6 +83,12 @@ estructura Escena:
     # Los modelos .glb: cada parte es una forma más, después de las cápsulas (forma 6 + nº de alturas + su número).
     # Mientras se carga la escena las piezas de modelo llevan la forma −(número + 1); `cargar_escena` la corrige.
     modelo_tris: lista[lista[decimal]]
+    modelo_uv: lista[lista[decimal]]
+    modelo_normales: lista[lista[decimal]]
+    mapas: lista[lista[entero]]
+    mapa_material: diccionario[texto,entero]
+    pieza_mapa: lista[entero]
+    mapa_actual: entero
     modelo_numero: diccionario[texto, entero]
     modelo_primera: lista[entero]
     modelo_partes: lista[entero]
@@ -73,6 +103,7 @@ estructura Escena:
     # Las texturas (rutas en el proyecto) y, de cada pieza, cuál lleva (−1 ninguna) y cuántos metros mide cada repetición
     # (`escala_textura`). `tex_actual` y `tam_actual` son las de la pieza que se está creando.
     texturas: lista[texto]
+    lectura_pbr: lista[entero]
     material_textura: diccionario[texto, texto]
     pieza_textura: lista[entero]
     pieza_tam: lista[decimal]
@@ -85,7 +116,28 @@ estructura Escena:
     opacidad_actual: decimal
     recorte_actual: booleano
 
+    # Valores de escena. Cero conserva el ajuste heredado del proyecto.
+    perfil_rayos: entero
+    perfil_escala: entero
+    perfil_fps: entero
+    limitar_fps: booleano
+    radio_px_actual: decimal
+    radios_px: lista[decimal]
+    lado_textura: entero
+    umbral_actual: decimal
+    umbrales_lod: lista[decimal]
+    limite_actual: decimal
+    limites_pieza: lista[decimal]
+    indice_imagen: diccionario[texto,entero]
+    conjuntos_pbr: diccionario[texto,entero]
+    sombras_pieza: lista[booleano]
+    proyecta_actual: booleano
+    brillo_escena: decimal
+
     func crear(este):
+        este.proyecta_actual = verdadero
+        este.lado_textura = 1024
+        este.perfil_fps = 60
         este.sol_dir = [0.3, 0.8, 0.5]
         este.sol_color = [0.0, 0.0, 0.0]
         este.cielo = [0.04, 0.08, 0.06]
@@ -141,6 +193,47 @@ func color_lineal(t: texto) -> lista[decimal]:
 func escalado(c: lista[decimal], k: decimal) -> lista[decimal]:
     devolver [c[0] * k, c[1] * k, c[2] * k]
 
+func imagen_material(e:Escena,archivo:texto) -> entero:
+    si archivo == "" o contiene(archivo,"..") o contiene(archivo,":") o empieza_con(archivo,"/") o empieza_con(archivo,"\\"):
+        devolver -1
+    devolver registrar_canal(e,archivo,-1)
+
+# Solo las variantes que leen otro canal necesitan una vista de datos propia.
+func registrar_canal(e:Escena,archivo:texto,canal:entero) -> entero:
+    clave = "{canal}/"+archivo
+    si tiene(e.indice_imagen,clave):
+        devolver e.indice_imagen[clave]
+    e.indice_imagen[clave] = largo(e.texturas)
+    agregar(e.texturas,archivo)
+    agregar(e.lectura_pbr,canal)
+    devolver largo(e.texturas)-1
+
+func leer_canal_pbr(e:Escena,j:Json,p:entero,k:texto) -> entero:
+    ruta = texto_en(j,p,k,"")
+    si campo(j,p,k)>=0:
+        si k=="normal" y texto_en(j,p,"normal_y","")=="directx":
+            si ruta=="" o contiene(ruta,"..") o contiene(ruta,":") o empieza_con(ruta,"/") o empieza_con(ruta,"\\"):
+                devolver -1
+            devolver registrar_canal(e,ruta,3)
+        devolver imagen_material(e,ruta)
+    orm = texto_en(j,p,"orm","")
+    si orm=="" o contiene(orm,"..") o contiene(orm,":") o empieza_con(orm,"/") o empieza_con(orm,"\\"):
+        devolver -1
+    si k=="oclusion":
+        devolver registrar_canal(e,orm,0)
+    si k=="rugosidad":
+        devolver registrar_canal(e,orm,1)
+    si k=="metalico":
+        devolver registrar_canal(e,orm,2)
+    devolver -1
+
+func conjunto_mapas(e:Escena,canales:lista[entero]) -> entero:
+    clave = "{canales[0]}/{canales[1]}/{canales[2]}/{canales[3]}/{canales[4]}/{canales[5]}"
+    si no tiene(e.conjuntos_pbr,clave):
+        agregar(e.mapas,canales)
+        e.conjuntos_pbr[clave] = largo(e.mapas)
+    devolver e.conjuntos_pbr[clave]
+
 # El material de un archivo .mat: [r, g, b, rugosidad, metal, er, eg, eb].
 # shortcut: lee los nodos por su nombre de plantilla (tinte, rug, met, emi) y no evalúa el grafo ni las texturas;
 # portar `evaluarMaterial` de src/motor/materiales.js cuando haga falta.
@@ -174,6 +267,17 @@ func material(e: Escena, proyecto: texto, ruta: texto) -> lista[decimal]:
                     m[5 + k] = c[k] * fuerza
             sino si id == "opa":
                 m[8] = minimo(maximo(numero_en(j, n, "valor", 1.0), 0.0), 1.0)
+        pbr = campo(j,0,"pbr")
+        si pbr >= 0:
+            base_pbr = texto_en(j,pbr,"albedo","")
+            si base_pbr != "":
+                e.material_textura[ruta] = base_pbr
+                para k en rango(3):
+                    m[k] = 1.0
+            canales: lista[entero] = []
+            para canal en ["normal","rugosidad","metalico","oclusion","emision","altura"]:
+                agregar(canales,leer_canal_pbr(e,j,pbr,canal))
+            e.mapa_material[ruta] = conjunto_mapas(e,canales)
         # Como three.js: «transparente» sin opacidad propia es medio transparente.
         si superficie == "transparente" y m[8] >= 1.0:
             m[8] = 0.5
@@ -195,19 +299,36 @@ func termina_en(t: texto, final: texto) -> booleano:
 # La textura de un .mat (su número en `e.texturas`), o −1 si no tiene.
 func textura_de_material(e: Escena, proyecto: texto, ruta: texto) -> entero:
     material(e, proyecto, ruta)
+    e.mapa_actual = 0
+    si tiene(e.mapa_material,ruta):
+        e.mapa_actual = e.mapa_material[ruta]
     si no tiene(e.material_textura, ruta):
         devolver -1
-    archivo = e.material_textura[ruta]
-    para i en rango(largo(e.texturas)):
-        si e.texturas[i] == archivo:
-            devolver i
-    agregar(e.texturas, archivo)
-    devolver largo(e.texturas) - 1
+    devolver imagen_material(e,e.material_textura[ruta])
+
+func mapas_locales(e:Escena,j:Json,p:entero):
+    pbr_local = campo(j,p,"pbr")
+    si pbr_local < 0 o j.hijo[pbr_local] < 0:
+        devolver
+    si campo(j,pbr_local,"albedo") >= 0:
+        e.tex_actual = imagen_material(e,texto_en(j,pbr_local,"albedo",""))
+    canales_locales: lista[entero] = []
+    para clave_pbr en ["normal","rugosidad","metalico","oclusion","emision","altura"]:
+        ip = -1
+        si campo(j,pbr_local,clave_pbr) >= 0 o (campo(j,pbr_local,"orm")>=0 y (clave_pbr=="oclusion" o clave_pbr=="metalico" o clave_pbr=="rugosidad")):
+            ip = leer_canal_pbr(e,j,pbr_local,clave_pbr)
+        sino si e.mapa_actual > 0:
+            ip = e.mapas[e.mapa_actual-1][largo(canales_locales)]
+        agregar(canales_locales,ip)
+    e.mapa_actual = conjunto_mapas(e,canales_locales)
 
 # Añade una pieza con el nodo del que sale (y la textura que toca ahora: `tex_actual`).
 func pieza_nueva(e: Escena, pieza: Pieza, id: texto, local: lista[decimal], propia: booleano, visible: booleano):
+    si e.clip_actual>0:
+        agregar(e.partes_animadas,ParteAnimada(largo(e.piezas),e.clip_actual-1,-1,e.paso_animacion,identidad()))
     agregar(e.piezas, pieza)
     agregar(e.pieza_textura, e.tex_actual)
+    agregar(e.pieza_mapa,e.mapa_actual)
     agregar(e.pieza_opacidad, e.opacidad_actual)
     agregar(e.pieza_recorte, e.recorte_actual)
     agregar(e.pieza_tam, e.tam_actual)
@@ -215,12 +336,17 @@ func pieza_nueva(e: Escena, pieza: Pieza, id: texto, local: lista[decimal], prop
     agregar(e.pieza_local, local)
     agregar(e.pieza_propia, propia)
     agregar(e.pieza_visible, visible)
+    agregar(e.limites_pieza,e.limite_actual)
+    agregar(e.umbrales_lod,e.umbral_actual)
+    agregar(e.radios_px,e.radio_px_actual)
+    agregar(e.sombras_pieza,e.proyecta_actual)
 
 func luz_nueva(e: Escena, l: Luz, id: texto, factor: decimal, malla: booleano, visible: booleano):
     si no visible:
         l.color = [0.0, 0.0, 0.0]
     agregar(e.luces, l)
     agregar(e.luz_id, id)
+    agregar(e.luz_esencial,e.marcar_luz)
     agregar(e.luz_factor, factor)
     agregar(e.luz_malla, malla)
 
@@ -232,13 +358,36 @@ func visitar(j: Json, n: entero, padre: lista[decimal], e: Escena, proyecto: tex
     id = texto_en(j, n, "id", "")
     p = campo(j, n, "props")
     e.tex_actual = -1
+    e.mapa_actual = 0
     e.opacidad_actual = 1.0
     e.recorte_actual = falso
     g = por(padre, transformar(vector_en(j, p, "posicion", 0.0), vector_en(j, p, "rotacion", 0.0), vector_en(j, p, "escala", 1.0)))
     tipo = texto_en(j, n, "tipo", "")
+    e.limite_actual = 0.0
+    e.proyecta_actual = cierto_en(j,p,"sombras",verdadero)
+    e.marcar_luz = cierto_en(j,p,"luz_esencial",falso)
+    clip_padre = e.clip_actual
+    distancia_padre = e.paso_animacion
+    anim = texto_en(j,p,"animaciones_3d","")
+    si termina_en(anim,".anim3d") y no contiene(anim,"..") y no contiene(anim,":") y no empieza_con(anim,"/") y no empieza_con(anim,"\\"):
+        si no tiene(e.indices_clip,anim):
+            e.indices_clip[anim] = 0
+            si existe_archivo(proyecto+"/"+anim):
+                datos_clip = leer_json(leer_archivo(proyecto+"/"+anim))
+                pista = clip_de_malla(datos_clip)
+                si largo(pista.claves)>=2:
+                    agregar(e.clips_malla,pista)
+                    e.indices_clip[anim] = largo(e.clips_malla)
+        e.clip_actual = e.indices_clip[anim]
+        e.paso_animacion = maximo(0.0,numero_en(j,p,"animar_desde",30.0))
+    # En un personaje el clip es visual, se hereda en la malla, no en la cápsula.
+    clip_hijos = e.clip_actual
+    si tipo!="Malla3D":
+        e.clip_actual = 0
+    si tipo == "Malla3D":
+        e.limite_actual = minimo(5000.0,maximo(0.0,numero_en(j,p,"distancia_dibujo",0.0)))
     si tipo == "Malla3D" y texto_en(j, p, "modo", "solido") != "hueco":
-        # shortcut: los huecos (CSG) no recortan y los modelos .glb y .malla no se dibujan; portarlos cuando el
-        # juego nativo los necesite.
+        # Los huecos CSG todavía no recortan la geometría.
         malla = texto_en(j, p, "malla", "cubo")
         m = [0.0, 0.0, 0.0, numero_en(j, p, "rugosidad", 0.7), numero_en(j, p, "metalico", 0.0), 0.0, 0.0, 0.0]
         c = color_lineal(texto_en(j, p, "color", "#8A8F8C"))
@@ -253,9 +402,15 @@ func visitar(j: Json, n: entero, padre: lista[decimal], e: Escena, proyecto: tex
         color = [m[0], m[1], m[2]]
         emision = [m[5], m[6], m[7]]
         propio = texto_en(j, p, "material", "") == ""
+        si propio y no termina_en(malla, ".glb") y no termina_en(malla, ".malla"):
+            agua = numero_en(j, p, "humedad", 0.0)
+            color = escalado(color, tinte_humedo(agua, m[4]))
+            m[3] = rugosidad_humeda(m[3], agua)
         e.tam_actual = numero_en(j, p, "escala_textura", 2.0)
         si no propio:
             e.tex_actual = textura_de_material(e, proyecto, texto_en(j, p, "material", ""))
+        si no termina_en(malla,".glb") y no termina_en(malla,".malla"):
+            mapas_locales(e,j,p)
         si termina_en(malla, ".glb") o termina_en(malla, ".malla"):
             # Un .malla envuelve un .glb: de qué modelo sale (`fuente`), un .mat por nombre de material (`ranuras`),
             # su escala y cómo choca. shortcut: `eje_arriba`, los niveles de detalle y `empujable` (choca como sólido)
@@ -265,6 +420,9 @@ func visitar(j: Json, n: entero, padre: lista[decimal], e: Escena, proyecto: tex
             choca_modelo = texto_en(j, p, "colision", "caja")
             ranura_nombre: lista[texto] = []
             ranura_mat: lista[texto] = []
+            para ranura_glb en hijos(j,campo(j,p,"ranuras")):
+                agregar(ranura_nombre,texto_en(j,ranura_glb,"nombre",""))
+                agregar(ranura_mat,texto_en(j,ranura_glb,"material",""))
             si termina_en(malla, ".malla"):
                 ruta_modelo = ""
                 si existe_archivo(proyecto + "/" + malla):
@@ -283,30 +441,57 @@ func visitar(j: Json, n: entero, padre: lista[decimal], e: Escena, proyecto: tex
             sino:
                 gm = por(g, transformar([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [escala_modelo, escala_modelo, escala_modelo]))
                 local_modelo = transformar([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [escala_modelo, escala_modelo, escala_modelo])
-                para f en rango(e.modelo_primera[k], e.modelo_primera[k] + e.modelo_partes[k]):
-                    # Su material: el .mat del Inspector (todo el modelo), o el de su ranura, o el del glTF.
-                    c_parte = e.modelo_color[f]
-                    r_parte = e.modelo_rugosidad[f]
-                    m_parte = e.modelo_metal[f]
-                    em_parte = e.modelo_emision[f]
-                    mat_parte = texto_en(j, p, "material", "")
-                    si mat_parte == "":
-                        para q en rango(largo(ranura_nombre)):
-                            si ranura_nombre[q] == e.modelo_material[f]:
-                                mat_parte = ranura_mat[q]
-                    e.tex_actual = -1
-                    e.opacidad_actual = 1.0
-                    e.recorte_actual = falso
-                    si mat_parte != "":
-                        e.tex_actual = textura_de_material(e, proyecto, mat_parte)
-                        mp = material(e, proyecto, mat_parte)
-                        e.opacidad_actual = mp[8]
-                        e.recorte_actual = mp[9] > 0.5
-                        c_parte = [mp[0], mp[1], mp[2]]
-                        r_parte = mp[3]
-                        m_parte = mp[4]
-                        em_parte = [mp[5], mp[6], mp[7]]
-                    pieza_nueva(e, Pieza(-(f + 1), gm, c_parte, r_parte, m_parte, em_parte), id, local_modelo, falso, se_ve)
+                # El nivel lejano conserva el identificador de la pieza. La caja de colisión sale solo del original.
+                niveles_modelo = [k]
+                lejano = texto_en(j,p,"lod_modelo","")
+                si admitir_lod y lejano != ruta_modelo y termina_en(lejano,".glb") y no contiene(lejano,"..") y no contiene(lejano,":") y no empieza_con(lejano,"/") y no empieza_con(lejano,"\\"):
+                    segundo_lod = modelo_de(e,proyecto,lejano)
+                    si segundo_lod >= 0 y e.modelo_partes[segundo_lod] > 0:
+                        agregar(niveles_modelo,segundo_lod)
+                pixeles_lod = numero_en(j,p,"lod_px",0.0)
+                si largo(niveles_modelo)==2 y pixeles_lod>0.0:
+                    # Ambas mallas comparten una sola esfera. Así no se abre un hueco al cambiar.
+                    limites_m = e.modelo_caja[k]
+                    longitud = 0.0
+                    para fila_m en rango(3):
+                        max_eje = 0.0
+                        para col_m en rango(3):
+                            max_eje += abs(gm[4*fila_m+col_m])*maximo(abs(limites_m[col_m]),abs(limites_m[col_m+3]))
+                        longitud += max_eje*max_eje
+                    e.radio_px_actual = (raiz(longitud)+0.01)/pixeles_lod
+                para variante en niveles_modelo:
+                    si largo(niveles_modelo) == 2:
+                        e.umbral_actual = maximo(1.0,minimo(5000.0,numero_en(j,p,"lod_desde",25.0)))
+                        si variante != k:
+                            e.umbral_actual = -e.umbral_actual
+                    para f en rango(e.modelo_primera[variante], e.modelo_primera[variante] + e.modelo_partes[variante]):
+                        # Su material: el .mat del Inspector (todo el modelo), o el de su ranura, o el del glTF.
+                        c_parte = e.modelo_color[f]
+                        r_parte = e.modelo_rugosidad[f]
+                        m_parte = e.modelo_metal[f]
+                        em_parte = e.modelo_emision[f]
+                        mat_parte = texto_en(j, p, "material", "")
+                        si mat_parte == "":
+                            para q en rango(largo(ranura_nombre)):
+                                si ranura_nombre[q] == e.modelo_material[f]:
+                                    mat_parte = ranura_mat[q]
+                        e.tex_actual = -1
+                        e.mapa_actual = 0
+                        e.opacidad_actual = 1.0
+                        e.recorte_actual = falso
+                        si mat_parte != "":
+                            e.tex_actual = textura_de_material(e, proyecto, mat_parte)
+                            mp = material(e, proyecto, mat_parte)
+                            e.opacidad_actual = mp[8]
+                            e.recorte_actual = mp[9] > 0.5
+                            c_parte = [mp[0], mp[1], mp[2]]
+                            r_parte = mp[3]
+                            m_parte = mp[4]
+                            em_parte = [mp[5], mp[6], mp[7]]
+                        mapas_locales(e,j,p)
+                        pieza_nueva(e, Pieza(-(f + 1), gm, c_parte, r_parte, m_parte, em_parte), id, local_modelo, falso, se_ve)
+                e.umbral_actual = 0.0
+                e.radio_px_actual = 0.0
                 si choca_modelo != "ninguna" y choca_modelo != "area":
                     cm = e.modelo_caja[k]
                     agregar(e.cajas_solidas, por(gm, transformar([(cm[0] + cm[3]) / 2, (cm[1] + cm[4]) / 2, (cm[2] + cm[5]) / 2], [0.0, 0.0, 0.0], [cm[3] - cm[0], cm[4] - cm[1], cm[5] - cm[2]])))
@@ -389,10 +574,18 @@ func visitar(j: Json, n: entero, padre: lista[decimal], e: Escena, proyecto: tex
     sino si tipo == "Entorno":
         e.cielo = color_lineal(texto_en(j, p, "cielo", "#0B1410"))
         e.horizonte = color_lineal(texto_en(j, p, "horizonte", "#1A2620"))
+        si cierto_en(j,p,"niebla",falso):
+            e.densidad_aire = minimo(0.25,maximo(0.0,numero_en(j,p,"densidad",0.0)))
         e.ambiente = numero_en(j, p, "ambiente", 0.35)
         e.entorno_id = id
+        e.brillo_escena = 0.0
+        si cierto_en(j,p,"resplandor",verdadero):
+            e.brillo_escena = minimo(8.0,maximo(0.0,numero_en(j,p,"intensidad_resplandor",0.5)))
+    e.clip_actual = clip_hijos
     para h en hijos(j, campo(j, n, "hijos")):
         visitar(j, h, g, e, proyecto, se_ve)
+    e.clip_actual = clip_padre
+    e.paso_animacion = distancia_padre
 
 # El número del modelo .glb de esa ruta (lo lee la primera vez), o −1 si no se puede leer.
 func modelo_de(e: Escena, proyecto: texto, ruta: texto) -> entero:
@@ -409,6 +602,8 @@ func modelo_de(e: Escena, proyecto: texto, ruta: texto) -> entero:
     agregar(e.modelo_caja, md.caja)
     para parte en md.partes:
         agregar(e.modelo_tris, parte.triangulos)
+        agregar(e.modelo_uv, parte.uv)
+        agregar(e.modelo_normales,parte.normales)
         agregar(e.modelo_material, parte.material)
         agregar(e.modelo_color, parte.color)
         agregar(e.modelo_rugosidad, parte.rugosidad)
@@ -419,13 +614,49 @@ func modelo_de(e: Escena, proyecto: texto, ruta: texto) -> entero:
 
 # La escena pedida o, sin ella, la principal del proyecto.
 func cargar_escena(proyecto: texto, escena: texto) -> Escena:
-    e = Escena()
     ruta = escena
     si ruta == "":
         j = leer_json(leer_archivo(proyecto + "/proyecto.falcon"))
         ruta = texto_en(j, 0, "escena_principal", "")
-    j = leer_json(leer_archivo(proyecto + "/" + ruta))
+    devolver escena_desde_texto(proyecto,leer_archivo(proyecto + "/" + ruta))
+
+func escena_desde_texto(proyecto:texto,datos_escena:texto) -> Escena:
+    e = Escena()
+    j = leer_json(datos_escena)
+    # Cero o campo ausente hereda el ajuste del proyecto. Los valores antiguos de graficos siguen vigentes.
+    valores = [0,0,60,1024]
+    claves = ["opt_rayos","opt_escala","opt_fps","opt_texturas"]
+    si proyecto != "" y existe_archivo(proyecto+"/proyecto.falcon"):
+        pj = leer_json(leer_archivo(proyecto+"/proyecto.falcon"))
+        para i en rango(4):
+            valores[i] = entero(minimo(1024.0,maximo(0.0,numero_en(pj,0,claves[i],decimal(valores[i])))))
+    para i en rango(4):
+        local = numero_en(j,0,claves[i],0)
+        si local > 0 y local <= 1024:
+            valores[i] = entero(local)
+    si valores[0] <= 4:
+        e.perfil_rayos = valores[0]
+    si valores[1] <= 8:
+        e.perfil_escala = valores[1]
+    e.limitar_fps = cierto_en(j,0,"opt_limitar",falso)
+    fps_escena = valores[2]
+    si fps_escena == 30 o fps_escena == 60 o fps_escena == 90 o fps_escena == 120:
+        e.perfil_fps = entero(fps_escena)
+    lado = valores[3]
+    si lado == 128 o lado == 256 o lado == 512:
+        e.lado_textura = entero(lado)
+    e.cupo_luz = entero(minimo(32.0,maximo(1.0,numero_en(j,0,"opt_luces",32.0))))
+    para zona en hijos(j,campo(j,0,"zonas_opt")):
+        centro = vector_en(j,zona,"centro",0.0)
+        mitad = vector_en(j,zona,"semiejes",0.0)
+        si mitad[0]>0.0 y mitad[1]>0.0 y mitad[2]>0.0:
+            fps_local = minimo(240.0,maximo(15.0,numero_en(j,zona,"fps",decimal(e.perfil_fps))))
+            exposicion_z = minimo(4.0,maximo(0.25,numero_en(j,zona,"exposicion",1.0)))
+            agregar(e.zonas_opt,[centro[0],centro[1],centro[2],mitad[0],mitad[1],mitad[2],numero_en(j,zona,"prioridad",0.0),fps_local,exposicion_z])
     visitar(j, campo(j, 0, "raiz"), identidad(), e, proyecto, verdadero)
+    priorizar_luces(e)
+    e.limite_actual = 0.0
+    e.proyecta_actual = verdadero
     # Las partes de los modelos van después de las cápsulas, que ya se saben todas.
     para pieza en e.piezas:
         si pieza.forma < 0:
@@ -453,3 +684,87 @@ func normal_de_forma(e: Escena, i: entero) -> lista[decimal]:
     si i == F_CAPSULA:
         devolver [3.0, 0.32, 0.18]
     devolver [0.0, 0.0, 0.0]
+
+# Mantener el orden de autor salvo que pida un límite explícito o marque una luz.
+# No se alteran identificadores de escena ni datos de la lógica.
+func priorizar_luces(e:Escena):
+    total = largo(e.luces)
+    esenciales = 0
+    para marcada en e.luz_esencial:
+        si marcada:
+            esenciales += 1
+    e.cupo_luz = minimo(32,maximo(e.cupo_luz,esenciales))
+    si esenciales>32:
+        imprimir("Falcon: hay más de 32 luces esenciales. Se conservan las primeras 32.")
+    si total<=e.cupo_luz o (esenciales==0 y e.cupo_luz==32):
+        devolver
+    pesos: lista[decimal] = []
+    para i en rango(total):
+        l = e.luces[i]
+        d2 = 1.0
+        para k en rango(3):
+            dif = l.pos[k]-e.camara[4*k+3]
+            d2 += dif*dif
+        fuerza = maximo(0.0,l.color[0]+l.color[1]+l.color[2])
+        alcance = 1.0
+        si l.alcance>0.0:
+            alcance = minimo(1.0,l.alcance*l.alcance/d2)
+        agregar(pesos,fuerza*alcance/d2)
+    para i en rango(e.cupo_luz):
+        mejor = i
+        para j en rango(i+1,total):
+            si (e.luz_esencial[j] y no e.luz_esencial[mejor]) o (e.luz_esencial[j]==e.luz_esencial[mejor] y pesos[j]>pesos[mejor]):
+                mejor = j
+        si mejor!=i:
+            aux_l = e.luces[i]
+            e.luces[i] = e.luces[mejor]
+            e.luces[mejor] = aux_l
+            aux_id = e.luz_id[i]
+            e.luz_id[i] = e.luz_id[mejor]
+            e.luz_id[mejor] = aux_id
+            aux_m = e.luz_malla[i]
+            e.luz_malla[i] = e.luz_malla[mejor]
+            e.luz_malla[mejor] = aux_m
+            aux_e = e.luz_esencial[i]
+            e.luz_esencial[i] = e.luz_esencial[mejor]
+            e.luz_esencial[mejor] = aux_e
+            aux_f = e.luz_factor[i]
+            e.luz_factor[i] = e.luz_factor[mejor]
+            e.luz_factor[mejor] = aux_f
+            aux_p = pesos[i]
+            pesos[i] = pesos[mejor]
+            pesos[mejor] = aux_p
+    imprimir("FALCON-LUCES",esenciales,e.cupo_luz,total)
+
+func zona_activa(zonas:lista[lista[decimal]],pos:lista[decimal]) -> entero:
+    elegida = -1
+    para i en rango(largo(zonas)):
+        z = zonas[i]
+        si abs(pos[0]-z[0])<=z[3] y abs(pos[1]-z[1])<=z[4] y abs(pos[2]-z[2])<=z[5]:
+            si elegida<0 o z[6]>zonas[elegida][6]:
+                elegida = i
+    devolver elegida
+
+
+# Clip local cíclico para mallas rígidas. Interpolación en segundos con claves equidistantes.
+func clip_de_malla(j:Json) -> ClipMalla:
+    vacias: lista[lista[decimal]] = []
+    segundos = numero_en(j,0,"segundos",0.0)
+    pista = ClipMalla(segundos,vacias)
+    si segundos<0.01 o segundos>86400.0:
+        devolver pista
+    para clave en hijos(j,campo(j,0,"fotogramas")):
+        pos = vector_en(j,clave,"posicion",0.0)
+        rot = vector_en(j,clave,"rotacion",0.0)
+        agregar(pista.claves,[pos[0],pos[1],pos[2],rot[0],rot[1],rot[2]])
+    devolver pista
+
+func pose_malla(clip:ClipMalla,t:decimal) -> lista[decimal]:
+    fase = t/clip.segundos
+    paso = (fase-decimal(entero(fase)))*decimal(largo(clip.claves)-1)
+    i = minimo(largo(clip.claves)-2,entero(paso))
+    mezcla = paso-decimal(i)
+    v: lista[decimal] = []
+    para eje en rango(6):
+        agregar(v,clip.claves[i][eje]*(1.0-mezcla)+clip.claves[i+1][eje]*mezcla)
+    devolver transformar([v[0],v[1],v[2]],[v[3],v[4],v[5]],[1.0,1.0,1.0])

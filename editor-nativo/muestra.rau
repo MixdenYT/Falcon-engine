@@ -1,0 +1,102 @@
+# Miniatura del material en luz de estudio. Las texturas se reducen una vez por edición.
+importar windows
+importar modelos
+importar documento
+importar json
+importar texturas2d
+importar nativo.bufer
+
+externa "gdiplus.dll" func GdipCreateBitmapFromScan0(w:i32,h:i32,paso:i32,formato:i32,bits:entero,salida:entero) -> i32
+externa "gdiplus.dll" func GdipGetImageGraphicsContext(im:entero,g:entero) -> i32
+externa "gdiplus.dll" func GdipDrawImageRectI(g:entero,im:entero,x:i32,yy:i32,w:i32,h:i32) -> i32
+externa "gdiplus.dll" func GdipDeleteGraphics(g:entero) -> i32
+
+global canales_muestra = ["albedo","normal","rugosidad","metalico","oclusion","emision","altura"]
+global mapas_muestra: lista[Bufer] = []
+global imagen_muestra = bufer(192*192*4)
+global listos_muestra: lista[entero] = []
+global faltan_muestra = 0
+global giro_muestra = 0
+
+func leer_muestra(archivo:texto,destino:Bufer) -> booleano:
+    si no iniciar_imagenes() o no existe_archivo(archivo):
+        devolver falso
+    b = bufer(48)
+    nombre = ancho(reemplazar(archivo,"/","\\"))
+    ok = falso
+    si GdipCreateBitmapFromFile(nombre.dir,b.dir) == 0:
+        im = leer_i64(b,0)
+        GdipGetImageWidth(im,direccion(b,24))
+        GdipGetImageHeight(im,direccion(b,28))
+        w = leer_i32(b,24)
+        h = leer_i32(b,28)
+        si w > 0 y h > 0 y w <= 8192 y h <= 8192 y GdipCreateBitmapFromScan0(192,192,768,2498570,destino.dir,direccion(b,8)) == 0:
+            reducido = leer_i64(b,8)
+            si GdipGetImageGraphicsContext(reducido,direccion(b,16)) == 0:
+                g = leer_i64(b,16)
+                ok = GdipDrawImageRectI(g,im,0,0,192,192) == 0
+                GdipDeleteGraphics(g)
+            GdipDisposeImage(reducido)
+        GdipDisposeImage(im)
+    soltar_bufer(b)
+    soltar_bufer(nombre)
+    devolver ok
+
+func valor_muestra(c:entero,offset:entero,defecto:decimal) -> decimal:
+    si listos_muestra[c] == 0:
+        devolver defecto
+    devolver leer_u8(mapas_muestra[c],offset)/255.0
+
+func esfera_muestra():
+    para py en rango(192):
+        ny = (95.5-py)/86.0
+        para px en rango(192):
+            pos = (py*192+px)*4
+            nx = (px-95.5)/86.0
+            rad = 1.0-nx*nx-ny*ny
+            si rad <= 0.0:
+                poner_i32(imagen_muestra,pos,921104)
+                continuar
+            nz = raiz(rad)
+            u = (entero(96+atan2(nx,nz)*96.0/PI)+giro_muestra+192)%192
+            v = maximo(0,minimo(191,entero(96-asen(ny)*192.0/PI)))
+            uv = (v*192+u)*4
+            rug = valor_muestra(2,uv,0.5)
+            met = valor_muestra(3,uv,0.0)
+            ao = valor_muestra(4,uv,1.0)
+            relieve = valor_muestra(6,uv,0.5)
+            dx = 2*valor_muestra(1,uv+2,0.5)-1+relieve-valor_muestra(6,(v*192+(u+1)%192)*4,0.5)
+            dy = 2*valor_muestra(1,uv+1,0.5)-1+valor_muestra(6,(minimo(191,v+1)*192+u)*4,0.5)-relieve
+            # Perturbación en los ejes tangentes de la esfera.
+            horizontal = maximo(0.001,raiz(1-ny*ny))
+            norm = raiz(1+dx*dx+dy*dy)
+            sx = (nx+dx*nz/horizontal-dy*nx*ny/horizontal)/norm
+            sy = (ny+dy*horizontal)/norm
+            sz = (nz-dx*nx/horizontal-dy*nz*ny/horizontal)/norm
+            luz = maximo(0.0,-0.52*sx+0.69*sy+0.50*sz)
+            mitad = maximo(0.0,-0.30*sx+0.40*sy+0.866*sz)
+            brillo = potencia(mitad,4.0+150*(1-rug)*(1-rug))
+            borde = potencia(1-nz,3.0)
+            para k en rango(3):
+                tinte = valor_muestra(0,uv+k,0.62)
+                em = valor_muestra(5,uv+k,0.0)
+                difuso = tinte*(0.62+0.85*luz)*(1-0.42*met)*ao
+                especular = (0.32*(1-met)+tinte*met)*(brillo*(1.7-rug)+borde*0.68)
+                poner_u8(imagen_muestra,pos+k,entero(minimo(255.0,255*(difuso+especular+em))))
+
+func cargar_muestra(d:Documento,r:texto):
+    p = campo(d.j,0,"pbr")
+    listos_muestra = []
+    faltan_muestra = 0
+    raiz_mat = raiz_proyecto(r)
+    para i en rango(largo(canales_muestra)):
+        si i >= largo(mapas_muestra):
+            agregar(mapas_muestra,bufer(192*192*4))
+        archivo = texto_en(d.j,p,canales_muestra[i],"")
+        si relativa_valida(archivo) y leer_muestra(raiz_mat+archivo,mapas_muestra[i]):
+            agregar(listos_muestra,1)
+        sino:
+            agregar(listos_muestra,0)
+            si archivo != "":
+                faltan_muestra += 1
+    esfera_muestra()

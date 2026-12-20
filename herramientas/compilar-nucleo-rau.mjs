@@ -5,6 +5,7 @@ import { readFile, writeFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import '../pruebas/dom.js';
 import { compiladorRau } from '../src/rau/puente.js';
+import { compilarAtmosfera } from './compilar-atmosfera.mjs';
 
 const ruta = (parte) => fileURLToPath(new URL('../src/' + parte + '/rau/', import.meta.url));
 
@@ -23,6 +24,12 @@ export async function compilarNucleo(parte = 'motor') {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const gpu = new URL('../src/motor/gpu/atmosfera.generado.js', import.meta.url);
+  const codigo = await compilarAtmosfera();
+  if (process.argv.includes('--comprobar')) {
+    if ((await readFile(gpu, 'utf8')).replace(/\r/g, '') !== codigo) throw Error('Vuelve a compilar atmosfera.rau');
+    console.log('atmosfera.rau al día');
+  } else await writeFile(gpu, codigo);
   for (const [parte, nombre] of [['motor', 'nucleo.wasm'], ['editor', 'editor.wasm']]) {
     const destino = ruta(parte) + nombre;
     const modulo = await compilarNucleo(parte);

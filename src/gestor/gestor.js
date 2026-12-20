@@ -346,7 +346,7 @@ const ILUSTRACION_PLANTILLA = {
 const NIVEL_PLANTILLA = {
   curso: 'empezar', vacio2d: 'empezar', vacio3d: 'empezar', plataformas: 'empezar', recolector: 'empezar', academia_blueprints: 'empezar', topdown: 'empezar',
   puzzle: 'intermedio', mazmorra: 'intermedio',
-  pruebas_luz: 'avanzado', shooter_tercera: 'avanzado', shooter_primera: 'avanzado',
+  patio_lluvia: 'avanzado', pruebas_luz: 'avanzado', shooter_tercera: 'avanzado', shooter_primera: 'avanzado',
 };
 const NIVELES = { empezar: 'Para empezar', intermedio: 'Intermedio', avanzado: 'Avanzado' };
 const nivelDe = (p) => NIVEL_PLANTILLA[p.id] || 'intermedio';

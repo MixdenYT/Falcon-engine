@@ -1,0 +1,582 @@
+importar panel
+importar activos
+importar windows
+importar nativo.bufer
+importar documento
+importar json
+
+externa "kernel32.dll" func GetEnvironmentVariableW(k:entero,p:entero,n:u32) -> u32
+externa "kernel32.dll" func CreateDirectoryW(dir:entero,seg:entero) -> booleano
+externa "kernel32.dll" func CopyFileW(a:entero,b:entero,exclusivo:booleano) -> booleano
+importar identidad
+
+global plant_ids = ["vacio2d","vacio3d","academia_blueprints","plataformas","topdown","recolector","puzzle","mazmorra","circuito","shooter_tercera","shooter_primera","pruebas_luz","patio_lluvia","curso","variante","logo"]
+global plant_nombres = ["Juego 2D","Juego 3D","Academia de Blueprints","Plataformas","Aventura top-down","Recolector 3D","Puzle de cajas","Mazmorra 3D","Circuito y túnel de viento","Shooter · Base abierta","Shooter · CQB","Pruebas de iluminación","Patio después de la lluvia","Mi primer juego"]
+global plant_desc = ["Sprites, mosaicos y física 2D","Mallas, luces y cámara en primera o tercera persona","67 laboratorios de programación visual","Salta, recoge monedas y esquiva enemigos","Explora y recoge gemas","Encuentra las cinco monedas","Empuja las cajas hasta su destino","Explora una sala con antorchas","Vehículos y aerodinámica","Tercera persona y combate","Combate en primera persona","Luz, sombras y reflejos","Santuario al anochecer","Curso guiado de iniciación"]
+global niveles_g = [1,1,1,1,1,1,2,2,3,3,3,3,3,1]
+global titulos_g = ["Todas","Para empezar","Intermedio","Avanzado"]
+global pagina_g = 0
+global filtro_g = 0
+global paso_g = 0
+global plantilla_g = 1
+global sencillo_g = falso
+global dir_g = ""
+global ruta_datos_g = ""
+global ruta_proyectos_g = ""
+global proyectos_g: lista[texto] = []
+global nombres_g: lista[texto] = []
+global tipos_g: lista[texto] = []
+global zonas_g: lista[entero] = []
+global imagenes_g: lista[Bufer] = []
+global grande_g = 0
+global medio_g = 0
+global texto_g = 0
+global pequeno_g = 0
+global campo_g = 0
+global destino_g = 0
+global mensaje_g = ""
+global verde_g = color(61,220,132)
+global blanco_g = color(231,237,233)
+global gris_g = color(169,181,174)
+global oscuro_g = color(5,6,5)
+global base_g = color(14,18,16)
+global linea_g = color(35,42,38)
+
+func entorno_g(k:texto) -> texto:
+    clave = ancho(k)
+    buf = bufer(65536)
+    GetEnvironmentVariableW(clave.dir,buf.dir,32768)
+    valor = de_windows(buf)
+    soltar_bufer(buf)
+    soltar_bufer(clave)
+    devolver valor
+
+func alta_g(f:texto):
+    si contiene(proyectos_g,f) o no existe_archivo(f) o es_carpeta(f):
+        devolver
+    d = Documento(leer_archivo(f))
+    si analizar(d):
+        agregar(proyectos_g,f)
+        agregar(nombres_g,texto_en(d.j,0,"nombre","Proyecto"))
+        agregar(tipos_g,texto_en(d.j,0,"tipo","2D"))
+
+func preparar_inicio(base:texto):
+    dir_g = base+"Plantillas\\"
+    ruta_datos_g = entorno_g("APPDATA")+"\\Falcon Engine\\falcon-datos.json"
+    ruta_proyectos_g = entorno_g("USERPROFILE")+"\\Documents\\Falcon Engine Proyectos"
+    grande_g = fuente_ui("Manrope ExtraBold",30,400)
+    medio_g = fuente_ui("Manrope",19,700)
+    texto_g = fuente_ui("Manrope",16,700)
+    pequeno_g = fuente_ui("Manrope Medium",12,400)
+    campo_g = control(121,"EDIT",1073741952,normal)
+    destino_g = control(122,"EDIT",1073741952,mono)
+    poner(destino_g,ruta_proyectos_g)
+    cuenta = bufer(4)
+    para id en plant_ids:
+        p = ancho(dir_g+id+".bmp")
+        f = CreateFileW(p.dir,2147483648,1,0,3,128,0)
+        img = bufer(532480)
+        si f != -1 y f != 0:
+            ReadFile(f,img.dir,532480,cuenta.dir,0)
+            CloseHandle(f)
+        agregar(imagenes_g,img)
+        soltar_bufer(p)
+    soltar_bufer(cuenta)
+    si existe_archivo(base+"recientes-rau.txt"):
+        para rec en dividir(leer_archivo(base+"recientes-rau.txt"),"\n"):
+            alta_g(rec)
+    si existe_archivo(ruta_datos_g):
+        d = Documento(leer_archivo(ruta_datos_g))
+        si analizar(d):
+            para item en hijos(d.j,campo(d.j,0,"recientes")):
+                alta_g(reemplazar(texto_en(d.j,item,"ruta",""),"/","\\")+"\\proyecto.falcon")
+    alta_g(base+"Ejemplo\\proyecto.falcon")
+
+
+func mkdir_g(r:texto) -> booleano:
+    dst = ancho(r)
+    ok = CreateDirectoryW(dst.dir,0)
+    soltar_bufer(dst)
+    devolver ok
+
+func copiar_plantilla(origen:texto,destino:texto) -> booleano:
+    patron = ancho(origen+"\\*")
+    datos = bufer(592)
+    h = FindFirstFileW(patron.dir,datos.dir)
+    soltar_bufer(patron)
+    ok = h != -1 y h != 0
+    sigue = ok
+    mientras sigue y ok:
+        f = de_windows(Bufer(direccion(datos,44),520))
+        atr = leer_i32(datos,0)
+        si f != "." y f != ".." y f != "proyecto.falcon" y atr//1024%2 == 0:
+            src = origen+"\\"+f
+            dst = destino+"\\"+f
+            si atr//16%2 != 0:
+                ok = mkdir_g(dst) y copiar_plantilla(src,dst)
+            sino si directorio_activo(f) != "":
+                a = ancho(src)
+                b = ancho(dst)
+                ok = CopyFileW(a.dir,b.dir,verdadero)
+                soltar_bufer(a)
+                soltar_bufer(b)
+        sigue = FindNextFileW(h,datos.dir)
+    si h != -1 y h != 0:
+        FindClose(h)
+    soltar_bufer(datos)
+    devolver ok
+
+func crear_desde_g(base:texto,nombre:texto) -> texto:
+    si largo(nombre)==0 o largo(nombre)>90 o no relativa_valida(nombre) o contiene(nombre,"/") o contiene(nombre,"\\") o contiene(nombre,"\"") o termina_con(nombre,".") o termina_con(nombre," "):
+        mensaje_g = "Escribe un nombre de carpeta válido."
+        devolver ""
+    plantilla = dir_g+plant_ids[plantilla_g]
+    si no existe_archivo(plantilla+"\\proyecto.falcon"):
+        mensaje_g = "Plantilla no instalada."
+        devolver ""
+    fin = base+"\\"+nombre
+    si no es_carpeta(base):
+        mkdir_g(base)
+    si no mkdir_g(fin):
+        mensaje_g = "Carpeta ocupada o no disponible."
+        devolver ""
+    si no copiar_plantilla(plantilla,fin):
+        mensaje_g = "No se pudo completar la copia."
+        devolver ""
+    modo = "avanzado"
+    si sencillo_g:
+        modo = "sencillo"
+    datos = reemplazar(leer_archivo(plantilla+"\\proyecto.falcon"),comillas("__NOMBRE_FALCON__"),comillas(nombre))
+    datos = reemplazar(datos,"\"modo_editor\": \"sencillo\"","\"modo_editor\": \"avanzado\"")
+    datos = reemplazar(datos,"\"modo_editor\": \"avanzado\"","\"modo_editor\": "+comillas(modo))
+    archivo = fin+"\\proyecto.falcon"
+    si escribir_seguro(archivo,datos,"",verdadero):
+        devolver archivo
+    mensaje_g = "No se pudo guardar el proyecto."
+    devolver ""
+
+func arte_g(dc:entero,i:entero,x:entero,yy:entero,w:entero,h:entero):
+    b = bufer(40)
+    poner_i32(b,0,40)
+    poner_i32(b,4,520)
+    poner_i32(b,8,-256)
+    poner_u16(b,12,1)
+    poner_u16(b,14,32)
+    StretchDIBits(dc,x,yy,w,h,0,0,520,256,imagenes_g[i].dir,b.dir,0,13369376)
+    soltar_bufer(b)
+
+func zona_g(x:entero,yy:entero,w:entero,h:entero,id:entero):
+    para n en [x,yy,x+w,yy+h,id]:
+        agregar(zonas_g,n)
+
+func click_g(x:entero,yy:entero) -> entero:
+    para j en rango(largo(zonas_g)//5):
+        i = largo(zonas_g)-5-j*5
+        si x >= zonas_g[i] y x < zonas_g[i+2] y yy >= zonas_g[i+1] y yy < zonas_g[i+3]:
+            devolver zonas_g[i+4]
+    devolver 0
+
+func btn_g(dc:entero,x:entero,yy:entero,w:entero,s:texto,id:entero,on:booleano):
+    c = color(21,27,23)
+    t = blanco_g
+    si on:
+        c = verde_g
+        t = oscuro_g
+    caja_ui(dc,x,yy,w,40,c,linea_g,10)
+    etiqueta(dc,x,yy,w,40,s,t,negrita,1)
+    zona_g(x,yy,w,40,id)
+
+func mover_g(v:entero,x:entero,yy:entero,w:entero):
+    MoveWindow(v,x,yy,w,24,verdadero)
+    ShowWindow(v,5)
+
+func vista_g(p:entero):
+    pagina_g = p
+    paso_g = 0
+    mensaje_g = ""
+    ShowWindow(campo_g,0)
+    ShowWindow(destino_g,0)
+    si p == 0:
+        poner(campo_g,"")
+    si p == 4:
+        poner(campo_g,"Mi juego")
+        SendMessageW(campo_g,177,0,-1)
+    repintar = verdadero
+
+func pintar_inicio():
+    w = ancho_ui
+    h = alto_ui
+    ancho_nav = minimo(256,w//6)
+    x = ancho_nav+34
+    area = w-x-32
+    salida = GetDC(principal)
+    dc = CreateCompatibleDC(salida)
+    bmp = CreateCompatibleBitmap(salida,w,h)
+    viejo = SelectObject(dc,bmp)
+    SetStretchBltMode(dc,4)
+    SetBrushOrgEx(dc,0,0,0)
+    SetBkMode(dc,1)
+    zonas_g = []
+    bloque(dc,0,0,w,h,oscuro_g)
+    controles_ventana(dc)
+    icono_ui(dc,"falcon",12,10,24,2)
+    etiqueta(dc,44,0,110,44,"Falcon engine",blanco_g,negrita,0)
+    etiqueta(dc,159,0,260,44,"Gestor de proyectos",gris_g,normal,0)
+    bloque(dc,0,44,w,1,linea_g)
+    bloque(dc,ancho_nav,45,1,h-45,linea_g)
+    arte_g(dc,15,25,70,40,40)
+    etiqueta(dc,77,66,119,26,"Falcon",blanco_g,medio_g,0)
+    etiqueta(dc,77,92,119,20,"E N G I N E",gris_g,pequeno_g,0)
+    items = ["Proyectos","Plantillas","Aprender","Ajustes"]
+    marcas = ["carpeta","plantillas","libro","ajustes"]
+    para i en rango(4):
+        yy = 133+45*i
+        si pagina_g == i:
+            caja_ui(dc,15,yy,ancho_nav-30,42,color(22,27,24),linea_g,10)
+        icono_ui(dc,marcas[i],29,yy+13,16,2)
+        etiqueta(dc,61,yy,ancho_nav-70,42,items[i],blanco_g,negrita,0)
+        zona_g(15,yy,ancho_nav-30,42,201+i)
+    si h >= 625:
+        yy = h-292
+        caja_ui(dc,15,yy,ancho_nav-30,189,base_g,color(33,81,53),15)
+        arte_g(dc,15,ancho_nav//2-17,yy+14,34,34)
+        etiqueta(dc,16,yy+54,ancho_nav-32,26,"Ayuda a Falcon a volar",blanco_g,negrita,1)
+        etiqueta(dc,16,yy+81,ancho_nav-32,22,"Tu apoyo hace posibles",gris_g,normal,1)
+        etiqueta(dc,16,yy+103,ancho_nav-32,22,"nuevas funciones.",gris_g,normal,1)
+        btn_g(dc,26,yy+134,ancho_nav-52,"Apoyar en Patreon",207,verdadero)
+    etiqueta(dc,24,h-78,ancho_nav-28,26,"Falcon Engine 1.8.0",blanco_g,normal,0)
+    etiqueta(dc,24,h-50,ancho_nav-28,26,"Actualizaciones   ·   Comprobar",verde_g,pequeno_g,0)
+    zona_g(16,h-83,ancho_nav-22,72,204)
+    si pagina_g == 0:
+        alto = grande_g
+        si area < 949:
+            alto = medio_g
+        etiqueta(dc,x,77,area-485,46,"Hola, ¿qué vamos a crear hoy?",blanco_g,alto,0)
+        etiqueta(dc,x,122,area-30,30,"Empieza un proyecto o continúa donde lo dejaste.",gris_g,normal,0)
+        btn_g(dc,w-508,80,95,"♥   Apoyar",207,falso)
+        btn_g(dc,w-404,80,96,"Importar",205,falso)
+        btn_g(dc,w-299,80,125,"Abrir proyecto",205,falso)
+        btn_g(dc,w-165,80,133,"Nuevo proyecto",206,verdadero)
+        tit = ["Juego 2D","Juego 3D","Desde plantilla"]
+        desc = ["Sprites, mosaicos y física 2D","Mallas, luces y cámara","Proyectos con Blueprints"]
+        icon = ["imagen","cubo","blueprint"]
+        tonos = [5,4,2]
+        para i en rango(3):
+            cw = (area+14)//3
+            cx = x+cw*i
+            caja_ui(dc,cx,171,cw-14,99,base_g,linea_g,14)
+            caja_ui(dc,cx+12,201,38,38,color(21,26,23),color(21,26,23),9)
+            icono_ui(dc,icon[i],cx+21,210,20,tonos[i])
+            etiqueta(dc,cx+59,190,cw-84,30,tit[i],blanco_g,texto_g,0)
+            etiqueta(dc,cx+59,220,cw-84,28,desc[i],gris_g,normal,0)
+            zona_g(cx,171,cw-14,99,211+i)
+        etiqueta(dc,x,293,area-340,44,"Proyectos recientes",blanco_g,medio_g,0)
+        caja_ui(dc,w-292,298,260,36,base_g,linea_g,9)
+        etiqueta(dc,w-284,298,64,36,"Buscar",gris_g,normal,1)
+        mover_g(campo_g,w-213,304,168)
+        mosaico_g(dc,x,350,area,falso)
+    sino si pagina_g == 1:
+        etiqueta(dc,x,79,area,46,"Plantillas",blanco_g,grande_g,0)
+        etiqueta(dc,x,125,area,30,"Proyectos completos con escenas, Blueprints, scripts en Rau, sprites y sonidos.",gris_g,normal,0)
+        para i en rango(4):
+            btn_g(dc,x+115*i,168,109,titulos_g[i],220+i,i==filtro_g)
+        mosaico_g(dc,x,226,area,verdadero)
+    sino si pagina_g == 2:
+        etiqueta(dc,x,81,area,48,"Aprender",blanco_g,grande_g,0)
+        para k en rango(3):
+            cursos = ["Mi primer juego","Academia de Blueprints","Atajos del editor"]
+            btn_g(dc,x,161+62*k,320,cursos[k],230+k,falso)
+    sino:
+        etiqueta(dc,x,78,area,48,"Ajustes",blanco_g,grande_g,0)
+        btn_g(dc,x,162,315,"Actualizaciones de GitHub",204,falso)
+        btn_g(dc,x,224,315,"Directorio de proyectos",233,falso)
+    si pagina_g == 4 o pagina_g == 5:
+        zonas_g = []
+        bloque(dc,0,45,w,h-45,oscuro_g)
+        si pagina_g == 4:
+            nuevo_g(dc)
+        sino:
+            actualizaciones_g(dc)
+    presentar_ui(dc,salida,bmp,viejo)
+
+func mosaico_g(dc:entero,x:entero,yy:entero,area:entero,plant:booleano):
+    indices: lista[entero] = []
+    cols = maximo(3,minimo(6,area//240))
+    alto = 215
+    si plant:
+        cols = maximo(2,minimo(5,area//300))
+        alto = 250
+        para i en rango(14):
+            si filtro_g == 0 o niveles_g[i] == filtro_g:
+                agregar(indices,i)
+    sino:
+        patron = minusculas(tomar(campo_g))
+        para i en rango(largo(proyectos_g)):
+            si contiene(minusculas(nombres_g[i]),patron):
+                agregar(indices,i)
+    filas = maximo(1,(alto_ui-yy-48)//alto)
+    si alto_ui >= 694:
+        filas = maximo(2,filas)
+    n = filas*cols
+    paginas = maximo(1,(largo(indices)+n-1)//n)
+    paso_g = maximo(0,minimo(paso_g,paginas-1))
+    cw = (area+14)//cols
+    ch = minimo(alto+32,(alto_ui-yy-51)//filas)
+    para j en rango(n):
+        k = paso_g*n+j
+        si k >= largo(indices):
+            romper
+        i = indices[k]
+        cx = x+j%cols*cw
+        cy = yy+j//cols*ch
+        caja_ui(dc,cx,cy,cw-14,ch-13,base_g,linea_g,14)
+        art = i
+        si no plant:
+            art = 0
+            si tipos_g[i] == "3D":
+                art = 1
+                si i%3==1:
+                    art = 14
+        img_h = maximo(32,ch-118)
+        si no plant y ch < 200:
+            img_h = ch-84
+        arte_g(dc,art,cx+3,cy+4,cw-20,img_h)
+        si plant:
+            etiqueta(dc,cx+14,cy+img_h+7,cw-40,26,plant_nombres[i],blanco_g,texto_g,0)
+            etiqueta(dc,cx+14,cy+img_h+33,cw-40,23,plant_desc[i],gris_g,normal,0)
+            etiqueta(dc,cx+14,cy+ch-54,118,30,titulos_g[niveles_g[i]],verde_g,normal,0)
+            boton(dc,cx+cw-152,cy+ch-56,121,"Usar plantilla",verdadero)
+            zona_g(cx,cy,cw-14,ch-13,300+i)
+        sino:
+            caja_ui(dc,cx+10,cy+10,33,23,oscuro_g,oscuro_g,6)
+            etiqueta(dc,cx+10,cy+10,33,23,tipos_g[i],blanco_g,pequeno_g,1)
+            etiqueta(dc,cx+14,cy+img_h+11,cw-40,27,nombres_g[i],blanco_g,negrita,0)
+            etiqueta(dc,cx+14,cy+img_h+39,cw-40,24,proyectos_g[i],gris_g,pequeno_g,0)
+            si ch >= 200:
+                etiqueta(dc,cx+14,cy+ch-49,cw-42,24,"Falcon",verde_g,pequeno_g,2)
+            zona_g(cx,cy,cw-14,ch-13,400+i)
+    si paginas > 1:
+        boton(dc,x+area-130,alto_ui-44,32,"‹",falso)
+        boton(dc,x+area-32,alto_ui-44,32,"›",falso)
+        zona_g(x+area-130,alto_ui-44,32,32,241)
+        zona_g(x+area-32,alto_ui-44,32,32,242)
+        etiqueta(dc,x+area-98,alto_ui-44,66,32,"{paso_g+1} / {paginas}",gris_g,normal,1)
+    etiqueta(dc,x,alto_ui-45,area-160,33,mensaje_g,verde_g,normal,0)
+
+func nuevo_g(dc:entero):
+    x = ancho_ui//2-320
+    h = minimo(710,alto_ui-54)
+    yy = (alto_ui+45-h)//2
+    caja_ui(dc,x,yy,640,h,base_g,linea_g,16)
+    etiqueta(dc,x+25,yy+12,510,37,"Nuevo proyecto",blanco_g,medio_g,0)
+    etiqueta(dc,x+25,yy+49,460,24,"Nombre del proyecto",gris_g,normal,0)
+    caja_ui(dc,x+25,yy+75,590,38,oscuro_g,verde_g,7)
+    mover_g(campo_g,x+34,yy+82,568)
+    etiqueta(dc,x+25,yy+118,200,30,"Plantilla",gris_g,normal,0)
+    filas = maximo(1,minimo(3,(h-382)//73))
+    por = filas*2
+    paso_g = maximo(0,minimo(paso_g,13//por))
+    para j en rango(por):
+        i = paso_g*por+j
+        si i >= 14:
+            romper
+        cx = x+25+j%2*297
+        cy = yy+154+j//2*73
+        borde = linea_g
+        si i == plantilla_g:
+            borde = verde_g
+        caja_ui(dc,cx,cy,289,67,oscuro_g,borde,10)
+        etiqueta(dc,cx+12,cy+6,265,24,plant_nombres[i],blanco_g,negrita,0)
+        etiqueta(dc,cx+12,cy+30,265,28,plant_desc[i],gris_g,pequeno_g,0)
+        zona_g(cx,cy,289,67,300+i)
+    para i en rango(2):
+        signo = "‹"
+        si i == 1:
+            signo = "›"
+        boton(dc,x+538+i*38,yy+117,34,signo,falso)
+        zona_g(x+538+i*38,yy+117,34,32,241+i)
+    fin = yy+h
+    etiqueta(dc,x+25,fin-221,400,24,"Modo del editor",gris_g,normal,0)
+    btn_g(dc,x+25,fin-192,100,"Sencillo",250,sencillo_g)
+    btn_g(dc,x+129,fin-192,108,"Avanzado",251,no sencillo_g)
+    etiqueta(dc,x+25,fin-145,404,24,"Ubicación",gris_g,normal,0)
+    mover_g(destino_g,x+26,fin-111,462)
+    btn_g(dc,x+500,fin-119,114,"Examinar",233,falso)
+    etiqueta(dc,x+25,fin-66,310,38,mensaje_g,verde_g,normal,0)
+    btn_g(dc,x+349,fin-66,107,"Cancelar",201,falso)
+    btn_g(dc,x+464,fin-66,151,"Crear proyecto",252,verdadero)
+
+
+global pruebas_g = falso
+global paquete_g = ""
+global etiqueta_release = ""
+global estado_release = "Pulsa Comprobar ahora para consultar GitHub."
+global notas_release = "Las notas oficiales aparecerán al consultar una versión."
+global repo_g = "https://github.com/MixdenYT/Falcon-engine/releases"
+global espera_g = 0
+
+externa "wininet.dll" func InternetOpenW(agente:entero,tipo:u32,proxy:entero,excepciones:entero,flags:u32) -> entero
+externa "wininet.dll" func InternetOpenUrlW(s:entero,url:entero,cab:entero,l:u32,flags:u32,ctx:entero) -> entero
+externa "wininet.dll" func InternetReadFile(f:entero,datos:entero,n:u32,cantidad:entero) -> booleano
+externa "wininet.dll" func InternetCloseHandle(f:entero) -> booleano
+
+func consultar_github(base:texto):
+    agente = ancho("Falcon-Rau/1.8.0")
+    url = ancho("https://api.github.com/repos/MixdenYT/Falcon-engine/releases?per_page=30")
+    ses = InternetOpenW(agente.dir,0,0,0,0)
+    respuesta = ""
+    si ses != 0:
+        f = InternetOpenUrlW(ses,url.dir,0,0,2214592512,0)
+        si f != 0:
+            b = bufer(16384)
+            n = bufer(4)
+            bs: lista[entero] = []
+            mientras largo(bs)<2000000 y InternetReadFile(f,b.dir,16384,n.dir):
+                cant = leer_i32(n,0)
+                si cant == 0:
+                    romper
+                para i en rango(cant):
+                    agregar(bs,leer_u8(b,i))
+            respuesta = texto_de_bytes(bs,0,largo(bs))
+            soltar_bufer(b)
+            soltar_bufer(n)
+            InternetCloseHandle(f)
+        InternetCloseHandle(ses)
+    soltar_bufer(agente)
+    soltar_bufer(url)
+    si no empieza_con(respuesta,"["):
+        respuesta = "error"
+    escribir_seguro(base+"consulta-github.json",respuesta,"",verdadero)
+
+func numero_publicacion(tag:texto) -> entero:
+    si no empieza_con(tag,"v") o largo(tag)>64:
+        devolver -1
+    para c en bytes(tag):
+        si no ((c >= 48 y c <= 57) o (c >= 65 y c <= 90) o (c >= 97 y c <= 122) o c == 45 o c == 46):
+            devolver -1
+    partes = dividir(subtexto(tag,1,largo(tag)),"-")
+    digitos_g = dividir(partes[0],".")
+    si largo(digitos_g) != 3:
+        devolver -1
+    resultado = 0
+    para p en digitos_g:
+        si largo(p)<1 o largo(p)>5:
+            devolver -1
+        grupo = 0
+        para c en bytes(p):
+            si c < 48 o c > 57:
+                devolver -1
+            grupo = 10*grupo+c-48
+        resultado = resultado*100000+grupo
+    devolver resultado
+
+func leer_versiones(s:texto):
+    etiqueta_release = ""
+    paquete_g = ""
+    notas_release = "Sin notas disponibles."
+    d = Documento(s)
+    si no analizar(d) o no empieza_con(s,"["):
+        estado_release = "No se pudo consultar GitHub. Revisa la conexión o abre las notas."
+        devolver
+    estado_release = "No hay publicaciones en este canal."
+    mayor = -1
+    para item en hijos(d.j,0):
+        si cierto_en(d.j,item,"draft",falso) o (no pruebas_g y cierto_en(d.j,item,"prerelease",falso)):
+            continuar
+        tag = texto_en(d.j,item,"tag_name","")
+        version_g = numero_publicacion(tag)
+        si version_g <= mayor o (no pruebas_g y contiene(tag,"-")):
+            continuar
+        mayor = version_g
+        etiqueta_release = tag
+        notas_release = reemplazar(reemplazar(texto_en(d.j,item,"body","Sin notas publicadas."),"**",""),"# ","")
+        paquete_g = ""
+        estado_release = "GitHub   ·   "+tag+"     Sin paquete nativo de Rau en esta publicación."
+        si version_g<=numero_publicacion("v1.8.0"):
+            estado_release = "Falcon Engine 1.8.0 está actualizado en este canal."
+            continuar
+        para asset en hijos(d.j,campo(d.j,item,"assets")):
+            si version_g > numero_publicacion("v1.8.0") y texto_en(d.j,asset,"name","") == "Falcon-Rau-Windows-x64.zip":
+                paquete_g = repo_g+"/download/"+tag+"/Falcon-Rau-Windows-x64.zip"
+                estado_release = "Edición portátil disponible   ·   "+tag
+
+func abrir_web_g(url:texto):
+    b = ancho(url)
+    ShellExecuteW(principal,0,b.dir,0,0,1)
+    soltar_bufer(b)
+
+func comprobar_g(base:texto):
+    si espera_g != 0:
+        devolver
+    cache = ancho(base+"consulta-github.json")
+    DeleteFileW(cache.dir)
+    soltar_bufer(cache)
+    exe = ancho(ruta_programa())
+    args_g = ancho("--consultar-github")
+    si ShellExecuteW(principal,0,exe.dir,args_g.dir,0,0) > 32:
+        espera_g = GetTickCount64()
+        estado_release = "Consultando GitHub…"
+        SetTimer(principal,93,250,0)
+    sino:
+        estado_release = "No se pudo iniciar la consulta."
+    soltar_bufer(exe)
+    soltar_bufer(args_g)
+
+func actualizaciones_g(dc:entero):
+    w = minimo(ancho_ui-48,1018)
+    h = minimo(alto_ui-58,734)
+    x = (ancho_ui-w)//2
+    yy = (alto_ui-h+44)//2
+    col = x+w-355
+    fin = yy+h
+    caja_ui(dc,x,yy,w,h,base_g,linea_g,20)
+    arte_g(dc,15,x+30,yy+25,78,78)
+    etiqueta(dc,x+130,yy+16,440,24,"ACTUALIZACIONES   ·   GITHUB",verde_g,pequeno_g,0)
+    etiqueta(dc,x+130,yy+43,600,39,"Falcon Engine 1.8.0",blanco_g,grande_g,0)
+    etiqueta(dc,x+130,yy+84,520,27,"Editor nativo en Rau   ·   Windows x64",gris_g,normal,0)
+    boton(dc,x+w-53,yy+16,34,"×",falso)
+    zona_g(x+w-53,yy+16,34,32,201)
+    bloque(dc,x,yy+128,w,1,linea_g)
+    bloque(dc,col,yy+128,1,h-200,linea_g)
+    etiqueta(dc,x+28,yy+148,270,33,"Qué hay de nuevo",blanco_g,medio_g,0)
+    btn_g(dc,col-222,yy+146,198,"Leer las notas completas ↗",260,falso)
+    cy = yy+204
+    para l en dividir(notas_release,"\n"):
+        si cy > fin-110:
+            romper
+        etiqueta(dc,x+28,cy,col-x-58,24,l,gris_g,normal,0)
+        cy += 24
+    etiqueta(dc,col+22,yy+146,302,28,"CANAL DE ACTUALIZACIONES",gris_g,pequeno_g,0)
+    btn_g(dc,col+23,yy+182,151,"Estable",261,no pruebas_g)
+    btn_g(dc,col+179,yy+182,151,"Pruebas",262,pruebas_g)
+    etiqueta(dc,col+23,yy+246,302,24,"TUS PROYECTOS",gris_g,pequeno_g,0)
+    etiqueta(dc,col+23,yy+278,310,25,"Guarda tus cambios antes de actualizar.",blanco_g,normal,0)
+    etiqueta(dc,col+23,yy+308,310,25,"Elige la edición Rau de Windows x64.",gris_g,normal,0)
+    etiqueta(dc,col+23,yy+338,310,25,"Instala en una carpeta nueva.",gris_g,normal,0)
+    si paquete_g != "":
+        btn_g(dc,col+23,yy+372,305,"Descargar edición nativa",265,verdadero)
+    bloque(dc,x,fin-75,w,1,linea_g)
+    etiqueta(dc,x+24,fin-65,w-352,50,estado_release,blanco_g,normal,0)
+    btn_g(dc,x+w-303,fin-58,118,"Más tarde",201,falso)
+    btn_g(dc,x+w-176,fin-58,152,"Comprobar ahora",263,verdadero)
+
+
+externa "shell32.dll" func SHBrowseForFolderW(info:entero) -> entero
+externa "shell32.dll" func SHGetPathFromIDListW(id:entero,ruta:entero) -> booleano
+externa "ole32.dll" func CoTaskMemFree(p:entero)
+
+func escoger_carpeta(v:entero) -> texto:
+    info = bufer(64)
+    buf = bufer(1024)
+    poner_i64(info,0,v)
+    poner_i64(info,16,buf.dir)
+    poner_i32(info,32,1)
+    id = SHBrowseForFolderW(info.dir)
+    s = ""
+    si id != 0:
+        si SHGetPathFromIDListW(id,buf.dir):
+            s = de_windows(buf)
+        CoTaskMemFree(id)
+    soltar_bufer(info)
+    soltar_bufer(buf)
+    devolver s

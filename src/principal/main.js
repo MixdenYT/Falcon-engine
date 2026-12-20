@@ -136,7 +136,7 @@ const preferenciasWeb = (preload = 'preload.js') => ({
 
 function crearVentana(opciones = {}) {
   const v = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 1100, minHeight: 680,
+    width: 1280, height: 720, minWidth: 1100, minHeight: 620,
     frame: false, backgroundColor: '#050605', show: false, icon: ICONO,
     title: 'Falcon engine',
     webPreferences: preferenciasWeb(),
@@ -210,8 +210,8 @@ ipcMain.on('ventana:tamano-contenido', (e, { ancho, alto } = {}) => {
 // shortcut: el instalador aún no lleva el compilador de Rau ni examples/, así que la opción solo sale en el código fuente; empaquetarlos para ofrecerla a todos.
 const NATIVO_RAU = (() => {
   if (!fs.existsSync(path.join(RAIZ_APP, 'herramientas', 'rtx-nativo.mjs')) || !fs.existsSync(path.join(RAIZ_APP, 'examples', 'native-rtx'))) return false;
-  return [process.env.RAU_DIR, path.resolve(RAIZ_APP, '../ara'), path.resolve(RAIZ_APP, '../ara-etapa5/ara')].some((d) => d && fs.existsSync(path.join(d, 'compilador', 'rau.rau'))
-    && [process.env.RAU, path.join(d, 'target', 'release', 'rau.exe'), path.join(d, 'target', 'x86_64-pc-windows-msvc', 'release', 'rau.exe')].some((x) => x && fs.existsSync(x)));
+  return [process.env.RAU_DIR, path.resolve(RAIZ_APP, '../rau'), path.resolve(RAIZ_APP, '../ara'), path.resolve(RAIZ_APP, '../ara-etapa5/ara')].some((d) => d && fs.existsSync(path.join(d, 'compilador', 'rau.rau'))
+    && [process.env.RAU, path.join(d, 'target', 'rau-propio', 'rau.exe'), path.join(d, 'target', 'release', 'rau.exe'), path.join(d, 'target', 'x86_64-pc-windows-msvc', 'release', 'rau.exe')].some((x) => x && fs.existsSync(x)));
 })();
 
 // ---- IPC: aplicación ----
@@ -584,7 +584,12 @@ app.whenReady().then(async () => {
   if (process.platform === 'win32') app.setAppUserModelId('com.falcon.engine');
   if (args.captura) return modoCaptura();
   const rutaArg = process.argv.slice(1).find(a => !a.startsWith('-') && a !== '.' && fs.existsSync(path.join(a, 'proyecto.falcon')));
+  const ejemplo = path.join(path.dirname(process.execPath), 'Ejemplo');
   if (rutaArg) abrirEditor(path.resolve(rutaArg));
+  else if (app.isPackaged && !args.gestor && fs.existsSync(path.join(ejemplo, 'proyecto.falcon'))) {
+    abrirEditor(ejemplo);
+    ventanaPrincipal.maximize();
+  }
   else abrirGestor();
 });
 

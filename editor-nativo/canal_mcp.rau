@@ -1,0 +1,161 @@
+# IPC de sesión para Falcon. Cada llamada tiene una memoria propia, exclusiva y
+# efímera. Ningún puntero del proceso remoto se pasa al bucle del editor.
+importar windows
+importar nativo.bufer
+
+externa "kernel32.dll" func OpenFileMappingW(acceso:u32,heredar:booleano,nombre:entero) -> entero
+externa "user32.dll" func PostMessageW(v:entero,m:u32,w:entero,l:entero) -> booleano
+externa "user32.dll" func GetWindowThreadProcessId(v:entero,pid:entero) -> u32
+externa "kernel32.dll" func Sleep(ms:u32)
+externa "kernel32.dll" func GetFullPathNameW(s:entero,n:u32,b:entero,p:entero) -> u32
+externa "bcrypt.dll" func BCryptGenRandom(alg:entero,dst:entero,n:u32,op:u32) -> i32
+
+const AVISO_MCP = 34018
+const MAX_DATOS_MCP = 1048576
+const CAB_MCP = 64
+const MARCA_MCP = 1180257585
+global canal_publicado = 0
+global sesion_local = 0
+global fallo_canal = ""
+global vivo_mcp = falso
+global dentro_mcp = falso
+global escena_viva = ""
+global texto_vivo = ""
+global reemplazo_vivo = ""
+global foco_vivo = ""
+global especial_vivo = falso
+
+func normal_mcp(r:texto) -> texto:
+    si r=="":
+        devolver ""
+    f = ancho(r)
+    b = bufer(65538)
+    n = GetFullPathNameW(f.dir,32768,b.dir,0)
+    s = ""
+    si n>0 y n<32768:
+        s = reemplazar(de_windows(b),"\\","/")
+    soltar_bufer(f)
+    soltar_bufer(b)
+    devolver s
+
+func clave_proyecto_mcp(base:texto) -> texto:
+    raiz = minusculas(normal_mcp(base+"/proyecto.falcon"))
+    a = 1
+    b = 13
+    para c en bytes(raiz):
+        a = (a*257+c)%2147483647
+        b = (b*263+c)%2147483629
+    devolver "Local\\Falcon18.MCP.2.{a}.{b}"
+
+func aleatorio_mcp() -> entero:
+    b = bufer(8)
+    x = 0
+    si BCryptGenRandom(0,b.dir,8,2)==0:
+        x = abs(leer_i64(b,0)%4611686018427387903)
+    soltar_bufer(b)
+    devolver x
+
+func crear_mapa_mcp(k:texto,tam:entero) -> entero:
+    n = ancho(k)
+    h = CreateFileMappingW(-1,0,4,0,tam,n.dir)
+    ocupado = GetLastError()==183
+    soltar_bufer(n)
+    si h!=0 y ocupado:
+        CloseHandle(h)
+        devolver 0
+    devolver h
+
+func buscar_mapa_mcp(k:texto,permiso:entero) -> entero:
+    n = ancho(k)
+    h = OpenFileMappingW(permiso,falso,n.dir)
+    soltar_bufer(n)
+    devolver h
+
+func cerrar_canal():
+    si canal_publicado!=0:
+        CloseHandle(canal_publicado)
+    canal_publicado = 0
+    sesion_local = 0
+
+func publicar_canal(base:texto,v:entero) -> booleano:
+    cerrar_canal()
+    sesion_local = aleatorio_mcp()
+    si sesion_local==0:
+        devolver falso
+    canal_publicado = crear_mapa_mcp(clave_proyecto_mcp(base),CAB_MCP)
+    si canal_publicado==0:
+        devolver falso
+    p = MapViewOfFile(canal_publicado,2,0,0,CAB_MCP)
+    si p==0:
+        cerrar_canal()
+        devolver falso
+    b = Bufer(p,CAB_MCP)
+    poner_i64(b,8,v)
+    poner_i64(b,16,sesion_local)
+    poner_i32(b,4,GetCurrentProcessId())
+    poner_i32(b,0,MARCA_MCP)
+    UnmapViewOfFile(p)
+    devolver verdadero
+
+func destino_mcp(base:texto) -> lista[entero]:
+    h = buscar_mapa_mcp(clave_proyecto_mcp(base),4)
+    datos = [0,0]
+    si h==0:
+        devolver datos
+    p = MapViewOfFile(h,4,0,0,CAB_MCP)
+    si p!=0:
+        b = Bufer(p,CAB_MCP)
+        v = leer_i64(b,8)
+        pid = bufer(4)
+        si leer_i32(b,0)==MARCA_MCP y GetWindowThreadProcessId(v,pid.dir)!=0 y leer_i32(pid,0)==leer_i32(b,4):
+            datos[0] = v
+            datos[1] = leer_i64(b,16)
+        soltar_bufer(pid)
+        UnmapViewOfFile(p)
+    CloseHandle(h)
+    devolver datos
+
+func nombre_envio(pid:entero,secuencia_canal:entero) -> texto:
+    devolver "Local\\Falcon18.Solicitud.2.{pid}.{secuencia_canal}"
+
+func datos_canal(b:Bufer,maximo_bytes:entero) -> texto:
+    n = leer_i32(b,4)
+    si n<=0 o n>maximo_bytes o n>=MAX_DATOS_MCP-CAB_MCP:
+        devolver ""
+    datos: lista[entero] = []
+    para i en rango(n):
+        agregar(datos,leer_u8(b,CAB_MCP+i))
+    devolver texto_de_bytes(datos,0,n)
+
+func solicitar_editor(base:texto,s:texto,permiso:entero) -> texto:
+    fallo_canal = "Sin conexión. Abre este proyecto en Falcon y activa Proyecto > Conexión MCP."
+    destino = destino_mcp(base)
+    si destino[0]==0 o destino[1]==0:
+        devolver ""
+    pid = GetCurrentProcessId()
+    secuencia_canal = aleatorio_mcp()
+    si secuencia_canal==0 o largo(bytes(s))>524288:
+        devolver ""
+    h = crear_mapa_mcp(nombre_envio(pid,secuencia_canal),MAX_DATOS_MCP)
+    si h==0:
+        devolver ""
+    p = MapViewOfFile(h,2,0,0,MAX_DATOS_MCP)
+    r = ""
+    si p!=0:
+        b = Bufer(p,MAX_DATOS_MCP)
+        poner_i64(b,8,destino[1])
+        poner_i64(b,16,GetTickCount64()+6000)
+        poner_i32(b,24,permiso)
+        poner_i32(b,4,poner_texto(b,CAB_MCP,s)-1)
+        poner_i32(b,0,MARCA_MCP)
+        si PostMessageW(destino[0],AVISO_MCP,pid,secuencia_canal):
+            fallo_canal = "Falcon no respondió. Comprueba el estado antes de reintentar."
+            limite = GetTickCount64()+8500
+            mientras GetTickCount64()<limite:
+                si leer_i32(b,0)==2:
+                    r = datos_canal(b,MAX_DATOS_MCP-CAB_MCP-1)
+                    romper
+                Sleep(5)
+        UnmapViewOfFile(p)
+    CloseHandle(h)
+    devolver r

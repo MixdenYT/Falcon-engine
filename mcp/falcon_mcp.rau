@@ -1,0 +1,216 @@
+# E/S de MCP por stdio. No se escribe ninguna traza sobre el canal JSON-RPC.
+importar windows
+importar identidad
+importar activos
+importar catalogo
+importar documento
+importar json
+importar nativo.bufer
+
+importar canal_mcp
+importar nucleo_mcp
+externa "kernel32.dll" func GetStdHandle(c:i32) -> entero
+func enviar_mcp(h:entero,t:texto):
+    b = bufer(largo(bytes(t))+2)
+    cuenta = bufer(4)
+    n = poner_texto(b,0,t+"\n")-1
+    pos = 0
+    mientras pos<n:
+        si no WriteFile(h,direccion(b,pos),n-pos,cuenta.dir,0) o leer_i32(cuenta,0)<=0:
+            salir(1)
+        pos += leer_i32(cuenta,0)
+    soltar_bufer(b)
+    soltar_bufer(cuenta)
+
+# El lanzador del túnel recibe una orden de texto. Una ruta en hexadecimal
+# evita que espacios, comillas o caracteres de shell produzcan más argumentos.
+func ruta_hex_mcp(s:texto) -> texto:
+    b = bytes(s)
+    si largo(b)>8192 o largo(b)%2!=0:
+        devolver ""
+    salida: lista[entero] = []
+    x = 0
+    para i en rango(largo(b)):
+        c = b[i]
+        si no ((c>=48 y c<=57) o (c>=65 y c<=70) o (c>=97 y c<=102)):
+            devolver ""
+        x = x*16+hexadecimal(c)
+        si i%2==1:
+            si x<32:
+                devolver ""
+            agregar(salida,x)
+            x = 0
+    devolver reemplazar(texto_de_bytes(salida,0,largo(salida)),"\\","/")
+
+# Inicio local opcional. Nunca hay claves en los argumentos ni en los archivos.
+externa "kernel32.dll" func GetConsoleMode(h:entero,p:entero) -> booleano
+externa "kernel32.dll" func SetConsoleMode(h:entero,m:u32) -> booleano
+externa "kernel32.dll" func ReadConsoleW(h:entero,p:entero,n:u32,k:entero,c:entero) -> booleano
+externa "kernel32.dll" func GetEnvironmentVariableW(n:entero,p:entero,tam:u32) -> u32
+externa "kernel32.dll" func SetEnvironmentVariableW(n:entero,p:entero) -> booleano
+externa "kernel32.dll" func CreateProcessW(exe:entero,linea:entero,ps:entero,ts:entero,hereda:booleano,flags:u32,env:entero,dir:entero,inicio:entero,info:entero) -> booleano
+externa "kernel32.dll" func WaitForSingleObject(h:entero,ms:u32) -> u32
+externa "kernel32.dll" func GetExitCodeProcess(h:entero,c:entero) -> booleano
+
+global modo_cli = ""
+global id_tunel = ""
+
+func preguntar_mcp(t:texto,oculto:booleano) -> texto:
+    enviar_mcp(GetStdHandle(-12),t)
+    h = GetStdHandle(-10)
+    m = bufer(4)
+    si no GetConsoleMode(h,m.dir):
+        salir(2)
+    modo = leer_i32(m,0)
+    si oculto y (modo//4)%2==1 y no SetConsoleMode(h,modo-4):
+        salir(2)
+    b = bufer(8194)
+    ok = ReadConsoleW(h,b.dir,4095,m.dir,0)
+    SetConsoleMode(h,modo)
+    si no ok o leer_i32(m,0)>=4095:
+        salir(2)
+    poner_i32(b,leer_i32(m,0)*2,0)
+    s = recortar(de_windows(b))
+    soltar_bufer(b)
+    soltar_bufer(m)
+    devolver s
+
+func entorno_cli(k:texto,v:texto) -> booleano:
+    nombre = ancho(k)
+    valor = ancho(v)
+    ok = SetEnvironmentVariableW(nombre.dir,valor.dir)
+    soltar_bufer(nombre)
+    soltar_bufer(valor)
+    devolver ok
+
+func iniciar_cliente():
+    err = GetStdHandle(-12)
+    exe = ruta_programa()
+    args = q("--proyecto="+raiz_mcp)
+    orden = "FalconMCP.exe --ruta-hex="
+    dig = "0123456789ABCDEF"
+    para c en bytes(raiz_mcp):
+        orden += subtexto(dig,c//16,c//16+1)+subtexto(dig,c%16,c%16+1)
+    si vivo_mcp:
+        args += ",\"--vivo\""
+        orden += " --vivo"
+    si edicion_mcp:
+        args += ",\"--editar\""
+        orden += " --editar"
+        si codigo_mcp:
+            args += ",\"--scripts\""
+            orden += " --scripts"
+    si modo_cli=="--claude":
+        enviar_mcp(GetStdHandle(-11),"{{\"mcpServers\":{{\"falcon-engine\":{{\"command\":"+q(exe)+",\"args\":["+args+"]}}}}}}")
+        devolver
+    si modo_cli=="--comprobar":
+        enviar_mcp(GetStdHandle(-11),procesar_mcp("{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"falcon_validar\",\"arguments\":{{}}}}}}"))
+        devolver
+    dir = padre_ruta(exe)
+    cli = dir+"OpenAI\\tunnel-client.exe"
+    si entrada_activo(cli)!=0 o contiene(dir,";"):
+        enviar_mcp(err,"Revisa la carpeta OpenAI del paquete y la ruta de instalacion.")
+        salir(2)
+    si id_tunel=="":
+        id_tunel = preguntar_mcp("ID del tunel de OpenAI (tunnel_...):",falso)
+    si no empieza_con(id_tunel,"tunnel_") o largo(id_tunel)<8 o largo(id_tunel)>135:
+        salir(2)
+    para c en bytes(id_tunel):
+        si no ((c>=48 y c<=57) o (c>=65 y c<=90) o (c>=97 y c<=122) o c==45 o c==95):
+            salir(2)
+    clave = ancho("CONTROL_PLANE_API_KEY")
+    si GetEnvironmentVariableW(clave.dir,0,0)==0:
+        secreto = preguntar_mcp("Clave de ejecucion del tunel (no se muestra ni se guarda):",verdadero)
+        si secreto=="" o no entorno_cli("CONTROL_PLANE_API_KEY",secreto):
+            salir(2)
+    si no entorno_cli("PATH",dir):
+        salir(2)
+    enviar_mcp(err,"Falcon MCP | "+raiz_mcp+" | Ctrl+C para desconectar")
+    ruta = ancho(cli)
+    cmd = ancho("\""+cli+"\" run --control-plane.tunnel-id="+id_tunel+" \"--mcp.command="+orden+"\" --mcp.stdio-send-initialized-notification --health.listen-addr=127.0.0.1:0")
+    inicio = bufer(104)
+    para k en rango(26):
+        poner_i32(inicio,k*4,0)
+    poner_i32(inicio,0,104)
+    info = bufer(24)
+    ok = CreateProcessW(ruta.dir,cmd.dir,0,0,falso,0,0,0,inicio.dir,info.dir)
+    SetEnvironmentVariableW(clave.dir,0)
+    si no ok:
+        enviar_mcp(err,"No se pudo iniciar el cliente de OpenAI.")
+        salir(3)
+    proceso = leer_i64(info,0)
+    CloseHandle(leer_i64(info,8))
+    WaitForSingleObject(proceso,4294967295)
+    codigo = bufer(4)
+    si no GetExitCodeProcess(proceso,codigo.dir):
+        salir(3)
+    CloseHandle(proceso)
+    salir(leer_i32(codigo,0))
+
+func preparar_mcp() -> booleano:
+    forzar_archivos = falso
+    para arg en argumentos_del_programa():
+        si arg=="--archivos" o arg=="--vivo=false":
+            forzar_archivos = verdadero
+        si arg=="--vivo" o arg=="--vivo=true":
+            vivo_mcp = verdadero
+        si contiene(["--claude","--comprobar","--chatgpt"],arg):
+            modo_cli = arg
+        sino si empieza_con(arg,"--chatgpt="):
+            modo_cli = "--chatgpt"
+            id_tunel = subtexto(arg,10,largo(arg))
+        sino si empieza_con(arg,"--ruta-hex="):
+            raiz_mcp = ruta_hex_mcp(subtexto(arg,11,largo(arg)))
+        sino si empieza_con(arg,"--proyecto="):
+            raiz_mcp = reemplazar(subtexto(arg,11,largo(arg)),"\\","/")
+        sino si arg=="--editar" o arg=="--editar=true":
+            edicion_mcp = verdadero
+        sino si arg=="--scripts" o arg=="--scripts=true":
+            codigo_mcp = verdadero
+    si modo_cli=="--chatgpt" o modo_cli=="--claude":
+        vivo_mcp = verdadero
+    si forzar_archivos:
+        vivo_mcp = falso
+    si raiz_mcp=="" y modo_cli!="":
+        raiz_mcp = reemplazar(reemplazar(preguntar_mcp("Carpeta que contiene proyecto.falcon:",falso),"\"",""),"\\","/")
+    si largo(raiz_mcp)<4 o subtexto(raiz_mcp,1,3)!=":/" o contiene(raiz_mcp,"..") o entrada_activo(raiz_mcp)!=1:
+        devolver falso
+    si no termina_con(raiz_mcp,"/"):
+        raiz_mcp += "/"
+    d = Documento(archivo_mcp("proyecto.falcon"))
+    devolver analizar(d) y texto_en(d.j,0,"formato","")=="falcon-proyecto" y contiene(["2D","3D"],texto_en(d.j,0,"tipo",""))
+
+func servir_mcp():
+    si no preparar_mcp():
+        enviar_mcp(GetStdHandle(-12),"Falcon MCP necesita --proyecto=C:/ruta/absoluta con un proyecto.falcon válido. "+problema_rpc)
+        salir(2)
+    si modo_cli!="":
+        iniciar_cliente()
+        devolver
+    entrada = GetStdHandle(-10)
+    salida = GetStdHandle(-11)
+    bloque = bufer(16384)
+    usados = bufer(4)
+    linea: lista[entero] = []
+    excesiva = falso
+    mientras ReadFile(entrada,bloque.dir,16384,usados.dir,0) y leer_i32(usados,0)>0:
+        para i en rango(leer_i32(usados,0)):
+            c = leer_u8(bloque,i)
+            si c==10:
+                si excesiva:
+                    enviar_mcp(salida,error_rpc("null",-32600,"Mensaje mayor de 512 KiB."))
+                sino si largo(linea)>0:
+                    resp = procesar_mcp(texto_de_bytes(linea,0,largo(linea)))
+                    si resp!="":
+                        enviar_mcp(salida,resp)
+                linea = []
+                excesiva = falso
+            sino si largo(linea)<524288:
+                agregar(linea,c)
+            sino:
+                excesiva = verdadero
+    soltar_bufer(bloque)
+    soltar_bufer(usados)
+
+
+servir_mcp()

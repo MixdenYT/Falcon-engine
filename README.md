@@ -1,6 +1,8 @@
 <p align="center"><img src="recursos/logo.png" alt="Falcon engine" width="128"></p>
 
-<h1 align="center">Falcon engine</h1>
+<h1 align="center">Falcon Engine 1.8.0</h1>
+
+**[Descargar el editor nativo para Windows x64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.0/Falcon-Rau-Windows-x64.zip)** · **[Conectar ChatGPT o Claude al editor](mcp/README.md)** · [Notas de 1.8.0](notas/v1.8.0.md)
 
 <p align="center"><strong>Crea tu próximo juego, en tu idioma.</strong></p>
 
@@ -64,7 +66,9 @@ El terminal final se activa al eliminar a los tres enemigos.
 
 ## Instalar y probar
 
-Descarga el instalador de Windows o la AppImage de Linux x64/ARM64 desde [Releases](https://github.com/MixdenYT/Falcon-engine/releases/latest). El instalador incluye las plantillas y todos sus modelos; no necesitas Node.js para jugar.
+La edición **1.8.0 nativa** es portátil para Windows x64. Extrae el ZIP completo en una carpeta nueva y abre FalconEditor.exe. Incluye la escena Santuario, 14 plantillas y el servidor MCP 1.1. Lee la [guía del editor nativo](editor-nativo/README.md) para compilar esta edición en Rau.
+
+La versión anterior para [Linux y Windows ARM64](https://github.com/MixdenYT/Falcon-engine/releases/tag/v1.7.0) sigue disponible por separado. Los siguientes comandos corresponden a la edición de escritorio basada en Electron.
 
 Para trabajar desde el código necesitas **Git, Git LFS, Node.js y npm**:
 

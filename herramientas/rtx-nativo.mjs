@@ -41,7 +41,7 @@ export async function compilarJuegoNativo3d({ proyecto, escena, salida, build = 
   for (const f of ['rayos.rau', 'rayos_spv.rau', 'fsr_spv.rau', 'json.rau', 'formas.rau', 'escena.rau', 'rotulos.rau', 'glb.rau', 'imagen.rau', 'entrada.rau', 'dlss.rau', 'fsr3_spv.rau']) copyFileSync(join(ejemplo, f), join(build, f));
   copyFileSync(join(rau.dir, 'ejemplos/nativo/bufer.rau'), join(build, 'nativo/bufer.rau'));
   // La física es la del motor: los mismos fuentes que Falcon compila a nucleo.wasm, y los cuerpos rígidos.
-  for (const f of ['espacio3d.rau', 'fisica3d.rau', 'movimiento3d.rau', 'rigidos3d.rau', 'vehiculo3d.rau']) copyFileSync(join(falcon, 'src/motor/rau', f), join(build, f));
+  for (const f of ['espacio3d.rau', 'fisica3d.rau', 'movimiento3d.rau', 'rigidos3d.rau', 'vehiculo3d.rau', 'humedad.rau']) copyFileSync(join(falcon, 'src/motor/rau', f), join(build, f));
   // La lógica del juego: el anfitrión 3D en Rau, la API del motor y lo generado desde el proyecto. Sin proyecto, una
   // escena vacía: el visor solo dibuja.
   copyFileSync(join(falcon, 'src/motor/nativo/anfitrion3d.rau'), join(build, 'anfitrion3d.rau'));
@@ -89,6 +89,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
     for (let i = 0; i < palabras.length; i += 16) lineas.push('        ' + palabras.slice(i, i + 16).join(', '));
     writeFileSync(join(ejemplo, 'rayos_spv.rau'), `# Generado desde rayos.comp con \`node herramientas/rtx-nativo.mjs\` (GLSLANG=…) · no editar a mano.\n# El shader compilado (SPIR-V), en palabras de 32 bits.\nfunc codigo() -> lista[entero]:\n    devolver [\n${lineas.join(',\n')}\n    ]\n`);
     console.log(`rayos_spv.rau: ${palabras.length} palabras`);
+  }
+  if (process.env.GLSLANG && !process.argv.includes('--solo-rayos')) {
     // FSR 1 (AMD): EASU y RCAS, con los encabezados del FidelityFX SDK de examples/native-rtx/ffx.
     const funciones = [];
     // Y el resplandor (resplandor_h.comp y resplandor_v.comp), con el mismo esquema de descriptores.

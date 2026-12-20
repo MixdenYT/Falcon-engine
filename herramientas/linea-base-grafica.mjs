@@ -51,6 +51,10 @@ const resolucion = /^(\d+)x(\d+)$/.exec(process.env.LINEA_BASE_RESOLUCION || '')
 // Con GPU real o con otra resolución las capturas no pueden coincidir con las referencias (hechas con SwiftShader a
 // 384×216): solo se mide. Una escena falla si da errores, no por sus píxeles.
 const soloMedir = gpuReal || !!resolucion;
+if (process.env.LINEA_BASE_EFECTOS && !soloMedir) {
+  console.error('Los efectos de prueba requieren GPU real o una resolución de medición para proteger las referencias.');
+  process.exit(2);
+}
 if (soloMedir && actualizar) { console.error('--actualizar solo vale con SwiftShader y la resolución por defecto.'); process.exit(2); }
 // Rasterizado de texto fijo en Linux (ver linea-base-fuentes.conf); en otros sistemas no se usa fontconfig.
 const entorno = { ...process.env, ...(process.platform === 'linux' ? { FONTCONFIG_FILE: join(raiz, 'herramientas/linea-base-fuentes.conf') } : {}) };
@@ -93,6 +97,8 @@ async function ejecutar(id, extra = '') {
   const ref = actualizar || soloMedir ? '' : `&referencia=/pruebas/linea-base/referencias/${id}.png`;
   if (resolucion) extra += `&ancho=${resolucion[1]}&alto=${resolucion[2]}`;
   if (process.env.LINEA_BASE_SIN_PRECOMPILAR === '1') extra += '&sinPrecompilar=1';
+  if (process.env.LINEA_BASE_SIN_SONDAS === '1') extra += '&sinPrepararSondas=1';
+  if (process.env.LINEA_BASE_EFECTOS) extra += '&efectos=' + encodeURIComponent(process.env.LINEA_BASE_EFECTOS);
   if (process.env.LINEA_BASE_USADOS) extra += '&usados=1';
   // Más fotogramas medidos: con GPU real y poca carga, 60 fotogramas (1 s) dependen demasiado de los relojes de la GPU.
   if (/^\d+$/.test(process.env.LINEA_BASE_CUADROS || '')) extra += `&cuadros=${process.env.LINEA_BASE_CUADROS}`;

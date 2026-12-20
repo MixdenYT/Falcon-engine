@@ -1,0 +1,51 @@
+# Valores de creación del formato Falcon 1.8. No se necesita Node para crear escenas.
+func valores_nodo(tipo:texto) -> texto:
+    si tipo == "Nodo2D":
+        devolver "{{\"posicion\":[0,0],\"rotacion\":0,\"escala\":[1,1],\"z\":0}}"
+    si tipo == "Personaje2D":
+        devolver "{{\"posicion\":[0,0],\"rotacion\":0,\"escala\":[1,1],\"z\":0,\"velocidad\":220,\"salto\":420,\"usa_gravedad\":true,\"gravedad\":1200,\"controles\":\"ninguno\"}}"
+    si tipo == "Sprite":
+        devolver "{{\"posicion\":[0,0],\"rotacion\":0,\"escala\":[1,1],\"z\":0,\"imagen\":\"\",\"forma\":\"rectangulo\",\"color\":\"#3DDC84\",\"ancho\":48,\"alto\":64,\"opacidad\":1,\"voltear_h\":false,\"cuadro\":0,\"fps\":8,\"animando\":false,\"animaciones\":{{}}}}"
+    si tipo == "Colision":
+        devolver "{{\"posicion\":[0,0],\"ancho\":48,\"alto\":64,\"forma\":\"caja\"}}"
+    si tipo == "Camara2D":
+        devolver "{{\"posicion\":[0,0],\"zoom\":1,\"suavizado\":0.15,\"actual\":true,\"seguir\":\"\",\"limitar\":false,\"limites\":[0,0,2000,720]}}"
+    si tipo == "Mosaicos":
+        devolver "{{\"posicion\":[0,0],\"rotacion\":0,\"escala\":[1,1],\"z\":0,\"tam_celda\":32,\"imagen\":\"\",\"color\":\"#1F3B2A\",\"color_borde\":\"#2F5E40\",\"solido\":true,\"pincel\":0,\"celdas\":{{}}}}"
+    si tipo == "Plataforma":
+        devolver "{{\"posicion\":[0,0],\"rotacion\":0,\"escala\":[1,1],\"z\":0,\"ancho\":160,\"alto\":28,\"color\":\"#22412E\",\"color_borde\":\"#2F5E40\",\"solido\":true,\"solo_arriba\":false}}"
+    si tipo == "Area2D":
+        devolver "{{\"posicion\":[0,0],\"rotacion\":0,\"escala\":[1,1],\"z\":0,\"vigilar\":\"todo\"}}"
+    si tipo == "Fondo":
+        devolver "{{\"imagen\":\"\",\"color\":\"#10293A\",\"color2\":\"#1D4A4F\",\"montanas\":true,\"paralaje\":0.3,\"z\":-100}}"
+    si tipo == "Particulas2D":
+        devolver "{{\"posicion\":[0,0],\"rotacion\":0,\"escala\":[1,1],\"z\":0,\"cantidad\":30,\"vida\":0.8,\"velocidad\":120,\"dispersion\":360,\"direccion\":-90,\"gravedad_p\":200,\"tam\":5,\"color\":\"#F2C46D\",\"emitiendo\":true}}"
+    si tipo == "Interfaz":
+        devolver "{{\"visible_capa\":true}}"
+    si tipo == "Etiqueta":
+        devolver "{{\"posicion\":[24,24],\"texto\":\"Texto\",\"tam\":24,\"color\":\"#E7EDE9\",\"fuente\":\"\",\"alineacion\":\"izquierda\",\"icono\":\"ninguno\",\"fondo\":false}}"
+    si tipo == "Boton":
+        devolver "{{\"posicion\":[24,80],\"texto\":\"Jugar\",\"ancho\":200,\"alto\":52,\"color\":\"#3DDC84\",\"color_texto\":\"#04140B\",\"escena\":\"\"}}"
+    si tipo == "PanelUI":
+        devolver "{{\"posicion\":[16,16],\"ancho\":240,\"alto\":120,\"color\":\"#0E1210\",\"opacidad\":0.85,\"radio\":12}}"
+    si tipo == "Nodo3D":
+        devolver "{{\"posicion\":[0,0,0],\"rotacion\":[0,0,0],\"escala\":[1,1,1]}}"
+    si tipo == "Malla3D":
+        devolver "{{\"posicion\":[0,0,0],\"rotacion\":[0,0,0],\"escala\":[1,1,1],\"malla\":\"cubo\",\"modo\":\"solido\",\"material\":\"\",\"escala_textura\":2,\"color\":\"#8A8F8C\",\"rugosidad\":0.7,\"humedad\":0,\"metalico\":0,\"sombras\":true,\"emision\":\"#000000\",\"intensidad_emision\":1.4,\"reflejo\":\"sonda\",\"colision\":\"caja\",\"empujable\":false,\"peso\":10}}"
+    si tipo == "Luz3D":
+        devolver "{{\"posicion\":[0,0,0],\"rotacion\":[0,0,0],\"escala\":[1,1,1],\"tipo_luz\":\"sol\",\"color\":\"#FFF4DD\",\"intensidad\":2,\"alcance\":12,\"sombras\":true}}"
+    si tipo == "Entorno":
+        devolver "{{\"cielo\":\"#0B1410\",\"horizonte\":\"#1A2620\",\"ambiente\":0.35,\"instancias\":true,\"ssr_suelo\":0,\"sombras_contacto\":0,\"luz_volumetrica\":0,\"niebla\":false,\"densidad\":0.04,\"iluminacion_global\":false,\"intensidad_gi\":1,\"luz_cielo\":1,\"gi_dinamica\":true,\"reflejos_escena\":true,\"oclusion\":true,\"intensidad_oclusion\":1,\"resplandor\":true,\"intensidad_resplandor\":0.5,\"exposicion\":1,\"exposicion_automatica\":true}}"
+    si tipo == "VolumenLumbre":
+        devolver "{{\"posicion\":[0,0,0],\"rotacion\":[0,0,0],\"escala\":[6,4,6],\"densidad\":1.5}}"
+    si tipo == "Camara3D":
+        devolver "{{\"posicion\":[0,0,0],\"rotacion\":[0,0,0],\"escala\":[1,1,1],\"fov\":70,\"actual\":true,\"raton\":false}}"
+    si tipo == "Personaje3D":
+        devolver "{{\"posicion\":[0,0,0],\"rotacion\":[0,0,0],\"escala\":[1,1,1],\"velocidad\":5,\"salto\":6,\"usa_gravedad\":true,\"gravedad\":18,\"controles\":\"ninguno\",\"sensibilidad\":1,\"invertir_y\":false,\"cambiar_vista\":true,\"color\":\"#3DDC84\",\"altura\":1.8,\"modelo\":\"\",\"animaciones_3d\":\"\",\"tactico\":false,\"ruta_patru\":\"\",\"arma_modelo\":\"\",\"sombras\":true}}"
+    si tipo == "Coche3D":
+        devolver "{{\"posicion\":[0,0,0],\"rotacion\":[0,0,0],\"escala\":[1,1,1],\"controles\":\"coche\",\"masa\":1200,\"centro_gravedad\":0.55,\"par_motor\":260,\"relacion_final\":3.9,\"agarre\":1.1,\"area_frontal\":2.1,\"cx\":0.33,\"cz_delante\":0.04,\"cz_detras\":0.06,\"viento\":[0,0,0],\"sujeto\":false}}"
+    si tipo == "Sonido":
+        devolver "{{\"sonido\":\"\",\"volumen\":0.8,\"bucle\":false,\"al_empezar\":false}}"
+    si tipo == "Temporizador":
+        devolver "{{\"tiempo\":1,\"repetir\":false,\"al_empezar\":true}}"
+    devolver "{{}}"

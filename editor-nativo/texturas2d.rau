@@ -1,0 +1,167 @@
+# Atlas de sprites de Falcon. El contexto OpenGL es propiedad del visor.
+importar windows
+importar nativo.bufer
+importar documento
+importar modelos
+importar json
+
+externa "gdiplus.dll" func GdiplusStartup(ficha:entero,entrada_gdi:entero,salida:entero) -> i32
+externa "gdiplus.dll" func GdiplusShutdown(ficha:entero)
+externa "gdiplus.dll" func GdipCreateBitmapFromFile(nombre:entero,imagen:entero) -> i32
+externa "gdiplus.dll" func GdipGetImageWidth(imagen:entero,an:entero) -> i32
+externa "gdiplus.dll" func GdipGetImageHeight(imagen:entero,al:entero) -> i32
+externa "gdiplus.dll" func GdipBitmapLockBits(imagen:entero,rect:entero,modo:u32,formato:i32,datos:entero) -> i32
+externa "gdiplus.dll" func GdipBitmapUnlockBits(imagen:entero,datos:entero) -> i32
+externa "gdiplus.dll" func GdipDisposeImage(imagen:entero) -> i32
+externa "opengl32.dll" func glGenTextures(n:i32,p:entero)
+externa "opengl32.dll" func glDeleteTextures(n:i32,p:entero)
+externa "opengl32.dll" func glBindTexture(obj:u32,k:u32)
+externa "opengl32.dll" func glTexParameteri(obj:u32,k:u32,valor:i32)
+externa "opengl32.dll" func glTexImage2D(obj:u32,nivel:i32,interno:i32,w:i32,h:i32,borde:i32,formato:u32,tipo:u32,datos:entero)
+externa "opengl32.dll" func glTexCoord2d(u:decimal,v:decimal)
+externa "opengl32.dll" func glColor4d(r:decimal,g:decimal,b:decimal,a:decimal)
+externa "opengl32.dll" func glBlendFunc(a:u32,b:u32)
+externa "opengl32.dll" func glGetError() -> u32
+
+global ficha_2d = 0
+global rutas_2d: lista[texto] = []
+global atlas_2d: lista[entero] = []
+global columnas_2d: lista[entero] = []
+global filas_2d: lista[entero] = []
+global importacion_2d = Documento("{{}}")
+global ancho_camara = 1280.0
+global alto_camara = 720.0
+global pixeles_2d = 0
+
+func vaciar_2d():
+    b = bufer(4)
+    para tex en atlas_2d:
+        si tex > 0:
+            poner_i32(b,0,tex)
+            glDeleteTextures(1,b.dir)
+    soltar_bufer(b)
+    rutas_2d = []
+    texto_atlas = {}
+    atlas_2d = []
+    columnas_2d = []
+    filas_2d = []
+    pixeles_2d = 0
+
+func configurar_2d():
+    ancho_camara = 1280.0
+    alto_camara = 720.0
+    importacion_2d = Documento("{{}}")
+    archivo = base_modelos+".falcon/importacion.json"
+    si base_modelos != "" y existe_archivo(archivo):
+        importacion_2d = Documento(leer_archivo(archivo))
+    si no analizar(importacion_2d):
+        importacion_2d = Documento("{{}}")
+        analizar(importacion_2d)
+    si base_modelos != "" y existe_archivo(base_modelos+"proyecto.falcon"):
+        pro = Documento(leer_archivo(base_modelos+"proyecto.falcon"))
+        si analizar(pro):
+            dims = vector_en(pro.j,0,"resolucion",0.0)
+            si dims[0] > 0 y dims[1] > 0 y dims[0] <= 16384 y dims[1] <= 16384:
+                ancho_camara = dims[0]
+                alto_camara = dims[1]
+
+func iniciar_imagenes() -> booleano:
+    si ficha_2d == 0:
+        b = bufer(48)
+        poner_i32(b,16,1)
+        si GdiplusStartup(b.dir,direccion(b,16),0) != 0:
+            soltar_bufer(b)
+            devolver falso
+        ficha_2d = leer_i64(b,0)
+        soltar_bufer(b)
+    devolver verdadero
+
+func subir_2d(archivo:texto,filtro:entero) -> entero:
+    si no iniciar_imagenes():
+        devolver 0
+    b = bufer(112)
+    nombre = ancho(reemplazar(archivo,"/","\\"))
+    error = GdipCreateBitmapFromFile(nombre.dir,b.dir)
+    soltar_bufer(nombre)
+    si error != 0:
+        soltar_bufer(b)
+        devolver 0
+    im = leer_i64(b,0)
+    GdipGetImageWidth(im,direccion(b,40))
+    GdipGetImageHeight(im,direccion(b,44))
+    w = leer_i32(b,40)
+    h = leer_i32(b,44)
+    tex = 0
+    si w > 0 y h > 0 y w <= 8192 y h <= 8192 y pixeles_2d+w*h <= 33554432:
+        si GdipBitmapLockBits(im,direccion(b,32),1,2498570,direccion(b,48)) == 0:
+            si leer_i32(b,56) == w*4:
+                glGetError()
+                glGenTextures(1,direccion(b,88))
+                tex = leer_i32(b,88)
+                glBindTexture(3553,tex)
+                glTexParameteri(3553,10241,filtro)
+                glTexParameteri(3553,10240,filtro)
+                glTexParameteri(3553,10242,33071)
+                glTexParameteri(3553,10243,33071)
+                glTexImage2D(3553,0,6408,w,h,0,32993,5121,leer_i64(b,64))
+                glBindTexture(3553,0)
+                si glGetError() != 0:
+                    glDeleteTextures(1,direccion(b,88))
+                    tex = 0
+                sino:
+                    pixeles_2d += w*h
+            GdipBitmapUnlockBits(im,direccion(b,48))
+    GdipDisposeImage(im)
+    soltar_bufer(b)
+    devolver tex
+
+global texto_atlas: diccionario[texto,entero] = {}
+
+func indice_2d(nombre:texto) -> entero:
+    si tiene(texto_atlas,nombre):
+        devolver texto_atlas[nombre]
+    devolver -1
+
+func preparar_2d(d:Documento):
+    para n en d.nodos:
+        p = campo(d.j,n,"props")
+        f = texto_en(d.j,p,"imagen","")
+        si base_modelos == "" o no relativa_valida(f) o indice_2d(f) >= 0 o largo(rutas_2d) >= 512:
+            continuar
+        j = importacion_2d.j
+        k = campo(j,0,f)
+        filtro = 9729
+        si texto_en(j,k,"filtro","") == "pixel":
+            filtro = 9728
+        texto_atlas[f] = largo(rutas_2d)
+        agregar(rutas_2d,f)
+        agregar(atlas_2d,subir_2d(base_modelos+f,filtro))
+        agregar(columnas_2d,entero(maximo(1.0,minimo(4096.0,numero_en(j,k,"columnas",1.0)))))
+        agregar(filas_2d,entero(maximo(1.0,minimo(4096.0,numero_en(j,k,"filas",1.0)))))
+
+func plano_2d(x:decimal,yy:decimal,w:decimal,h:decimal,f:entero,cuadro:entero):
+    glBegin(7)
+    vertices_2d(x,yy,w,h,f,cuadro)
+    glEnd()
+
+func vertices_2d(x:decimal,yy:decimal,w:decimal,h:decimal,f:entero,cuadro:entero):
+    u = 0.0
+    v = 0.0
+    du = 1.0
+    dv = 1.0
+    si f >= 0:
+        cols = columnas_2d[f]
+        filas = filas_2d[f]
+        cuadro = (cuadro%(cols*filas)+cols*filas)%(cols*filas)
+        du = 1.0/cols
+        dv = 1.0/filas
+        u = cuadro%cols*du
+        v = cuadro//cols*dv
+    glTexCoord2d(u,v)
+    glVertex3d(x,yy,0)
+    glTexCoord2d(u+du,v)
+    glVertex3d(x+w,yy,0)
+    glTexCoord2d(u+du,v+dv)
+    glVertex3d(x+w,yy+h,0)
+    glTexCoord2d(u,v+dv)
+    glVertex3d(x,yy+h,0)

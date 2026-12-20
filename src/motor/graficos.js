@@ -1,37 +1,24 @@
 // Calidad gráfica: niveles, detección de la tarjeta gráfica y ajuste automático por FPS.
 
+import { grafica, calidad3d } from './graficos-rau.js';
 export const ORDEN_CALIDAD = ['baja', 'media', 'alta', 'ultra'];
 
-// Cada nivel decide qué partes de la iluminación se usan y con qué detalle.
-export const CALIDADES = {
-  baja: {
-    nombre: 'Baja', descripcion: 'Gráficas integradas y equipos modestos',
-    gi: false, ao: false, bloom: false, reflejos: false,
-    sombras: 1024, msaa: 0, escala: 1,
-    sombrasPuntuales: 0, sombraSuave: 1, espejosPlanos: 0, espejosCurvos: 0,
-  },
-  media: {
-    nombre: 'Media', descripcion: 'GTX 1060 · RX 580 · Intel Arc · Apple M1',
-    gi: true, celda: 3, maxSondas: 600, maxSondasVolumen: 300, cubo: 8, presupuesto: 3, msGI: 1.5, rebotes: 2,
-    ao: true, aoEscala: 0.5, aoMuestras: 8, bloom: true, reflejos: true, reflejoTam: 128, reflejoIntervalo: 0.5, exposicionAuto: true,
-    sombras: 2048, msaa: 2, escala: 1.25,
-    sombrasPuntuales: 2, sombraPuntualTam: 512, sombraHz: 20, sombraSuave: 1.5, goteo: 0.1, espejosPlanos: 1, espejoEscala: 0.5, espejoHz: 30, espejosCurvos: 1, curvoTam: 128, curvoIntervalo: 1,
-  },
-  alta: {
-    nombre: 'Alta', descripcion: 'RTX 2060 o superior · RX 5700 o superior',
-    gi: true, celda: 2, maxSondas: 1600, maxSondasVolumen: 700, cubo: 16, presupuesto: 6, msGI: 3, rebotes: 2,
-    ao: true, aoEscala: 0.5, aoMuestras: 12, bloom: true, reflejos: true, reflejoTam: 256, reflejoIntervalo: 0.25, exposicionAuto: true,
-    sombras: 2048, msaa: 4, escala: 1.5,
-    sombrasPuntuales: 4, sombraPuntualTam: 1024, sombraHz: 30, sombraSuave: 2, goteo: 0.25, espejosPlanos: 3, espejoEscala: 0.75, espejoHz: 0, espejosCurvos: 2, curvoTam: 256, curvoIntervalo: 0.33,
-  },
-  ultra: {
-    nombre: 'Ultra', descripcion: 'RTX 3070 o superior · RX 6800 o superior',
-    gi: true, celda: 1.25, maxSondas: 3000, maxSondasVolumen: 1000, cubo: 16, presupuesto: 10, msGI: 4.5, rebotes: 2,
-    ao: true, aoEscala: 0.75, aoMuestras: 16, bloom: true, reflejos: true, reflejoTam: 512, reflejoIntervalo: 0.1, exposicionAuto: true,
-    sombras: 4096, msaa: 4, escala: 2,
-    sombrasPuntuales: 8, sombraPuntualTam: 1024, sombraHz: 60, sombraSuave: 2.5, goteo: 0.5, espejosPlanos: 6, espejoEscala: 1, espejoHz: 0, espejosCurvos: 4, curvoTam: 256, curvoIntervalo: 0.1,
-  },
+// El dispositivo consume los perfiles de calidad3d.rau. Los textos son del editor.
+const etiquetas = {
+  baja: { nombre: 'Baja', descripcion: 'Gráficas integradas y equipos modestos' },
+  media: { nombre: 'Media', descripcion: 'GTX 1060 · RX 580 · Intel Arc · Apple M1' },
+  alta: { nombre: 'Alta', descripcion: 'RTX 2060 o superior · RX 5700 o superior' },
+  ultra: { nombre: 'Ultra', descripcion: 'RTX 3070 o superior · RX 6800 o superior' },
 };
+const opciones = new Set(['gi', 'ao', 'bloom', 'reflejos', 'exposicionAuto']);
+export const CALIDADES = Object.fromEntries(ORDEN_CALIDAD.map((nombre, i) => {
+  const perfil = { ...etiquetas[nombre] };
+  for (const [k, leer] of Object.entries(calidad3d)) {
+    const valor = leer(BigInt(i));
+    if (valor >= 0) perfil[k] = opciones.has(k) ? !!valor : valor;
+  }
+  return [nombre, perfil];
+}));
 
 export const NOMBRES_OPCION = { automatica: 'Automática', baja: 'Baja', media: 'Media', alta: 'Alta', ultra: 'Ultra' };
 
@@ -258,9 +245,7 @@ export class AjusteAutomatico {
     this.tiempo = 0;
     this.cuadros = 0;
 
-    let siguiente = indice;
-    if (fps < 42 && indice > 0) siguiente = indice - 1;
-    else if (fps > 58 && indice < this.nivelMaximo) siguiente = indice + 1;
+    const siguiente = grafica.nivel(fps, indice, this.nivelMaximo);
 
     if (siguiente !== indice) {
       this.esperar = 6;

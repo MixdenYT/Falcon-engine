@@ -29,6 +29,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { INTENSIDAD_GI, ESPEJOS_ACTIVOS, AO_PANTALLA, prepararMaterial, prepararEspejo, ajustarSesgo } from './lumbre-parche.js';
 import { CALIDADES, soportaGI, leerEstadisticasRenderer, PerfilPases } from './graficos.js';
 import { ProxyCapturas, QUIETO } from './lumbre-proxy.js';
+import { Instancias } from './instancias.js';
+import { grafica } from './graficos-rau.js';
+import { crearAtmosfera, ajustarAtmosfera } from './atmosfera.js';
 
 // En la imagen final queda un poco de luz ambiental plana; el resto llega rebotada por las sondas.
 const FACTOR_AMBIENTE = 0.12;
@@ -61,6 +64,7 @@ export class Lumbre {
     this.aj = CALIDADES.baja;
     this.ent = {};
     this.rejillas = [];
+    this.instancias = new Instancias();
     this.firmaRejillas = '';
     this.lejos = 40;
     this.composer = null;
@@ -93,12 +97,9 @@ export class Lumbre {
   // se vigila el resultado: si un fotograma llega tarde mientras se capturan sondas, se baja el ritmo
   // un 30 %; si no, se recupera poco a poco (10 % por segundo).
   regularGI(dt) {
-    if (this.factorGI === undefined) this.factorGI = 1;
-    if (!(dt > 0) || dt > 0.25) return;
-    this._dtMedio = this._dtMedio ? this._dtMedio + (dt - this._dtMedio) * 0.05 : dt;
-    const tarde = dt > Math.max(this._dtMedio * 2.5, this._dtMedio + 0.008);
-    if (tarde && this.cuadro - (this._ultimaCaptura ?? -1e9) <= 3) this.factorGI = Math.max(0.2, this.factorGI * 0.7);
-    else this.factorGI = Math.min(1, this.factorGI + dt * 0.1);
+    this.factorGI = grafica.regular(Number.isFinite(dt) ? dt : 0, this._dtMedio || 0,
+      this.factorGI ?? 1, this.cuadro - (this._ultimaCaptura ?? -1e9));
+    this._dtMedio = grafica.promedio_dt();
   }
 
   get usaGI() { return !!(this.activada && this.giDisponible && this.aj.gi && this.ent.iluminacion_global); }
@@ -157,6 +158,8 @@ export class Lumbre {
       sondas: this.stats.sondas,
       sombras: this.stats.sombras,
       espejos: this.stats.espejos,
+      lotes: this.instancias.lotes.size,
+      instancias: [...this.instancias.lotes.values()].reduce((s, lote) => s + lote.count, 0),
       msSondaCPU: Number.isFinite(this._msSonda) ? this._msSonda : null,
       msSondaGPU: Number.isFinite(this._msSondaGPU) ? this._msSondaGPU : null,
       pases: this.pases.ultimo && this.pases.ultimo.map(p => ({ ...p })),   // null si el perfil está apagado
@@ -281,7 +284,7 @@ export class Lumbre {
     });
     // Las que ya tienen sombra llevan ventaja: así una antorcha que parpadea no le quita
     // la sombra a otra luz cada medio segundo.
-    const peso = (l) => l.intensity * (l.distance || 20) * (l.castShadow ? 1.4 : 1);
+    const peso = (l) => grafica.peso_sombra(l.intensity, l.distance || 20, l.castShadow);
     puntuales.sort((a, b) => peso(b) - peso(a));
     const tamP = this.aj.sombraPuntualTam || 512;
     puntuales.forEach((l, i) => {
@@ -974,14 +977,12 @@ export class Lumbre {
       // Sin ráfagas: como mucho el doble del ritmo medio en un fotograma. Fuera de la primera vuelta,
       // el ritmo lo modera `factorGI` (ver regularGI).
       const primera = !!inicial && inicial.ciclos < 1;
-      const ritmo = (primera ? 16 : (this.aj.msGI || 3) * this.factorGI) * parte / this.msSonda;
-      const tope = Math.min(primera ? 64 : this.aj.presupuesto, Math.max(1, Math.ceil(ritmo * 2)));
-      this._cupoGI = Math.min(tope, (this._cupoGI || 0) + ritmo);
-      const cupo = Math.max(primera ? 1 : 0, Math.floor(this._cupoGI));
-      this._cupoGI = Math.max(0, this._cupoGI - cupo);
+      const cupo = grafica.cupo(primera, this.aj.msGI || 3, this.factorGI, parte, this.msSonda,
+        this.aj.presupuesto, this._cupoGI || 0);
+      this._cupoGI = grafica.resto();
       let resto = cupo;
       if (inicial && cupo > 0) {
-        const n = Math.min(pendientes ? Math.ceil(cupo / 2) : cupo, inicial.region.total - inicial.indice);
+        const n = grafica.reservar_inicial(cupo, !!pendientes, inicial.region.total - inicial.indice);
         trabajo[inicial.tipo].push(['inicial', inicial, inicial.indice, n]);
         resto -= n;
       }
@@ -1295,10 +1296,9 @@ export class Lumbre {
    *   el fotograma 0 y otra cuando llegaba el primer reflejo;
    * - los materiales de la escena, contra la textura del composer (si no hay rejillas de sondas: ver abajo);
    * - los materiales del posproceso (oclusión, bloom), cada uno con la geometría de FullScreenQuad.
-   * Lo que no se puede adelantar: las variantes con sondas de GI (three.js solo cuenta las rejillas de sondas al
-   * dibujar de verdad, no en compile) y las de sombras.
+   * Con el parche de three.js también se preparan las rejillas y sus pases de proyección y empaquetado.
    */
-  async precompilar(camara, ancho, alto) {
+  async precompilar(camara, ancho, alto, { prepararSondas = true } = {}) {
     const r = this.r;
     if (!camara || !r.compileAsync) return;
     if (this.usaReflejos) this.igualarEntornoReserva();
@@ -1323,6 +1323,14 @@ export class Lumbre {
         // La geometría de FullScreenQuad es compartida: no se libera.
         for (const m of post) sc.add(new FullScreenQuad(m)._mesh);
         tareas.push(r.compileAsync(sc, orto));
+      }
+      if (grafica.preparar_sondas(prepararSondas, this.usaGI, this.rejillas.length, !!LightProbeGridWebGL.materialesSondasFalcon)) {
+        // bake() usa un plano con normales. FullScreenQuad carece de ellas y
+        // produciría otras ocho variantes que el segundo fotograma no reutiliza.
+        const sc = new THREE.Scene(), plano = new THREE.PlaneGeometry(2, 2);
+        for (const m of LightProbeGridWebGL.materialesSondasFalcon(this.aj.cubo)) sc.add(new THREE.Mesh(plano, m));
+        r.setRenderTarget(this.rejillas[0].final._renderTarget);
+        tareas.push(r.compileAsync(sc, new THREE.OrthographicCamera()).finally(() => plano.dispose()));
       }
     } catch (e) { console.warn('Lumbre: precompilar', e); }
     finally { r.setRenderTarget(previo); }
@@ -1364,7 +1372,8 @@ export class Lumbre {
 
   asegurarComposer(ancho, alto, camara) {
     const pr = this.pixelRatio();
-    const clave = `${ancho}x${alto}@${pr}|${this.nivel}`;
+    const efectos = this.aj.ao && !!(this.ent.ssr_suelo || this.ent.sombras_contacto || this.ent.luz_volumetrica);
+    const clave = `${ancho}x${alto}@${pr}|${this.nivel}|${!!efectos}`;
     if (this.composer && this.ultimoTam === clave) return;
     this.quitarComposer();
     const rt = new THREE.WebGLRenderTarget(Math.max(1, ancho * pr), Math.max(1, alto * pr), { type: THREE.HalfFloatType, samples: this.aj.msaa || 0 });
@@ -1383,6 +1392,10 @@ export class Lumbre {
       // Oclusión marcada: oscurece rincones y zonas de contacto (bases de columnas, bloques en el suelo).
       this.pasoAO.updateGtaoMaterial({ radius: 1.1, distanceExponent: 1.6, thickness: 2, distanceFallOff: 1, scale: 1.7, samples: this.aj.aoMuestras || 12 });
     }
+    if (efectos) {
+      this.atmosfera = crearAtmosfera();
+      c.addPass(this.atmosfera);
+    }
     this.pasoExposicion = new PasoExposicion(this);
     c.addPass(this.pasoExposicion);
     if (this.aj.bloom) {
@@ -1398,6 +1411,8 @@ export class Lumbre {
     if (!this.composer) return;
     this.composer.dispose?.();
     this.pasoAO?.dispose?.();
+    this.atmosfera?.dispose();
+    this.atmosfera = null;
     this.pasoBloom?.dispose?.();
     this.pasoExposicion?.dispose?.();
     this.pasoAO = this.pasoBloom = this.pasoExposicion = null;
@@ -1514,8 +1529,15 @@ export class Lumbre {
     const auto = this.scene.matrixWorldAutoUpdate;
     this.scene.matrixWorldAutoUpdate = false;
     // Las sombras pendientes las dibuja three.js en el primer render del fotograma: «ao» si hay oclusión, si no «escena».
-    try { this.renderizarPases(camara, ancho, alto); }
-    finally { this.scene.matrixWorldAutoUpdate = auto; this.pases.cerrarCuadro(); }
+    try {
+      if (grafica.admite_lotes(this.mallas.size, this.ent.instancias !== false)) this.instancias.preparar(this.scene, this.mallas);
+      else if (this.instancias.lotes.size) this.instancias.liberar();
+      this.renderizarPases(camara, ancho, alto);
+    } finally {
+      this.instancias.restaurar();
+      this.scene.matrixWorldAutoUpdate = auto;
+      this.pases.cerrarCuadro();
+    }
   }
 
   renderizarPases(camara, ancho, alto) {
@@ -1537,6 +1559,10 @@ export class Lumbre {
       this.pasoBloom.strength = this.ent.intensidad_resplandor ?? 0.5;
     }
     this.pasoExposicion.enabled = this.usaExposicionAuto;
+    if (this.atmosfera) {
+      if (ao) ajustarAtmosfera(this.atmosfera, this.pasoAO, camara, this.luces, this.ent);
+      else this.atmosfera.enabled = false;
+    }
     try { this.pases.medir('escena', () => this.composer.render()); }
     finally { AO_PANTALLA.intensidad.value = 0; }
   }
@@ -1553,6 +1579,7 @@ export class Lumbre {
   }
 
   destruir() {
+    this.instancias.liberar();
     this.pases.liberar();
     this.quitarRejillas();
     this.quitarReflejo();

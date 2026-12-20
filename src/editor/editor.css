@@ -634,7 +634,7 @@ canvas.soltar-encima { box-shadow: none !important; outline: 2px solid var(--ver
 }
 :is(.barra-visor, .migas-recursos, .cab-material, .inferior .pestanas) > * { flex-shrink: 0; }
 .rejilla [role=button]:focus-visible, .docs .doc:focus-visible, .modos button:focus-visible { outline: 2px solid var(--verde); outline-offset: -2px; }
-@media (max-width: 1330px) {
+@media (max-width: 1179px) {
   .barra-titulo { height: 84px; padding-bottom: 40px; }
   .barra-titulo .centro { top: 43px; max-width: 100%; overflow-x: auto; }
   .barra-titulo .modos { width: max-content; }
@@ -672,3 +672,29 @@ canvas.soltar-encima { box-shadow: none !important; outline: 2px solid var(--ver
 .separador-mat { position:absolute; inset-block:0; width:2px; background:var(--verde); pointer-events:none; }
 .disp-material .col-izq { overflow-y:auto; }
 @media (max-height: 740px) { .vista-material { height: min(30vh, 185px); } }
+
+/* Escritorio HD. El espacio adicional al maximizar queda para el documento. */
+@media (min-width: 1180px) and (max-width: 1400px) {
+  .barra-titulo { padding-left: 8px; }
+  .barra-titulo > .logo { margin-right: 8px; }
+  .barra-titulo .menus button { padding-inline: 6px; font-size: 13px; }
+  .barra-titulo .modos button { padding-inline: 8px; font-size: 13px; gap: 6px; }
+  .barra-titulo .controles-ventana button { width: 36px; }
+  .barra-titulo .probar { margin-right: 6px; }
+}
+@media (min-width: 1051px) and (max-width: 1400px) {
+  .col-izq { width: 218px; }
+  .col-der { width: 264px; }
+  .disp-material .col-izq { width: 252px; }
+  .pestanas > button, .inferior .cab-panel .pestanas button { font-size: 13px; padding-inline: 7px; }
+  .barra-visor { gap: 5px; padding-inline: 6px; }
+  .barra-visor .btn.peq { padding-inline: 8px; }
+}
+@media (min-height: 581px) and (max-height: 800px) {
+  .docs { height: 36px; }
+  .fila-nodo { height: 25px; font-size: 13px; }
+  .inferior:not(.plegado) { height: clamp(112px, 17vh, 136px); }
+  .inferior .cab-panel { height: 38px; }
+  .inferior.plegado { height: 40px; }
+  .barra-visor { padding-block: 4px; }
+}

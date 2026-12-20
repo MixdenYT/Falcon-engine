@@ -1,0 +1,410 @@
+# Windows trabaja en unidades UTF-16. Las posiciones del cursor se conservan en esas unidades.
+importar panel
+importar gestor
+importar windows
+importar nativo.bufer
+
+externa "gdi32.dll" func TextOutW(dc:entero,x:i32,yy:i32,s:entero,n:i32) -> booleano
+externa "gdi32.dll" func GetTextMetricsW(dc:entero,b:entero) -> booleano
+externa "user32.dll" func HideCaret(v:entero) -> booleano
+externa "user32.dll" func ShowCaret(v:entero) -> booleano
+externa "kernel32.dll" func FindStringOrdinal(flags:u32,src:entero,n:i32,pat:entero,m:i32,ignorar:booleano) -> i32
+
+global letra_r = 0
+global tam_r = 14
+global altura_r = 20
+global clase_r = ""
+global scripts_r: lista[texto] = []
+global rutas_r: lista[texto] = []
+global pagina_r = 0
+global inicio_dic = 0
+global inicio_sim = 0
+global ayuda_r = 2
+global simbolos_r = falso
+global nombres_r: lista[texto] = []
+global lineas_r: lista[entero] = []
+global tipos_r: lista[texto] = []
+global nota_r = ""
+global consejo_r = ""
+global arreglo_r = ""
+global error_r = -1
+global aviso_r = ""
+global celeste_r = color(116,182,247)
+global menta_r = color(61,220,132)
+global violeta_r = color(192,168,250)
+global gris_r = color(144,163,152)
+global suave_r = color(21,26,23)
+global activo_r = color(18,42,30)
+global oro_r = color(244,204,120)
+global titulos_r = ["clase","exportar","se_actualiza","toca","nodo","si","mover","sonar","distancia_a","devolver","func","reiniciar_nivel","temblar_camara","maximo","mientras","para"]
+global firmas_r = ["clase … extiende","exportar nombre","se_actualiza(delta)","toca(otro)","nodo(nombre)","si / sino","mover(x, y)","sonar(archivo)","distancia_a(nodo)","devolver valor","func nombre()","reiniciar_nivel()","temblar_camara()","maximo(a, b)","mientras","para … en"]
+global pistas_r = ["Define un tipo de nodo","Expone una propiedad","En cada fotograma","Al tocar otro nodo","Busca en la escena","Evalúa una condición","Desplaza al personaje","Reproduce un sonido","Calcula una distancia","Devuelve un resultado","Crea una función","Vuelve al inicio","Sacude la vista","Elige el mayor","Repite una acción","Recorre una colección"]
+global docs_r = ["Define una clase y el tipo de nodo del que hereda sus propiedades y acciones.","Crea una propiedad que puedes ajustar desde el Inspector sin modificar el script.","Se ejecuta en cada fotograma. El parámetro delta indica los segundos desde el fotograma anterior.","Recibe el nodo que ha entrado en contacto con el personaje. Comprueba su tipo antes de actuar.","Busca un nodo por su nombre en la escena. Comprueba que existe antes de utilizarlo.","Ejecuta el bloque si la condición es verdadera. Usa sino para cubrir el caso contrario.","Indica la velocidad horizontal y vertical del personaje. Un valor negativo invierte la dirección.","Reproduce un archivo de sonido del proyecto al ocurrir una acción.","Mide la separación entre este nodo y otro. Es útil para limitar la visión de un enemigo.","Termina la función y entrega el valor a quien la llamó.","Agrupa un cálculo o una acción para reutilizarla dentro del script.","Vuelve a cargar el nivel actual y recupera su estado inicial.","Añade una sacudida breve a la cámara. Ajusta la intensidad y la duración en segundos.","Elige el mayor de dos valores. Sirve para evitar dividir por cero al calcular una dirección.","Repite un bloque mientras se cumpla la condición. Actualiza la condición en cada vuelta.","Ejecuta el bloque una vez por cada elemento de una lista o un rango."]
+global ejemplos_r = ["clase Enemigo extiende Personaje2D:","exportar velocidad = 70.0","cuando se_actualiza(delta):\n    mover(70.0, 0)","cuando toca(otro):\n    si otro.es(\"Jugador\"):\n        reiniciar_nivel()","j = nodo(\"Jugador\")\nsi j.existe():\n    mover(70, 0)","si velocidad > 0:\n    mover(velocidad, 0)","mover(70.0, 0)","sonar(\"golpe.wav\")","j = nodo(\"Jugador\")\nd = distancia_a(j)","devolver verdadero","func doble(n: entero) -> entero:\n    devolver n * 2","reiniciar_nivel()","temblar_camara(8.0, 0.3)","d = maximo(1.0, d)","mientras n > 0:\n    n -= 1","para i en rango(3):\n    imprimir(i)"]
+
+func tamano_r(n:entero):
+    tam_r = maximo(13,minimo(n,24))
+    viejo = letra_r
+    letra_r = fuente_ui("JetBrains Mono",tam_r,400)
+    SendMessageW(fuente,48,letra_r,1)
+    si viejo != 0:
+        DeleteObject(viejo)
+    dc = GetDC(fuente)
+    anterior = SelectObject(dc,letra_r)
+    met = bufer(64)
+    GetTextMetricsW(dc,met.dir)
+    altura_r = maximo(12,leer_i32(met,0))
+    soltar_bufer(met)
+    SelectObject(dc,anterior)
+    ReleaseDC(fuente,dc)
+    SendMessageW(fuente,183,0,0)
+    repintar = verdadero
+
+func preparar_programacion():
+    cerrar_op_r()
+    si mini_r == 0:
+        mini_r = fuente_ui("JetBrains Mono",12,400)
+    consulta_rau = falso
+    inicio_sim = 0
+    inicio_dic = 0
+    ayuda_r = 2
+    simbolos_r = falso
+    aviso_r = ""
+    cambios_rau = verdadero
+    poner(busqueda_rau,"")
+    tamano_r(tam_r)
+
+func limites_r() -> lista[entero]:
+    b = bufer(8)
+    SendMessageW(fuente,176,b.dir,direccion(b,4))
+    res = [leer_i32(b,0),leer_i32(b,4)]
+    soltar_bufer(b)
+    devolver res
+
+func marcar_r(i:entero,j:entero):
+    SetFocus(fuente)
+    SendMessageW(fuente,177,i,j)
+    SendMessageW(fuente,183,0,0)
+    repintar = verdadero
+
+func ir_r(fila:entero):
+    i = SendMessageW(fuente,187,fila,0)
+    si i >= 0:
+        marcar_r(i,i)
+
+func insertar_r(s:texto):
+    b = ancho(s)
+    SetFocus(fuente)
+    SendMessageW(fuente,194,1,b.dir)
+    soltar_bufer(b)
+    SendMessageW(fuente,183,0,0)
+    repintar = verdadero
+
+func prefijo_r() -> texto:
+    i = limites_r()[0]
+    fila = SendMessageW(fuente,201,i,0)
+    n = minimo(4096,i-SendMessageW(fuente,187,fila,0))
+    si n <= 0:
+        devolver ""
+    b = bufer(2*n+2)
+    poner_u16(b,0,n)
+    k = SendMessageW(fuente,196,fila,b.dir)
+    poner_u16(b,k*2,0)
+    s = de_windows(b)
+    soltar_bufer(b)
+    devolver s
+
+func sangria_r(s:texto) -> texto:
+    t = ""
+    para c en letras(s):
+        si c != " " y c != "\t":
+            romper
+        t += c
+    devolver t
+
+func buscar_r(atras:booleano):
+    n = GetWindowTextLengthW(fuente)
+    m = GetWindowTextLengthW(busqueda_rau)
+    aviso_r = ""
+    si m == 0:
+        SetFocus(busqueda_rau)
+        devolver
+    b = bufer(n*2+2)
+    GetWindowTextW(fuente,b.dir,n+1)
+    q = ancho(tomar(busqueda_rau))
+    sel = limites_r()
+    flags = 4194304
+    desde = sel[1]
+    hasta = n
+    si atras:
+        flags = 8388608
+        desde = 0
+        hasta = sel[0]
+    i = -1
+    si hasta-desde >= m:
+        i = FindStringOrdinal(flags,direccion(b,desde*2),hasta-desde,q.dir,m,verdadero)
+        si i >= 0:
+            i += desde
+    si i < 0 y n >= m:
+        i = FindStringOrdinal(flags,b.dir,n,q.dir,m,verdadero)
+    si i >= 0:
+        marcar_r(i,i+m)
+        SetFocus(busqueda_rau)
+    sino:
+        aviso_r = "Sin resultados"
+    soltar_bufer(q)
+    soltar_bufer(b)
+    repintar = verdadero
+
+func analizar_r():
+    cambios_rau = falso
+    clase_r = titulo
+    nombres_r = []
+    lineas_r = []
+    tipos_r = []
+    nota_r = ""
+    consejo_r = ""
+    arreglo_r = ""
+    error_r = -1
+    si GetWindowTextLengthW(fuente) > 160000:
+        nota_r = "Revisión en pausa para archivos grandes"
+        devolver
+    texto_r = reemplazar(tomar(fuente),"\r","")
+    modificado = texto_r != reemplazar(guardado,"\r","")
+    resumen_codigo = dividir(texto_r,"\n")
+    pila: lista[entero] = []
+    aperturas: lista[entero] = []
+    nivel = 0
+    para i en rango(largo(resumen_codigo)):
+        s = recortar(resumen_codigo[i])
+        tok = dividir(reemplazar(reemplazar(s,"("," "),"="," ")," ")
+        si largo(tok) >= 2:
+            palabra = tok[0]
+            nombre = ""
+            para j en rango(1,largo(tok)):
+                si tok[j] != "":
+                    nombre = reemplazar(tok[j],":","")
+                    romper
+            si palabra == "clase" y nombre != "":
+                clase_r = nombre
+            si nombre != "" y (palabra == "exportar" o palabra == "global" o palabra == "func" o palabra == "cuando"):
+                agregar(nombres_r,nombre)
+                agregar(lineas_r,i)
+                agregar(tipos_r,palabra)
+        si error_r < 0:
+            comilla = 0
+            escape = falso
+            para c en bytes(s):
+                si comilla != 0:
+                    si escape:
+                        escape = falso
+                    sino si c == 92:
+                        escape = verdadero
+                    sino si c == comilla:
+                        comilla = 0
+                sino si c == 35:
+                    romper
+                sino si c == 34 o c == 39:
+                    comilla = c
+                sino si c == 40 o c == 91:
+                    si nivel == largo(pila):
+                        agregar(pila,c)
+                        agregar(aperturas,i)
+                    sino:
+                        pila[nivel] = c
+                        aperturas[nivel] = i
+                    nivel += 1
+                sino si c == 41 o c == 93:
+                    si nivel == 0 o (c == 41 y pila[nivel-1] != 40) o (c == 93 y pila[nivel-1] != 91):
+                        error_r = i
+                        nota_r = "Cierre inesperado"
+                        consejo_r = "Comprueba qué paréntesis o corchete abre este bloque."
+                        romper
+                    nivel -= 1
+            si comilla != 0:
+                error_r = i
+                nota_r = "Falta cerrar el texto entre comillas"
+                consejo_r = "Termina el texto con el mismo tipo de comilla que usaste al abrirlo."
+            si nivel == 0 y error_r < 0 y i+1 < largo(resumen_codigo) y largo(tok) > 0:
+                # Ofrecer solo una edición local e inequívoca. Omitir comentarios y continuaciones.
+                bloque_r = contiene(["si","sino","cuando","mientras","para","clase","func","sino si"],tok[0])
+                si bloque_r y no contiene(s,"#") y no termina_con(s,":") y no termina_con(s,",") y no termina_con(s,"\\"):
+                    proxima = resumen_codigo[i+1]
+                    si recortar(proxima) != "" y no empieza_con(recortar(proxima),"#") y largo(sangria_r(proxima)) > largo(sangria_r(resumen_codigo[i])):
+                        error_r = i
+                        nota_r = "Faltan dos puntos al abrir el bloque"
+                        consejo_r = "Los dos puntos indican dónde empieza el código con sangría."
+                        arreglo_r = ":"
+    si nivel > 0 y error_r < 0:
+        error_r = aperturas[nivel-1]
+        nota_r = "Falta cerrar un paréntesis"
+        consejo_r = "Añade ) al final de la expresión que empieza en esta línea."
+        si pila[nivel-1] == 91:
+            nota_r = "Falta cerrar un corchete"
+            consejo_r = "Añade ] al final de la lista o del índice."
+
+func corregir_r():
+    si cambios_rau o arreglo_r == "" o error_r < 0:
+        devolver
+    i = SendMessageW(fuente,187,error_r,0)
+    si i < 0:
+        devolver
+    j = i+SendMessageW(fuente,193,i,0)
+    marcar_r(j,j)
+    si prefijo_r() == resumen_codigo[error_r]:
+        insertar_r(arreglo_r)
+
+
+# Las sugerencias solo sustituyen el prefijo escrito y forman una única operación deshacible.
+global opciones_r: lista[texto] = []
+global clases_op_r: lista[texto] = []
+global seleccion_r = 0
+global inicio_op_r = 0
+global fin_op_r = 0
+global x_op_r = 0
+global y_op_r = 0
+global w_op_r = 0
+global mini_r = 0
+
+func cerrar_op_r():
+    si largo(opciones_r) > 0:
+        opciones_r = []
+        InvalidateRect(fuente,0,falso)
+        repintar = verdadero
+
+func sugerir_r():
+    cerrar_op_r()
+    sel = limites_r()
+    si sel[0] != sel[1]:
+        devolver
+    s = prefijo_r()
+    trozo = ""
+    para c en letras(s):
+        si contiene("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789áéíóúÁÉÍÓÚñÑ",c):
+            trozo += c
+        sino:
+            trozo = ""
+    inicio_op_r = sel[0]-largo(trozo)
+    fin_op_r = sel[0]
+    seleccion_r = 0
+    clases_op_r = []
+    vistos = "|"
+    para i en rango(largo(nombres_r)+largo(titulos_r)):
+        nombre = ""
+        categoria = "Rau"
+        si i < largo(nombres_r):
+            nombre = nombres_r[i]
+            categoria = tipos_r[i]
+        sino:
+            nombre = titulos_r[i-largo(nombres_r)]
+        si empieza_con(minusculas(nombre),minusculas(trozo)) y nombre != trozo y no contiene(vistos,"|"+nombre+"|"):
+            agregar(opciones_r,nombre)
+            agregar(clases_op_r,categoria)
+            vistos += nombre+"|"
+            si largo(opciones_r) >= 80:
+                romper
+    repintar = verdadero
+
+func completar_r():
+    sel = limites_r()
+    si largo(opciones_r) > 0 y sel[0] == fin_op_r y sel[1] == fin_op_r:
+        nombre = opciones_r[seleccion_r]
+        cerrar_op_r()
+        marcar_r(inicio_op_r,fin_op_r)
+        insertar_r(nombre)
+    cerrar_op_r()
+
+func indentar_r(quitar:booleano):
+    sel = limites_r()
+    si sel[0] == sel[1] y no quitar:
+        insertar_r("    ")
+        devolver
+    fila = SendMessageW(fuente,201,sel[0],0)
+    ultima = SendMessageW(fuente,201,maximo(sel[0],sel[1]-1),0)
+    i = SendMessageW(fuente,187,fila,0)
+    j = SendMessageW(fuente,187,ultima,0)
+    j += SendMessageW(fuente,193,j,0)
+    n = GetWindowTextLengthW(fuente)
+    si i < 0 o j > n o j < i:
+        devolver
+    b = bufer(n*2+2)
+    GetWindowTextW(fuente,b.dir,n+1)
+    poner_u16(b,2*j,0)
+    s = de_windows(Bufer(direccion(b,2*i),2*(j-i+1)))
+    soltar_bufer(b)
+    partes: lista[texto] = []
+    cambio = 0
+    para linea en dividir(s,"\r\n"):
+        si quitar:
+            quitar_n = 0
+            si empieza_con(linea,"\t"):
+                quitar_n = 1
+            sino:
+                mientras quitar_n < 4 y empieza_con(linea,repetir(" ",quitar_n+1)):
+                    quitar_n += 1
+            agregar(partes,subtexto(linea,quitar_n,largo(linea)))
+            cambio -= quitar_n
+        sino:
+            agregar(partes,"    "+linea)
+            cambio += 4
+    si cambio != 0:
+        marcar_r(i,j)
+        insertar_r(unir(partes,"\r\n"))
+        si sel[0] == sel[1]:
+            k = maximo(i,sel[0]+cambio)
+            marcar_r(k,k)
+        sino:
+            marcar_r(i,j+cambio)
+
+
+func insertar_ejemplo_r():
+    sel = limites_r()
+    ejemplo = ejemplos_r[ayuda_r]
+    prefijo = prefijo_r()
+    sangria = sangria_r(prefijo)
+    si sel[0] != sel[1]:
+        insertar_r(reemplazar(ejemplo,"\n","\r\n"+sangria))
+        devolver
+    fila = SendMessageW(fuente,201,sel[0],0)
+    i = SendMessageW(fuente,187,fila,0)
+    n = SendMessageW(fuente,193,i,0)
+    si n > 0 y (recortar(prefijo) != "" o sel[0] < i+n):
+        marcar_r(i+n,i+n)
+        linea = prefijo_r()
+        sangria = sangria_r(linea)
+        si termina_con(recortar(linea),":"):
+            sangria += "    "
+        insertar_r("\r\n"+sangria+reemplazar(ejemplo,"\n","\r\n"+sangria))
+    sino:
+        insertar_r(reemplazar(ejemplo,"\n","\r\n"+sangria))
+
+func consultar_r():
+    sel = limites_r()
+    fila = SendMessageW(fuente,201,sel[0],0)
+    col = sel[0]-SendMessageW(fuente,187,fila,0)
+    b = bufer(8196)
+    poner_u16(b,0,4096)
+    n = SendMessageW(fuente,196,fila,b.dir)
+    i = minimo(col,n)
+    j = i
+    mientras i > 0 y (es_alfanumerico(leer_u16(b,2*i-2)) o leer_u16(b,2*i-2) == 95):
+        i -= 1
+    mientras j < n y (es_alfanumerico(leer_u16(b,2*j)) o leer_u16(b,2*j) == 95):
+        j += 1
+    poner_u16(b,2*j,0)
+    termino = de_windows(Bufer(direccion(b,2*i),2*(j-i+1)))
+    soltar_bufer(b)
+    para ix en rango(largo(titulos_r)):
+        si termino == titulos_r[ix]:
+            ayuda_r = ix
+            inicio_dic = maximo(0,ix-1)
+            simbolos_r = falso
+            foco_rau = falso
+            redimensionar = verdadero
+            repintar = verdadero
+            devolver
+    para ix en rango(largo(nombres_r)):
+        si nombres_r[ix] == termino:
+            ir_r(lineas_r[ix])
+            devolver
+    aviso(principal,"Sitúa el cursor en una palabra del diccionario o un símbolo del script para consultarlo.",64)

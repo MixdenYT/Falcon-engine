@@ -450,6 +450,36 @@ externa func Nodo.sombras(este) -> booleano:
 externa func Nodo.sombras(este, v: booleano):
     l3_poner_booleano(l3_vivo(entero(este), "sombras"), "sombras", v)
 
+externa func Nodo.humedad(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "humedad"), "humedad", 0.0)
+
+externa func Nodo.humedad(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "humedad"), "humedad", v)
+
+externa func Nodo.ssr_suelo(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "ssr_suelo"), "ssr_suelo", 0.0)
+
+externa func Nodo.ssr_suelo(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "ssr_suelo"), "ssr_suelo", v)
+
+externa func Nodo.sombras_contacto(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "sombras_contacto"), "sombras_contacto", 0.0)
+
+externa func Nodo.sombras_contacto(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "sombras_contacto"), "sombras_contacto", v)
+
+externa func Nodo.luz_volumetrica(este) -> decimal:
+    devolver l3_numero(l3_vivo(entero(este), "luz_volumetrica"), "luz_volumetrica", 0.0)
+
+externa func Nodo.luz_volumetrica(este, v: decimal):
+    l3_poner_numero(l3_vivo(entero(este), "luz_volumetrica"), "luz_volumetrica", v)
+
+externa func Nodo.instancias(este) -> booleano:
+    devolver l3_booleano(l3_vivo(entero(este), "instancias"), "instancias", verdadero)
+
+externa func Nodo.instancias(este, v: booleano):
+    l3_poner_booleano(l3_vivo(entero(este), "instancias"), "instancias", v)
+
 externa func Nodo.emision(este) -> texto:
     devolver l3_texto(l3_vivo(entero(este), "emision"), "emision", "#000000")
 

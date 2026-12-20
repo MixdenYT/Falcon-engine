@@ -82,7 +82,14 @@ export async function crearVisor3D(contenedor, op = {}) {
   const estadoCam = () => {
     const d = doc();
     if (!d) return { pos: [8, 6, 10], yaw: 0.68, pitch: -0.35 };
-    return d.vista.cam3d ||= { pos: [8, 6.5, 10], yaw: 0.68, pitch: -0.38 };
+    if (!d.vista.cam3d) {
+      const cam = est.proyecto.datos.editor?.camaras?.[d.rel];
+      const valida = Array.isArray(cam?.pos) && cam.pos.length === 3 &&
+        [...cam.pos, cam.yaw, cam.pitch].every(Number.isFinite);
+      d.vista.cam3d = valida ? { pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch }
+        : { pos: [8, 6.5, 10], yaw: 0.68, pitch: -0.38 };
+    }
+    return d.vista.cam3d;
   };
 
   function aplicarCamara() {

@@ -125,7 +125,7 @@ export const ESCENAS = {
   S06: {
     nombre: 'Stress Scene', tipo: '3d', calidad: 'media', tolerancia: 0.0005, cuadros: 30,
     camara: { pos: [0, 18, 30], mira: [0, 0, 0], fov: 60 },
-    // 1.600 mallas sueltas (sin instancing: cada una es un dibujo y un material propio) y 16 bombillas.
+    // 1.600 mallas que se agrupan automáticamente al dibujar y 16 bombillas.
     // Sin partículas 3D ni streaming: no existen en el motor.
     raiz: nodo('raiz', 'Escena', {}, [
       nodo('entorno', 'Entorno', { cielo: '#101820', horizonte: '#33404C', ambiente: 0.4, exposicion_automatica: false }),
@@ -148,4 +148,5 @@ export const ESCENAS = {
   P02: { nombre: 'Plantilla Shooter · CQB', tipo: '3d', plantilla: 'shooter_primera', calidad: 'media', tolerancia: 0.0005 },
   P03: { nombre: 'Plantilla Mazmorra 3D', tipo: '3d', plantilla: 'mazmorra', calidad: 'media', tolerancia: 0.0005 },
   P04: { nombre: 'Plantilla Pruebas de iluminación', tipo: '3d', plantilla: 'pruebas_luz', calidad: 'media', tolerancia: 0.0005 },
+  P05: { nombre: 'Patio después de la lluvia', tipo: '3d', plantilla: 'patio_lluvia', calidad: 'media', tolerancia: 0.0005 },
 };

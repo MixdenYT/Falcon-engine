@@ -1,5 +1,6 @@
 // Construcción de escenas 3D con three.js, compartida por el editor y el juego.
 import * as THREE from 'three';
+import { grafica } from './graficos-rau.js';
 import { ajustarSesgo, prepararMaterial } from './lumbre-parche.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -191,6 +192,13 @@ export function materialPropio(malla) {
   return copia;
 }
 
+export function aplicarHumedad(m, p) {
+  const h = grafica.intensidad(Number(p.humedad) || 0);
+  m.metalness = p.metalico ?? 0;
+  m.color.set(p.color || '#8A8F8C').multiplyScalar(grafica.tinte(h, m.metalness));
+  m.roughness = grafica.rugosidad(p.rugosidad ?? 0.7, h);
+}
+
 export function aplicarTransformacion(obj, props) {
   const p = props.posicion || [0, 0, 0], r = props.rotacion || [0, 0, 0], e = props.escala || [1, 1, 1];
   obj.position.set(p[0] || 0, p[1] || 0, p[2] || 0);
@@ -346,6 +354,11 @@ export class Escena3D {
       return obj;
     }
     obj.userData.nodoId = n.id;
+    if (!this.op.editor && n.tipo === 'Malla3D') {
+      // Los scripts empieza() se ejecutan después de construir y antes del primer dibujo.
+      n._colorPrev = n.props.color;
+      n._humedadPrev = n.props.humedad;
+    }
     obj.name = n.nombre;
     this.objetos.set(n.id, obj);
     this.nodos.set(n.id, n);
@@ -558,11 +571,12 @@ export class Escena3D {
     // Quien vaya a modificar el material de una malla debe llamar antes a materialPropio().
     const color = p.color || '#8A8F8C', rugosidad = p.rugosidad ?? 0.7, metalico = p.metalico ?? 0;
     const emision = p.emision && !/^#0{3,6}$/.test(p.emision) ? p.emision : '', fuerza = p.intensidad_emision ?? 1.4;
-    const clave = `${color}|${rugosidad}|${metalico}|${emision}|${emision ? fuerza : ''}`;
+    const clave = `${color}|${rugosidad}|${metalico}|${emision}|${emision ? fuerza : ''}|${p.humedad || 0}`;
     this.materialesComunes ||= new Map();
     let m = this.materialesComunes.get(clave);
     if (!m) {
       m = new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: rugosidad, metalness: metalico });
+      aplicarHumedad(m, p);
       if (emision) { m.emissive.set(emision); m.emissiveIntensity = fuerza; }
       m.userData.comun = true;
       this.materialesComunes.set(clave, m);
@@ -665,9 +679,8 @@ export class Escena3D {
       const malla = obj.userData.malla;
       if (['malla', 'material', 'reflejo', 'modo'].includes(clave)) return this.reconstruir(n);
       if (clave === 'escala' || clave === 'escala_textura') { this.ajustarRepeticion(n, malla); this.alCambiar(); return; }
-      if (['color', 'rugosidad', 'metalico'].includes(clave) && malla && malla.isMesh && !malla.userData.hueco && !p.material && PRIMITIVAS.includes(p.malla)) {
-        materialPropio(malla);
-        malla.material.color.set(p.color); malla.material.roughness = p.rugosidad; malla.material.metalness = p.metalico;
+      if (['color', 'rugosidad', 'metalico', 'humedad'].includes(clave) && malla?.userData.forma && !p.material) {
+        aplicarHumedad(materialPropio(malla), p);
       }
       if (clave === 'sombras') obj.traverse(o => { if (o.isMesh) o.castShadow = !!p.sombras; });
     }

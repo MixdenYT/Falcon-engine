@@ -30,12 +30,35 @@ function parchear(texto) {
   return { texto: texto.slice(0, inicio) + nuevo + texto.slice(fin), estado: 'aplicado' };
 }
 
+// Exponer los mismos materiales que usa bake(), sin capturar ni alterar el atlas.
+function parchearSondas(texto) {
+  const marca = 'LightProbeGridWebGL.materialesSondasFalcon';
+  const fin = 'export { LightProbeGridWebGL };';
+  if (texto.includes(marca)) return { texto, estado: 'ya aplicado' };
+  if (![fin, 'function _ensureGPUResources( cubemapSize )', 'function _ensureRepackResources()',
+    'let _shMaterial = null;', 'let _repackMaterials = null;'].every(s => texto.includes(s))) {
+    return { texto, estado: 'no encontrado' };
+  }
+  const codigo = `${marca} = function ( cubemapSize ) {
+  _ensureGPUResources( cubemapSize );
+  _ensureRepackResources();
+  return [ _shMaterial, ..._repackMaterials ];
+};
+`;
+  return { texto: texto.replace(fin, codigo + fin), estado: 'aplicado' };
+}
+
 if (require.main === module) {
   if (!fs.existsSync(archivo)) { console.warn('parchear-three: no está three.js instalado; nada que hacer.'); process.exit(0); }
   const { texto, estado } = parchear(fs.readFileSync(archivo, 'utf8'));
   if (estado === 'aplicado') fs.writeFileSync(archivo, texto);
   if (estado === 'no encontrado') console.warn('parchear-three: AVISO, three.js ha cambiado y el parche no encaja; la precompilación de escenas con GI queda desactivada.');
   else console.log(`parchear-three: ${estado}.`);
+  const sondas = path.resolve(__dirname, '../node_modules/three/examples/jsm/lighting/LightProbeGridWebGL.js');
+  if (!fs.existsSync(sondas)) return;
+  const cambio = parchearSondas(fs.readFileSync(sondas, 'utf8'));
+  if (cambio.estado === 'aplicado') fs.writeFileSync(sondas, cambio.texto);
+  console.log('parchear-three: sondas:', cambio.estado);
 }
 
-module.exports = { parchear, MARCA };
+module.exports = { parchear, parchearSondas, MARCA };

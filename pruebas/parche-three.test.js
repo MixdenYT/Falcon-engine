@@ -4,7 +4,26 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const requerir = createRequire(import.meta.url);
-const { parchear, MARCA } = requerir('../herramientas/parchear-three.cjs');
+const { parchear, parchearSondas, MARCA } = requerir('../herramientas/parchear-three.cjs');
+
+test('el parche de sondas se aplica una sola vez y omite versiones desconocidas', () => {
+  const fuente = readFileSync(requerir.resolve('three/addons/lighting/LightProbeGridWebGL.js'), 'utf8');
+  const original = fuente.replace(/LightProbeGridWebGL\.materialesSondasFalcon = function[\s\S]*?\n};\n/, '');
+  const una = parchearSondas(original);
+  assert.equal(una.estado, 'aplicado');
+  assert.deepEqual(parchearSondas(una.texto), { texto: una.texto, estado: 'ya aplicado' });
+  const incompatible = original.replace('function _ensureRepackResources()', 'function otra()');
+  assert.deepEqual(parchearSondas(incompatible), { texto: incompatible, estado: 'no encontrado' });
+});
+
+test('las sondas reutilizan la proyección y las siete capas del atlas', async () => {
+  const { LightProbeGridWebGL: Grid } = await import('three/addons/lighting/LightProbeGridWebGL.js');
+  const materiales = Grid.materialesSondasFalcon(8);
+  assert.equal(materiales[0].defines.CUBEMAP_SIZE, 8);
+  assert.deepEqual(materiales.slice(1).map(m => m.defines.TEXTURE_INDEX), [0,1,2,3,4,5,6]);
+  Grid.materialesSondasFalcon(8).forEach((m, i) => assert.equal(m, materiales[i]));
+  assert.equal(Grid.materialesSondasFalcon(16)[0].defines.CUBEMAP_SIZE, 16);
+});
 
 // Trozo con la forma de WebGLRenderer.compile de three.js 0.186.
 const COMPILE = `

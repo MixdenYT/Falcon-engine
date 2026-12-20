@@ -17,6 +17,11 @@ async function crear() {
   const [bytes, runtime] = await Promise.all([leerPropio('../motor/rau/nucleo.wasm', false), runtimeRau()]);
   const rau = await cargar(bytes, { runtime: compilado(runtime) });
   const E = rau.exports;
+  function enlazar(clase) {
+    const instancia = E[clase + '.crear'](0), prefijo = clase + '.func.';
+    return Object.fromEntries(Object.keys(E).filter(k => k.startsWith(prefijo))
+      .map(k => [k.slice(prefijo.length), E[k].bind(null, instancia)]));
+  }
   const recorte = E['Recorte.crear'](0);
   const recortar = nombre => E['Recorte.func.' + nombre].bind(null, recorte);
   const cantidad = recortar('cantidad'), coordenada = recortar('coordenada');
@@ -30,6 +35,8 @@ async function crear() {
   const celda = f('celda'), mover = f('mover'), banderas = f('r_banderas'), nodoSuelo = f('r_nodo_suelo');
   const contactos = f('r_contactos'), contacto = f('contacto'), pares = f('pares'), parA = f('par_a'), parB = f('par_b');
   return {
+    graficos3d: enlazar('Graficos3D'),
+    calidad3d: enlazar('Calidad3D'),
     fisica2d: {
       empezar: (n) => empezar(B(n)),
       nodo: (i, padre, sinMatriz, x, y, grados, esc, sx, sy, cajaTipo, ox, oy, w, h, solido, papel) =>

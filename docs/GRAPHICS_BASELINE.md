@@ -393,6 +393,30 @@ Ningún material de la escena se compila ya al dibujar.
 
 **En la 4070 está por medir.**
 
+### F2-06. Preparar la proyección y el atlas de sondas
+
+En Windows con RTX 4070, Electron, WebGL 2 y 1920×1080, se comparó F2-05 con la preparación adicional de ocho programas de Lumbre. Cuatro rondas por variante, con un proceso nuevo por escena y las cachés de programas y shaders de Chromium desactivadas. Las doce parejas de PNG fueron idénticas byte a byte. Se descartaron las rondas solapadas y un prototipo que usaba geometría sin normales.
+
+| Escena | CPU de fotogramas 0 + 1, antes → después | Preparación, antes → después | Preparación + ambos fotogramas, antes → después |
+|---|---:|---:|---:|
+| P02 CQB | 319,5 → 325,1 ms | 361,9 → 375,8 ms | 681,4 → 706,4 ms |
+| P03 Mazmorra | 236,5 → 109,8 ms | 974,6 → 1.005,3 ms | 1.234,7 → 1.109,6 ms |
+| P04 Iluminación | 259,4 → 120,5 ms | 975,1 → 975,0 ms | 1.236,3 → 1.095,3 ms |
+
+Cada columna presenta la mediana de la magnitud indicada. En P03 y P04, los programas de proyección y empaquetado creados durante los tres primeros fotogramas pasaron de ocho a cero. P02 no generó estos programas en ninguna variante y su tiempo aumentó ligeramente. Estas pruebas no miden el tiempo hasta aceptar controles ni los FPS durante una partida.
+
+Para repetir, ejecutar el medidor de GPU real descrito arriba, una escena por proceso. Mantener la precompilación general activa. Usar `LINEA_BASE_SIN_SONDAS=1` para la base y `0` para la mejora. Asignar `LINEA_BASE_SALIDA` a una subcarpeta por escena, por ejemplo `sin1/P03`. Tras guardar P02, P03 y P04 en cada variante, ejecutar `node herramientas/comparar-sondas.mjs sin1 con1 sin2 con2 sin3 con3 sin4 con4`. La herramienta verifica las capturas y las variantes tardías antes de mostrar las medianas.
+
+### Instancias y atmósfera de Lumbre
+
+En S06 a 1920×1080 con una RTX 4070, la primera comparación de 30 fotogramas pasó de 3.216 a 44 llamadas de dibujo, de 12,89 a 3,20 ms de CPU media y de 11,53 a 2,94 ms de GPU media. La referencia de SwiftShader coincidió. En hardware hubo 7.939 píxeles distintos, cuatro con alguna diferencia superior a 16 niveles por canal. Son resultados de una escena sintética y dependen del equipo.
+
+El interruptor **Entorno → Instancias automáticas** agrupa ocho o más primitivas opacas compatibles por material, forma, sombras y sector de 24 unidades. Solo sustituye las mallas durante el dibujo de cámara y las restaura al terminar. Excluye personajes dinámicos, recortes, espejos, materiales propios y escalas con determinante negativo. Las capturas auxiliares de iluminación conservan la escena original.
+
+La plantilla **Patio después de la lluvia** (P05) activa los efectos de **Entorno → Atmósfera**. Usar la vista final, cámara en perspectiva, oclusión ambiental y calidad Media o superior. Las sombras de contacto y la luz volumétrica necesitan un sol con sombras. Los reflejos SSR usan las superficies horizontales y solo pueden recuperar objetos visibles en pantalla. El control **Material → Humedad** ajusta el color y la rugosidad de primitivas sin archivo de material. Los efectos están a cero de forma predeterminada.
+
+Para repetir, medir S06 con y sin `LINEA_BASE_EFECTOS=sin_instancias`. En S04 probar `LINEA_BASE_EFECTOS=ssr_suelo,sombras_contacto,luz_volumetrica,humedad` o cada valor por separado. Estas variantes requieren el modo de medición. P05 ya activa los efectos desde su propia escena.
+
 ### Capacidades del backend
 
 `capacidadesGraficas(renderer)` (`src/motor/graficos.js`) describe en un único objeto lo que ofrece el backend:

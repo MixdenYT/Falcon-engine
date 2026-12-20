@@ -82,6 +82,12 @@ externa propiedad Nodo.tam: decimal
 externa propiedad Nodo.intensidad: decimal
 # Si el objeto o personaje proyecta sombra (con Lumbre y con trazado de rayos).
 externa propiedad Nodo.sombras: booleano
+# Lumbre. Humedad pertenece a Malla3D y los demás ajustes a Entorno.
+externa propiedad Nodo.humedad: decimal
+externa propiedad Nodo.ssr_suelo: decimal
+externa propiedad Nodo.sombras_contacto: decimal
+externa propiedad Nodo.luz_volumetrica: decimal
+externa propiedad Nodo.instancias: booleano
 # Luz propia de un Objeto 3D: su color ("#FF8800"; "#000000" es apagada) y su fuerza. Con trazado de rayos ilumina y da sombras.
 externa propiedad Nodo.emision: texto
 externa propiedad Nodo.intensidad_emision: decimal

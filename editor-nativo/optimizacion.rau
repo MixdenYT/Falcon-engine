@@ -1,0 +1,1686 @@
+# Proyecto > Optimización. El análisis opera en memoria sobre el mismo Documento del inspector.
+importar panel
+importar visor
+importar modelos
+importar documento
+importar identidad
+importar windows
+importar json
+importar nativo.bufer
+importar texturas2d
+
+estructura GrupoOpt:
+    nombre: texto
+    categoria: texto
+    tipo: texto
+    nodos: lista[entero]
+    tris: entero
+    copias_gl: entero
+    caras_gl: entero
+    error: booleano
+    materiales: entero
+    ajustes_pbr: entero
+    con_sombra: entero
+    dos_caras: entero
+    variantes_pbr: entero
+    busqueda: texto
+
+    func crear(este,n:texto,t:texto,c:texto):
+        este.nombre = n
+        este.tipo = t
+        este.categoria = c
+        este.busqueda = minusculas(n+" "+t+" "+c)
+
+global grupos_opt: lista[GrupoOpt] = []
+global filas_opt: lista[entero] = []
+global busquedas_opt: lista[texto] = []
+global visibles_opt: lista[booleano] = []
+global foco_opt = -1
+global copia_opt = -1
+global inicio_opt = 0
+global filtro_opt = 0
+global seccion_opt = 0
+global anterior_opt = ""
+global cambios_opt: diccionario[texto,texto] = {}
+global marcados_opt: lista[texto] = []
+global destinos_opt: lista[entero] = []
+global claves_opt: lista[texto] = []
+global mensaje_opt = ""
+global numero_opt = 0
+global luces_opt = 0
+global unicos_opt = 0
+global instancias_opt = 0
+global errores_opt = 0
+global filtros_opt = ["Todo","Mallas","Luces","Entorno"]
+global metas_opt = [30,60,90,120]
+global rayos_opt = ["Proyecto","Mínimo","Bajo","Medio","Alto"]
+global escala_opt = ["Proyecto","Nativa","FSR · Calidad","FSR · Equilibrado","FSR · Rendimiento","DLSS · Calidad","DLSS · Equilibrado","DLSS · Rendimiento","FSR · Dinámico"]
+global textura_opt = [128,256,512,1024]
+global campos_opt = ["opt_fps","opt_rayos","opt_escala","opt_texturas"]
+global valores_opt = [60,0,0,1024]
+global base_opt = [0,0,0,0]
+global perfil_proyecto_opt = [60,0,0,1024]
+global original_proyecto_opt = ""
+global reiniciar_perfil_opt = falso
+global actualizar_opt = verdadero
+global orden_opt = 0
+global censo_gl = falso
+global borrador_informe = ""
+global pagina_informe = 0
+global sugerencias_opt: lista[texto] = []
+global explicaciones_opt: lista[texto] = []
+global saltos_opt: lista[entero] = []
+
+func cuenta_opt(v:entero) -> texto:
+    s = texto(v)
+    r = ""
+    mientras largo(s) > 3:
+        r = " "+subtexto(s,largo(s)-3,largo(s))+r
+        s = subtexto(s,0,largo(s)-3)
+    devolver s+r
+
+func capacidad_opt() -> entero:
+    devolver maximo(1,(alto_ui-opt_arriba()-149)//40)
+
+func opt_arriba() -> entero:
+    si alto_ui < 660:
+        devolver 103
+    devolver 192
+
+func opt_vaciar():
+    borrador_informe = ""
+    cambios_opt = {}
+    marcados_opt = []
+    destinos_opt = []
+    claves_opt = []
+    numero_opt = 0
+    para i en rango(4):
+        valores_opt[i] = base_opt[i]
+
+func opt_cambio(n:entero,k:texto,v:texto,inicial:texto):
+    si n < 0:
+        devolver
+    llave = "{n}/"+k
+    si no tiene(cambios_opt,llave):
+        agregar(marcados_opt,llave)
+        agregar(destinos_opt,n)
+        agregar(claves_opt,k)
+        cambios_opt[llave] = ""
+    si cambios_opt[llave] != "":
+        numero_opt -= 1
+    si v == inicial:
+        cambios_opt[llave] = ""
+    sino:
+        cambios_opt[llave] = v
+        numero_opt += 1
+
+func opt_ajuste(i:entero,v:entero):
+    valores_opt[i] = v
+    opt_cambio(0,campos_opt[i],texto(v),texto(base_opt[i]))
+
+func opt_flag(d:Documento,n:entero,k:texto,pred:booleano) -> booleano:
+    llave = "{n}/"+k
+    si tiene(cambios_opt,llave) y cambios_opt[llave] != "":
+        devolver cambios_opt[llave] == "true"
+    devolver cierto_en(d.j,n,k,pred)
+
+func opt_bool(b:booleano) -> texto:
+    si b:
+        devolver "true"
+    devolver "false"
+
+func opt_num(d:Documento,n:entero,k:texto) -> entero:
+    llave = "{n}/"+k
+    si tiene(cambios_opt,llave) y cambios_opt[llave] != "":
+        devolver entero(cambios_opt[llave])
+    devolver entero(maximo(0.0,minimo(5000.0,numero_en(d.j,n,k,0.0))))
+
+# Une tramos UTF-8 una sola vez. No serializa la escena ni pierde extensiones de otros editores.
+func opt_resultado(d:Documento) -> texto:
+    posiciones: lista[entero] = []
+    finales: diccionario[entero,entero] = {}
+    partes: diccionario[entero,texto] = {}
+    para i en rango(largo(marcados_opt)):
+        v = cambios_opt[marcados_opt[i]]
+        si v == "":
+            continuar
+        n = destinos_opt[i]
+        k = claves_opt[i]
+        si d.j.tipo[n] != J_OBJETO:
+            devolver ""
+        h = campo(d.j,n,k)
+        si h >= 0:
+            pos = d.inicio[h]
+            agregar(posiciones,pos)
+            finales[pos] = d.fin[h]
+            partes[pos] = v
+        sino:
+            pos = d.fin[n]-1
+            si no tiene(partes,pos):
+                agregar(posiciones,pos)
+                finales[pos] = pos
+                partes[pos] = ""
+            prefijo = ""
+            si partes[pos] != "" o d.j.hijo[n] >= 0:
+                prefijo = ","
+            partes[pos] = partes[pos]+prefijo+comillas(k)+":"+v
+    ordenar(posiciones)
+    salida: lista[texto] = []
+    antes = 0
+    para pos en posiciones:
+        si pos < antes:
+            devolver ""
+        agregar(salida,texto_de_bytes(d.j.b,antes,pos))
+        agregar(salida,partes[pos])
+        antes = finales[pos]
+    agregar(salida,texto_de_bytes(d.j.b,antes,largo(d.j.b)))
+    devolver unir(salida,"")
+
+func opt_analizar(d:Documento,sel:entero):
+    variantes_vistas: diccionario[texto,booleano] = {}
+    grupos_opt = []
+    busquedas_opt = []
+    visibles_opt = []
+    unicos_opt = 0
+    instancias_opt = 0
+    luces_opt = 0
+    errores_opt = 0
+    foco_opt = -1
+    copia_opt = -1
+    filtro_opt = 0
+    inicio_opt = 0
+    seccion_opt = 0
+    orden_opt = 0
+    mensaje_opt = ""
+    anterior_opt = ""
+    actualizar_opt = verdadero
+    censo_gl = no plano y sesion_vk == 0 y no reanudar_vk y no rehacer_listas y largo(envio_nodo_gl) == largo(d.nodos)
+    filtros_opt = ["Todo","Mallas","Luces","Entorno"]
+    si plano:
+        filtros_opt = ["Todo","Sprites","Mosaicos","Fondos"]
+    base_opt = [0,0,0,0]
+    leer_perfil_opt(d,base_opt)
+    perfil_proyecto_opt = [60,0,0,1024]
+    original_proyecto_opt = ""
+    reiniciar_perfil_opt = falso
+    si ruta != "" y base_modelos != "" y existe_archivo(base_modelos+"proyecto.falcon"):
+        origen = leer_archivo(base_modelos+"proyecto.falcon")
+        pj = Documento(origen)
+        si analizar(pj) y pj.j.tipo[0] == J_OBJETO y campo(pj.j,0,"escena_principal") >= 0:
+            original_proyecto_opt = origen
+            leer_perfil_opt(pj,perfil_proyecto_opt)
+    opt_vaciar()
+    grupos: diccionario[texto,entero] = {}
+    usos_mat: diccionario[texto,booleano] = {}
+    para i en rango(largo(d.nodos)):
+        n = d.nodos[i]
+        t = texto_en(d.j,n,"tipo","")
+        p = campo(d.j,n,"props")
+        nombre = texto_en(d.j,n,"nombre",t)
+        agregar(busquedas_opt,minusculas(nombre))
+        activo = cierto_en(d.j,n,"visible",verdadero) y no cierto_en(d.j,n,"eliminado",falso)
+        si d.padres[i] >= 0:
+            activo = activo y visibles_opt[d.padres[i]]
+        agregar(visibles_opt,activo)
+        c = ""
+        recurso = ""
+        si t == "Malla3D":
+            recurso = texto_en(d.j,p,"malla","cubo")
+            c = "Mallas"
+        sino si t == "Luz3D":
+            luces_opt += 1
+            c = "Luces"
+        sino si t == "Entorno":
+            c = "Entorno"
+        sino si t == "Sprite" o t == "Mosaicos" o t == "Fondo":
+            recurso = texto_en(d.j,p,"imagen","")
+            c = "Sprites"
+            si t == "Mosaicos":
+                c = "Mosaicos"
+            sino si t == "Fondo":
+                c = "Fondos"
+        sino:
+            continuar
+        key = t+"/"+recurso
+        si recurso == "":
+            key = t+"#"+texto(i)
+            recurso = nombre
+        si no tiene(grupos,key):
+            g = GrupoOpt(recurso,t,c)
+            si t == "Malla3D" y termina_con(minusculas(recurso),".glb"):
+                g.error = lista_modelo(recurso) <= 0
+                si no g.error:
+                    g.tris = tris_modelo[ids_modelo[recurso]]
+                    unicos_opt += g.tris
+            si plano y texto_en(d.j,p,"imagen","") != "":
+                num = indice_2d(recurso)
+                g.error = num < 0 o atlas_2d[num] == 0
+            si g.error:
+                errores_opt += 1
+            grupos[key] = largo(grupos_opt)
+            agregar(grupos_opt,g)
+        idx = grupos[key]
+        agregar(grupos_opt[idx].nodos,i)
+        instancias_opt += grupos_opt[idx].tris
+        si t == "Malla3D":
+            mat = texto(idx)+"/"+texto_en(d.j,p,"material","")
+            si no tiene(usos_mat,mat):
+                usos_mat[mat] = verdadero
+                grupos_opt[idx].materiales += 1
+            si cierto_en(d.j,p,"sombras",verdadero):
+                grupos_opt[idx].con_sombra += 1
+            si cierto_en(d.j,p,"dos_caras",falso):
+                grupos_opt[idx].dos_caras += 1
+            mapas = campo(d.j,p,"pbr")
+            clave_pbr = texto(idx)
+            para nombre_canal en ["albedo","normal","rugosidad","metalico","oclusion","emision","altura","orm","normal_y"]:
+                clave_pbr += "|"+texto_en(d.j,mapas,nombre_canal,"")
+            si no tiene(variantes_vistas,clave_pbr):
+                variantes_vistas[clave_pbr] = verdadero
+                grupos_opt[idx].variantes_pbr += 1
+            si mapas >= 0 y d.j.tipo[mapas] == J_OBJETO y d.j.hijo[mapas] >= 0:
+                grupos_opt[idx].ajustes_pbr += 1
+        si censo_gl y grupos_opt[idx].tris > 0 y envio_nodo_gl[i] > 0:
+            grupos_opt[idx].copias_gl += 1
+            grupos_opt[idx].caras_gl += envio_nodo_gl[i]
+        si i == sel:
+            foco_opt = idx
+            copia_opt = largo(grupos_opt[idx].nodos)-1
+
+func optar_copia_filtrada():
+    si foco_opt < 0:
+        devolver
+    g = grupos_opt[foco_opt]
+    si largo(g.nodos)==1:
+        copia_opt = 0
+    sino si anterior_opt != "" y no contiene(g.busqueda,anterior_opt):
+        para j en rango(largo(g.nodos)):
+            si contiene(busquedas_opt[g.nodos[j]],anterior_opt):
+                copia_opt = j
+                romper
+
+func opt_filtrar(patron:texto):
+    si patron == anterior_opt y no actualizar_opt:
+        devolver
+    actualizar_opt = falso
+    anterior_opt = patron
+    filas_opt = []
+    inicio_opt = 0
+    ordenadas: lista[entero] = []
+    base = largo(grupos_opt)+1
+    para i en rango(largo(grupos_opt)):
+        g = grupos_opt[i]
+        si filtro_opt > 0 y g.categoria != filtros_opt[filtro_opt]:
+            continuar
+        coincide = patron == "" o contiene(g.busqueda,patron)
+        si no coincide:
+            para ix en g.nodos:
+                si contiene(busquedas_opt[ix],patron):
+                    coincide = verdadero
+                    romper
+        si coincide:
+            peso = largo(g.nodos)
+            si orden_opt == 0 y g.tris > 0:
+                peso = peso*g.tris
+            si orden_opt == 2:
+                peso = g.caras_gl
+            agregar(ordenadas,-peso*base-i)
+    ordenar(ordenadas)
+    para valor en ordenadas:
+        agregar(filas_opt,(-valor)%base)
+    si no contiene(filas_opt,foco_opt):
+        foco_opt = -1
+        copia_opt = -1
+        si largo(filas_opt) > 0:
+            foco_opt = filas_opt[0]
+    optar_copia_filtrada()
+    para ix en rango(largo(filas_opt)):
+        si filas_opt[ix] == foco_opt:
+            inicio_opt = ix//capacidad_opt()*capacidad_opt()
+            romper
+
+
+global zona_opt: lista[entero] = []
+global op_texto = 0
+global op_muted = 0
+global op_verde = 0
+global op_panel = 0
+global op_linea = 0
+global op_ambar = 0
+global op_fondo = 0
+global op_titulo = 0
+global op_dato = 0
+global op_titular = 0
+global op_buscar = 0
+global op_tomas: lista[lista[entero]] = []
+global op_tamanos: lista[texto] = []
+global op_muestras: lista[entero] = []
+global fotos_opt: lista[Bufer] = []
+global ver_fotos = falso
+global op_series = [0,0]
+global perfiles_toma: lista[texto] = ["",""]
+global op_camara: lista[decimal] = []
+global op_toma_w = 0
+global op_toma_h = 0
+global op_ruta = ""
+global op_ensayo = -1
+global op_ensayo_paso = 0
+global op_camara_vuelta: lista[decimal] = []
+global op_orto = falso
+global op_alambre = falso
+global op_rejilla = verdadero
+global op_colisiones = verdadero
+
+func iniciar_opt():
+    op_texto = color(231,237,233)
+    op_muted = color(164,181,172)
+    op_verde = color(60,220,132)
+    op_panel = color(14,18,16)
+    op_linea = color(35,44,39)
+    op_ambar = color(242,189,101)
+    op_fondo = color(6,8,7)
+    op_titulo = fuente_ui("Manrope ExtraBold",22,400)
+    op_titular = fuente_ui("Manrope ExtraBold",18,400)
+    op_dato = fuente_ui("JetBrains Mono",19,500)
+    op_buscar = control(109,"EDIT",1073741952,normal)
+    SendMessageW(op_buscar,197,120,0)
+    pista_opt = ancho("Buscar objetos…")
+    SendMessageW(op_buscar,5377,0,pista_opt.dir)
+    soltar_bufer(pista_opt)
+    limpiar_tomas_opt()
+
+func limpiar_tomas_opt():
+    para foto en fotos_opt:
+        si foto.dir!=0:
+            soltar_bufer(foto)
+    fotos_opt = [Bufer(0,0),Bufer(0,0)]
+    huella_opt = []
+    fuente_huella = ""
+    ver_fotos = falso
+    op_series = [0,0]
+    perfiles_toma = ["",""]
+    op_tomas = []
+    op_tamanos = ["",""]
+    para i en rango(2):
+        nums: lista[entero] = []
+        agregar(op_tomas,nums)
+    op_camara = []
+    op_ruta = ""
+
+func opt_zona(x:entero,yy:entero,w:entero,h:entero,id:entero):
+    para z en [x,yy,x+w,yy+h,id]:
+        agregar(zona_opt,z)
+
+func opt_click(x:entero,yy:entero) -> entero:
+    para j en rango(largo(zona_opt)//5):
+        i = largo(zona_opt)-5-j*5
+        si x >= zona_opt[i] y x < zona_opt[i+2] y yy >= zona_opt[i+1] y yy < zona_opt[i+3]:
+            devolver zona_opt[i+4]
+    devolver 0
+
+func opt_btn(dc:entero,x:entero,yy:entero,w:entero,t:texto,id:entero,activo:booleano):
+    boton(dc,x,yy,w,t,activo)
+    opt_zona(x,yy,w,32,id)
+
+func opt_opcion(dc:entero,x:entero,yy:entero,w:entero,t:texto,id:entero,activo:booleano):
+    tono = op_muted
+    si activo:
+        tono = op_verde
+        caja_ui(dc,x,yy,w,32,color(18,43,31),color(34,98,63),8)
+    etiqueta(dc,x,yy,w,32,t,tono,negrita,1)
+    opt_zona(x,yy,w,32,id)
+
+func opt_dato(dc:entero,x:entero,yy:entero,w:entero,t:texto,v:texto,ico:texto,tono:entero):
+    caja_ui(dc,x,yy,w,74,op_panel,op_linea,11)
+    icono_ui(dc,ico,x+15,yy+12,16,tono)
+    etiqueta(dc,x+39,yy+6,w-47,28,t,op_muted,normal,0)
+    etiqueta(dc,x+15,yy+32,w-23,34,v,op_texto,op_dato,0)
+
+func opt_seleccion() -> entero:
+    si foco_opt < 0:
+        devolver -1
+    devolver grupos_opt[foco_opt].nodos[maximo(0,copia_opt)]
+
+func opt_afectados(d:Documento) -> lista[entero]:
+    ids: lista[entero] = []
+    si foco_opt >= 0:
+        si copia_opt >= 0:
+            agregar(ids,opt_seleccion())
+        sino:
+            para i en grupos_opt[foco_opt].nodos:
+                si no opt_flag(d,d.nodos[i],"opt_protegido",falso):
+                    agregar(ids,i)
+    devolver ids
+
+func opt_destino(d:Documento,i:entero,k:texto) -> entero:
+    n = d.nodos[i]
+    si k == "visible" o k == "opt_protegido":
+        devolver n
+    devolver campo(d.j,n,"props")
+
+func opt_cambiar_flag(d:Documento,k:texto,pred:booleano):
+    ids = opt_afectados(d)
+    si largo(ids) == 0:
+        mensaje_opt = "Todas las copias están protegidas. Elige una con las flechas."
+        devolver
+    activar = falso
+    para ix en ids:
+        si no opt_flag(d,opt_destino(d,ix,k),k,pred):
+            activar = verdadero
+    para ix en ids:
+        n = opt_destino(d,ix,k)
+        opt_cambio(n,k,opt_bool(activar),opt_bool(cierto_en(d.j,n,k,pred)))
+    si k == "visible":
+        actualizar_visibilidad_opt(d)
+    mensaje_opt = "Objetos seleccionados   /   {largo(ids)}. Aplica los cambios para verlos en la escena."
+
+func actualizar_visibilidad_opt(d:Documento):
+    para i en rango(largo(d.nodos)):
+        n = d.nodos[i]
+        visibles_opt[i] = opt_flag(d,n,"visible",verdadero) y no cierto_en(d.j,n,"eliminado",falso) y (d.padres[i] < 0 o visibles_opt[d.padres[i]])
+
+func opt_limite(d:Documento,k:texto,v:entero):
+    ids = opt_afectados(d)
+    para ix en ids:
+        n = opt_destino(d,ix,k)
+        inicial = numero_en(d.j,n,k,0.0)
+        antes = "otro"
+        si inicial == decimal(v):
+            antes = texto(v)
+        opt_cambio(n,k,texto(v),antes)
+    mensaje_opt = "Objetos ajustados   /   {largo(ids)}. Los protegidos se excluyen del grupo."
+
+func opt_interruptor(dc:entero,d:Documento,x:entero,yy:entero,w:entero,nombre:texto,clave:texto,id:entero,pred:booleano):
+    ids = opt_afectados(d)
+    encendidos = 0
+    para ix en ids:
+        si opt_flag(d,opt_destino(d,ix,clave),clave,pred):
+            encendidos += 1
+    fondo_switch = color(51,62,55)
+    avance = 3
+    rot = ""
+    si largo(ids) == 0:
+        rot = "Protegido"
+    sino si encendidos == largo(ids):
+        fondo_switch = op_verde
+        avance = 19
+    sino si encendidos > 0:
+        fondo_switch = op_ambar
+        avance = 11
+        rot = "Mixto"
+    etiqueta(dc,x,yy,w-107,34,nombre,op_texto,normal,0)
+    etiqueta(dc,x+w-116,yy,70,34,rot,op_muted,letra_archivo,2)
+    caja_ui(dc,x+w-37,yy+7,36,20,fondo_switch,fondo_switch,10)
+    caja_ui(dc,x+w-37+avance,yy+10,14,14,op_fondo,op_fondo,7)
+    opt_zona(x,yy,w,34,id)
+
+func opt_detalle(dc:entero,d:Documento,x:entero,yy:entero,w:entero,h:entero):
+    caja_ui(dc,x,yy,w,h,op_panel,op_linea,12)
+    x += 16
+    w -= 32
+    si foco_opt < 0:
+        etiqueta(dc,x,yy+16,w,34,"Sin selección",op_muted,negrita,0)
+        devolver
+    g = grupos_opt[foco_opt]
+    ix = opt_seleccion()
+    n = d.nodos[ix]
+    p = campo(d.j,n,"props")
+    cantidad = largo(g.nodos)
+    nombre = texto_en(d.j,n,"nombre",g.tipo)
+    alcance = "Solo este objeto"
+    si copia_opt < 0 y cantidad > 1:
+        nombre = g.nombre
+        alcance = "Grupo de {cantidad} objetos"
+    sino si cantidad > 1:
+        alcance = "Copia {copia_opt+1} de {cantidad}"
+    etiqueta(dc,x,yy+11,w,26,nombre,op_texto,op_titular,0)
+    etiqueta(dc,x,yy+38,w,20,g.tipo+"   /   "+alcance,op_muted,letra_archivo,0)
+    cy = yy+67
+    si cantidad > 1:
+        opt_opcion(dc,x,cy,w-88,"Todo el grupo",31,copia_opt < 0)
+        opt_btn(dc,x+w-80,cy,36,"‹",32,falso)
+        opt_btn(dc,x+w-38,cy,36,"›",33,falso)
+        cy += 40
+    si copia_opt >= 0 o cantidad == 1:
+        si h >= 408:
+            grupo_padre = "Raíz de la escena"
+            si d.padres[ix] >= 0:
+                grupo_padre = texto_en(d.j,d.nodos[d.padres[ix]],"nombre",grupo_padre)
+            etiqueta(dc,x,cy,w,24,"Dentro de   /   "+grupo_padre,op_muted,letra_archivo,0)
+            cy += 25
+        opt_btn(dc,x,cy,w,"Localizar en el visor",34,falso)
+        cy += 37
+        si copia_opt >= 0 y cantidad > 1:
+            opt_interruptor(dc,d,x,cy,w,"Proteger del grupo","opt_protegido",35,falso)
+            cy += 33
+    sino:
+        editables = opt_afectados(d)
+        libres = largo(editables)
+        protegidos = cantidad-libres
+        resumen = "{libres} editables   /   {protegidos} protegidos"
+        si protegidos == 1:
+            resumen = "{libres} editables   /   1 protegido"
+        etiqueta(dc,x,cy,w,24,resumen,op_muted,letra_archivo,0)
+        cy += 29
+        si libres == 0:
+            etiqueta(dc,x,cy,w,36,"Elige una copia para desbloquearla.",op_ambar,letra_archivo,0)
+            devolver
+        p = campo(d.j,d.nodos[editables[0]],"props")
+    bloque(dc,x,cy+3,w,1,op_linea)
+    cy += 9
+    si g.tipo != "Entorno":
+        opt_interruptor(dc,d,x,cy,w,"Visible","visible",36,verdadero)
+        cy += 34
+    si g.tipo == "Entorno":
+        opt_interruptor(dc,d,x,cy,w,"Resplandor","resplandor",38,verdadero)
+        opt_interruptor(dc,d,x,cy+35,w,"Niebla","niebla",39,falso)
+        cy += 70
+        tope_luces = opt_num(d,0,"opt_luces")
+        si tope_luces==0:
+            tope_luces = 32
+        opt_btn(dc,x,cy,w,"Límite de luces   /   "+texto(tope_luces),48,falso)
+        opt_btn(dc,x,cy+40,w,"Zonas de rendimiento…",49,falso)
+        cy += 84
+    si g.tipo=="Luz3D" y texto_en(d.j,p,"tipo_luz","sol")!="sol":
+        opt_interruptor(dc,d,x,cy,w,"Luz esencial","luz_esencial",47,falso)
+        cy += 34
+    si g.tipo == "Malla3D":
+        opt_interruptor(dc,d,x,cy,w,"Proyectar sombras","sombras",37,verdadero)
+        cy += 34
+    si g.tipo == "Malla3D" o (g.tipo == "Luz3D" y texto_en(d.j,p,"tipo_luz","sol") != "sol"):
+        k = "distancia_dibujo"
+        leyenda = "Distancia de dibujo"
+        si g.tipo == "Luz3D":
+            k = "alcance"
+            leyenda = "Alcance de luz"
+        valor = opt_num(d,p,k)
+        desc = "{valor} m"
+        si valor == 0:
+            desc = "Sin límite"
+        para otro en opt_afectados(d):
+            si opt_num(d,opt_destino(d,otro,k),k) != valor:
+                desc = "Mixto"
+                romper
+        etiqueta(dc,x,cy,w,27,leyenda+"   /   "+desc,op_muted,letra_archivo,0)
+        cy += 28
+        para i en rango(5):
+            distancias = ["∞","10","25","50","100"]
+            opt_opcion(dc,x+i*w//5,cy,w//5-2,distancias[i],40+i,(i==0 y desc=="Sin límite") o desc == distancias[i]+" m")
+        cy += 37
+    si g.tipo=="Malla3D" y texto_en(d.j,p,"malla","")=="cubo":
+        opt_interruptor(dc,d,x,cy,w,"Sectores de 16 m","opt_sector",83,falso)
+        cy += 34
+        si cy+20<yy+h:
+            etiqueta(dc,x,cy,w,22,"OpenGL   /   "+texto(sectores_vistos)+" de "+texto(largo(celdas_gl))+" sectores",op_muted,letra_archivo,0)
+            cy += 24
+    si g.tris > 0:
+        achicar = "Asignar GLB lejano"
+        r = opt_lod(d,p)
+        si r != "":
+            achicar = "LOD   /   "+subtexto(r,largo(padre_ruta(r)),largo(r))
+        desde_lod = opt_num(d,p,"lod_desde")
+        si desde_lod == 0:
+            desde_lod = 25
+        cuando_lod = "Desde {desde_lod} m"
+        px_lod = opt_num(d,p,"lod_px")
+        si px_lod>0:
+            cuando_lod = "Bajo {px_lod} px"
+        para otro en opt_afectados(d):
+            prop_otro = campo(d.j,d.nodos[otro],"props")
+            si opt_lod(d,prop_otro) != r:
+                achicar = "LOD   /   Mixto"
+            valor_otro = opt_num(d,prop_otro,"lod_desde")
+            si valor_otro == 0:
+                valor_otro = 25
+            si opt_num(d,prop_otro,"lod_px")!=px_lod o (px_lod==0 y valor_otro != desde_lod):
+                cuando_lod = "Mixto"
+        opt_btn(dc,x,cy+3,w-112,achicar,45,falso)
+        opt_btn(dc,x+w-106,cy+3,106,cuando_lod,46,falso)
+        cy += 42
+    si g.tris > 0 y censo_gl y cy+29 < yy+h:
+        etiqueta(dc,x,cy,w,24,"En el encuadre de OpenGL   /   {g.copias_gl} de {cantidad}",op_verde,letra_archivo,0)
+        cy += 27
+    si g.tipo == "Malla3D" y cantidad > 1 y copia_opt < 0 y cy+76 < yy+h:
+        etiqueta(dc,x,cy,w,24,"Materiales distintos   "+texto(g.materiales)+"     /     PBR local   "+texto(g.ajustes_pbr),op_muted,letra_archivo,0)
+        cy += 27
+        etiqueta(dc,x,cy,w,24,"Sombras   "+texto(g.con_sombra)+"    /    Dos caras   "+texto(g.dos_caras)+"    /    Mapas   "+texto(g.variantes_pbr),op_muted,letra_archivo,0)
+        cy += 27
+    si cy+45 < yy+h:
+        un = "Los cambios se aplican en memoria."
+        dos = "Ctrl+Z los deshace en un solo paso."
+        si g.tipo == "Malla3D":
+            un = "El límite afecta a sombras y reflejos."
+            dos = "La física conserva la malla original."
+        si g.error:
+            un = "No se pudo cargar el recurso."
+            dos = "Revisa su ruta antes de optimizar."
+        etiqueta(dc,x,cy+3,w,21,un,op_muted,letra_archivo,0)
+        etiqueta(dc,x,cy+24,w,21,dos,op_muted,letra_archivo,0)
+
+
+func pintar_objetos_opt(dc:entero,d:Documento,x:entero,w:entero):
+    arriba = opt_arriba()
+    si arriba > 105:
+        ancho = (w-30)//4
+        opt_dato(dc,x,106,ancho,"Nodos de escena",cuenta_opt(largo(d.nodos)),"escena",2)
+        si plano:
+            opt_dato(dc,x+ancho+10,106,ancho,"Imágenes cargadas",texto(largo(rutas_2d)),"imagen",5)
+            opt_dato(dc,x+2*(ancho+10),106,ancho,"Píxeles de atlas",cuenta_opt(pixeles_2d),"mosaicos",4)
+        sino:
+            opt_dato(dc,x+ancho+10,106,ancho,"Triángulos GLB únicos",cuenta_opt(unicos_opt),"malla",5)
+            opt_dato(dc,x+2*(ancho+10),106,ancho,"GLB con repeticiones",cuenta_opt(instancias_opt),"cubo",4)
+        opt_dato(dc,x+3*(ancho+10),106,ancho,"Recursos con error",texto(errores_opt),"alerta",0)
+    izq = w-minimo(380,maximo(310,w*28//100))-12
+    h = alto_ui-arriba-58
+    caja_ui(dc,x,arriba,izq,h,op_panel,op_linea,12)
+    para i en rango(4):
+        opt_opcion(dc,x+12+86*i,arriba+12,82,filtros_opt[i],10+i,filtro_opt==i)
+    ancho_buscar = minimo(300,izq-378)
+    xb = x+izq-ancho_buscar-13
+    caja_ui(dc,xb,arriba+12,ancho_buscar,32,op_fondo,op_linea,8)
+    icono_ui(dc,"buscar",xb+10,arriba+20,16,0)
+    MoveWindow(op_buscar,xb+32,arriba+16,ancho_buscar-39,24,verdadero)
+    ShowWindow(op_buscar,5)
+    opt_filtrar(minusculas(recortar(tomar(op_buscar))))
+    y0 = arriba+53
+    bloque(dc,x+1,y0,izq-2,1,op_linea)
+    columna = x+izq-318
+    extra = 0
+    si censo_gl y izq >= 710:
+        extra = 124
+        etiqueta(dc,columna-extra,y0,extra-12,33,"EN VISOR",op_muted,letra_archivo,2)
+        opt_zona(columna-extra,y0,extra-7,33,18)
+    etiqueta(dc,x+20,y0,izq-340-extra,33,"RECURSO   /   OBJETO",op_muted,letra_archivo,0)
+    etiqueta(dc,columna,y0,70,33,"COPIAS",op_muted,letra_archivo,2)
+    opt_zona(columna,y0,80,33,14)
+    cab = "TRIÁNGULOS"
+    si plano:
+        cab = "TIPO"
+    etiqueta(dc,columna+82,y0,125,33,cab,op_muted,letra_archivo,2)
+    opt_zona(columna+82,y0,125,33,15)
+    etiqueta(dc,columna+215,y0,85,33,"VISIBLES",op_muted,letra_archivo,2)
+    si largo(filas_opt) == 0:
+        etiqueta(dc,x+15,y0+53,izq-30,35,"Sin coincidencias. Prueba otro filtro o borra la búsqueda.",op_muted,normal,1)
+    inicio_opt = minimo(inicio_opt,maximo(0,largo(filas_opt)-1))
+    para pos en rango(inicio_opt,minimo(largo(filas_opt),inicio_opt+capacidad_opt())):
+        gy = y0+34+(pos-inicio_opt)*40
+        id = filas_opt[pos]
+        g = grupos_opt[id]
+        tono = 4
+        simbolo = "cubo"
+        si g.tipo == "Entorno":
+            simbolo = "globo"
+        sino si g.tipo == "Luz3D":
+            simbolo = "bombilla"
+        sino si g.tris > 0:
+            simbolo = "malla"
+            tono = 5
+        sino si plano:
+            simbolo = "imagen"
+            tono = 5
+        si g.error:
+            simbolo = "alerta"
+            tono = 4
+        si id == foco_opt:
+            caja_ui(dc,x+8,gy,izq-16,38,color(19,43,31),color(25,65,43),7)
+            bloque(dc,x+8,gy+6,3,26,op_verde)
+        icono_ui(dc,simbolo,x+20,gy+11,16,tono)
+        nom = g.nombre
+        si g.categoria == "Mallas" y no contiene(nom,"."):
+            nom = "Primitiva  /  "+nom
+        etiqueta(dc,x+45,gy,izq-369-extra,38,nom,op_texto,negrita,0)
+        si extra > 0 y g.tris > 0:
+            etiqueta(dc,columna-extra,gy,extra-12,38,cuenta_opt(g.caras_gl),op_verde,mono,2)
+        etiqueta(dc,columna,gy,70,38,cuenta_opt(largo(g.nodos)),op_texto,mono,2)
+        peso = "—"
+        si g.tris > 0:
+            peso = cuenta_opt(g.tris*largo(g.nodos))
+            bloque(dc,columna+91,gy+32,116,2,op_linea)
+            bloque(dc,columna+91,gy+32,maximo(1,116*g.tris*largo(g.nodos)//maximo(1,instancias_opt)),2,op_verde)
+        si plano:
+            peso = g.tipo
+        etiqueta(dc,columna+82,gy,125,38,peso,op_muted,mono,2)
+        activos = 0
+        para ix en g.nodos:
+            si visibles_opt[ix]:
+                activos += 1
+        ojo = "ojo"
+        si activos == 0:
+            ojo = "ojoCerrado"
+        icono_ui(dc,ojo,columna+229,gy+11,16,0)
+        etiqueta(dc,columna+248,gy,52,38,texto(activos),op_muted,mono,2)
+        opt_zona(x+8,gy,izq-16,38,1000+pos)
+    opt_detalle(dc,d,x+izq+12,arriba,w-izq-12,h)
+    si largo(filas_opt)>capacidad_opt():
+        barra = maximo(20,(h-94)*capacidad_opt()//largo(filas_opt))
+        bloque(dc,x+izq-6,y0+34+(h-94-barra)*inicio_opt//maximo(1,largo(filas_opt)-1),3,barra,color(77,102,88))
+
+func opciones_ajuste(dc:entero,x:entero,yy:entero,w:entero,t:texto,desc:texto,opciones:lista[texto],activo:entero,base:entero):
+    etiqueta(dc,x,yy,w,25,t,op_texto,negrita,0)
+    etiqueta(dc,x,yy+23,w,24,desc,op_muted,letra_archivo,0)
+    para i en rango(largo(opciones)):
+        ancho = w//largo(opciones)
+        opt_opcion(dc,x+i*ancho,yy+51,ancho-4,opciones[i],base+i,i==activo)
+
+func pintar_calidad_opt(dc:entero,x:entero,w:entero,d:Documento):
+    alto = minimo(570,alto_ui-164)
+    derecha = minimo(365,w//3)
+    ancho = w-derecha-12
+    caja_ui(dc,x,106,ancho,alto,op_panel,op_linea,12)
+    caja_ui(dc,x+ancho+12,106,derecha,alto,op_panel,op_linea,12)
+    paso = minimo(106,(alto-14)//4)
+    elegido = 0
+    textura = 0
+    para i en rango(4):
+        si metas_opt[i] == efectivo_opt(0):
+            elegido = i
+        si textura_opt[i] == efectivo_opt(3):
+            textura = i
+    opciones_ajuste(dc,x+18,119,ancho-36,"Objetivo de rendimiento","Presupuesto de "+milis_visor(1000000//efectivo_opt(0))+" por cuadro.",["30 FPS","60 FPS","90 FPS","120 FPS"],elegido,50)
+    si no plano:
+        opciones_ajuste(dc,x+18,119+paso,ancho-36,"Trazado de rayos","Menos rayos reducen detalle en sombras y reflejos. Vulkan requiere hardware compatible.",rayos_opt,valores_opt[1],54)
+        opciones_ajuste(dc,x+18,119+paso*2,ancho-36,"Resolución interna","DLSS usa FSR si no está disponible. Dinámico se ajusta al tiempo de GPU.",["Proyecto","Nativa","FSR","DLSS","Dinámico"],-1,60)
+        modo = valores_opt[2]
+        ix = modo
+        si modo >= 2:
+            ix = 2
+        si modo >= 5:
+            ix = 3
+        si modo == 8:
+            ix = 4
+        wsub = (ancho-36)//5
+        labs = ["Proyecto","Nativa","FSR","DLSS","Dinámico"]
+        opt_opcion(dc,x+18+ix*wsub,170+paso*2,wsub-4,labs[ix],60+ix,verdadero)
+        si alto>480:
+            opt_btn(dc,x+18,545,228,"Vectores de movimiento",86,ver_vectores_gl)
+            etiqueta(dc,x+258,545,ancho-272,33,"1 px    /    Azul  cámara    ·    Ámbar  objeto    ·    Gris  en reposo",op_muted,letra_archivo,0)
+        opciones_ajuste(dc,x+18,119+paso*3,ancho-36,"Texturas de materiales","Tamaño máximo al cargar en Vulkan. Los archivos originales se conservan.",["128 px","256 px","512 px","1024 px"],textura,66)
+    sino:
+        etiqueta(dc,x+19,245,ancho-35,25,"Escena 2D",op_texto,op_titular,0)
+        etiqueta(dc,x+19,280,ancho-35,27,"Los sprites comparten imágenes del atlas. Se conserva el orden de dibujo.",op_muted,normal,0)
+        etiqueta(dc,x+19,310,ancho-35,27,"{total_sprite} sprites con textura en {lotes_sprite} lotes del visor.",op_verde,negrita,0)
+        etiqueta(dc,x+19,344,ancho-35,25,"El mapa suma rectángulos de dibujo, incluidas las áreas transparentes.",op_muted,normal,0)
+        etiqueta(dc,x+19,372,ancho-35,25,"Más brillo indica más capas. Esc recupera la vista normal.",op_muted,normal,0)
+        mapa = "Ver mapa de solapamiento"
+        si cobertura_2d:
+            mapa = "Volver al color original"
+        opt_btn(dc,x+19,414,minimo(300,ancho-38),mapa,77,verdadero)
+        opt_btn(dc,x+19,458,minimo(300,ancho-38),"Alinear cámara al píxel",82,alinear_pixel)
+    rx = x+ancho+29
+    rw = derecha-34
+    etiqueta(dc,rx,118,rw,29,"Perfiles de escena",op_texto,op_titular,0)
+    si no plano:
+        tope = opt_flag(d,0,"opt_limitar",falso)
+        rotulo_tope = "Limitar FPS al objetivo"
+        si tope:
+            rotulo_tope = "Límite activo   ·   "+texto(efectivo_opt(0))+" FPS"
+        opt_btn(dc,rx,148,rw-122,rotulo_tope,79,tope)
+        puestos = 0
+        para k en campos_opt:
+            si opt_flag(d,0,"fijar_"+k,falso):
+                puestos += 1
+        opt_btn(dc,rx+rw-115,148,115,"Fijar  ·  "+texto(puestos),85,puestos>0)
+    sino:
+        etiqueta(dc,rx,151,rw,22,"Prepara varios ajustes de una vez.",op_muted,letra_archivo,0)
+    si no plano:
+        para i en rango(3):
+            perfiles = ["Ahorro","Equilibrado","Detalle"]
+            opt_btn(dc,rx,187+i*40,rw,perfiles[i],70+i,falso)
+        etiqueta(dc,rx,312,rw,28,"Escalado solicitado",op_muted,letra_archivo,0)
+        etiqueta(dc,rx,340,rw,28,escala_opt[valores_opt[2]],op_verde,negrita,0)
+        si valores_opt[2] >= 2 y valores_opt[2] <= 7:
+            opt_btn(dc,rx,378,rw,"Cambiar calidad",73,falso)
+        boton_perfil = 422
+        si alto > 483:
+            etiqueta(dc,rx,423,rw,24,"Perfil del proyecto",op_texto,negrita,0)
+            pista = texto(perfil_proyecto_opt[0])+" FPS   ·   "+texto(perfil_proyecto_opt[3])+" px   ·   "+escala_opt[perfil_proyecto_opt[2]]
+            si perfil_proyecto_opt[2] == 0:
+                pista = texto(perfil_proyecto_opt[0])+" FPS   ·   "+texto(perfil_proyecto_opt[3])+" px   ·   Escala original"
+            etiqueta(dc,rx,450,rw,24,pista,op_muted,letra_archivo,0)
+            boton_perfil = 486
+        si alto >= 397:
+            opt_btn(dc,rx,boton_perfil,rw,"Heredar del proyecto",74,falso)
+            opt_btn(dc,rx,boton_perfil+40,rw,"Guardar perfil del proyecto…",75,falso)
+        sino:
+            opt_btn(dc,rx,boton_perfil,rw,"Perfil del proyecto…",76,falso)
+    sino:
+        etiqueta(dc,rx,195,rw,22,"El objetivo guía el diagnóstico 2D.",op_muted,normal,0)
+        opt_btn(dc,rx,245,rw,"Analizar objetos",1,falso)
+        opt_btn(dc,rx,290,rw,"Heredar del proyecto",74,falso)
+        opt_opcion(dc,rx,337,rw,"Mostrar colisiones en el visor",78,mostrar_colisiones)
+        etiqueta(dc,rx,379,rw,26,"Los contornos interrumpen los lotes.",op_muted,letra_archivo,0)
+        etiqueta(dc,rx,404,rw,26,"La física sigue activa al ocultarlos.",op_muted,letra_archivo,0)
+
+
+func percentil_opt(l:lista[entero],p:entero) -> entero:
+    si largo(l) == 0:
+        devolver 0
+    copia: lista[entero] = []
+    para dato en l:
+        agregar(copia,dato)
+    ordenar(copia)
+    devolver copia[(largo(copia)*p+99)//100-1]
+
+func opt_mb(n:entero) -> texto:
+    devolver texto(n//1048576)+","+texto(n*10//1048576%10)+" MiB"
+
+func pintar_tiempos_opt(dc:entero,x:entero,w:entero):
+    mitad = (w-12)//2
+    h = minimo(258,maximo(182,alto_ui-345))
+    para i en rango(2):
+        xx = x+i*(mitad+12)
+        caja_ui(dc,xx,106,mitad,h,op_panel,op_linea,12)
+        nombre = "A   /   Referencia"
+        accion_medida = "Medir A"
+        si i == 1:
+            nombre = "B   /   Variante"
+            accion_medida = "Medir B"
+        etiqueta(dc,xx+17,118,mitad-155,33,nombre,op_texto,op_titular,0)
+        opt_btn(dc,xx+mitad-125,118,110,accion_medida,80+i,i==0 y largo(op_tomas[0])==0)
+        l = op_tomas[i]
+        si largo(l)>0 y largo(fotos_opt)==2 y fotos_opt[i].dir!=0:
+            nombre_toma = "Ver captura"
+            si ver_fotos:
+                nombre_toma = "Ver tiempos"
+            opt_btn(dc,xx+mitad-255,118,121,nombre_toma,84,falso)
+            si ver_fotos:
+                altura_foto = minimo(h-92,(mitad-36)*op_toma_h//op_toma_w)
+                ancho_foto = altura_foto*op_toma_w//op_toma_h
+                info = bufer(40)
+                poner_i32(info,0,40)
+                poner_i32(info,4,op_toma_w)
+                poner_i32(info,8,op_toma_h)
+                poner_i32(info,12,2097153)
+                SetStretchBltMode(dc,4)
+                SetBrushOrgEx(dc,0,0,0)
+                StretchDIBits(dc,xx+(mitad-ancho_foto)//2,161,ancho_foto,altura_foto,0,0,op_toma_w,op_toma_h,fotos_opt[i].dir,info.dir,0,13369376)
+                soltar_bufer(info)
+                etiqueta(dc,xx+15,106+h-32,mitad-30,24,perfiles_toma[i],op_muted,letra_archivo,1)
+                continuar
+        si largo(l) == 0:
+            guia = "Graba un recorrido desde la cámara actual."
+            si i == 1:
+                guia = "Aplica un cambio y repite el recorrido de A."
+            etiqueta(dc,xx+18,166,mitad-36,27,guia,op_muted,normal,0)
+        sino:
+            etiqueta(dc,xx+18,160,mitad-36,22,op_tamanos[i],op_muted,letra_archivo,0)
+            pico = maximo(1,maximo(percentil_opt(op_tomas[0],100),percentil_opt(op_tomas[1],100)))
+            total = 0
+            ancho = (mitad-36)//largo(l)
+            para j en rango(largo(l)):
+                alto = maximo(1,l[j]*55//pico)
+                c = op_verde
+                si l[j]*efectivo_opt(0) > 1000000:
+                    c = op_ambar
+                    total += 1
+                bloque(dc,xx+18+j*ancho,246-alto,ancho-2,alto,c)
+            etiqueta(dc,xx+18,252,mitad-36,26,"p50  "+milis_visor(percentil_opt(l,50))+"    p95  "+milis_visor(percentil_opt(l,95)),op_texto,mono,0)
+            si h > 200:
+                etiqueta(dc,xx+18,279,mitad-36,26,"Máximo  "+milis_visor(percentil_opt(l,100))+"    /    {total} fuera de meta",op_muted,normal,0)
+    cy = 120+h
+    etiqueta(dc,x,cy,w,22,"OpenGL   /   48 vistas con sincronización   /   Objetivo de "+milis_visor(1000000//efectivo_opt(0)),op_texto,negrita,0)
+    nota = "Mide el recorrido del visor, incluida la presentación. No ejecuta física ni scripts de juego."
+    si largo(op_tomas[1]) > 0 y largo(op_tomas[0]) > 0:
+        si perfiles_toma[0]!=perfiles_toma[1]:
+            etiqueta(dc,x+w-388,cy,388,22,"Perfiles distintos   /   Revisa ambas capturas",op_ambar,letra_archivo,2)
+        delta = percentil_opt(op_tomas[1],95)-percentil_opt(op_tomas[0],95)
+        nota = "El p95 del visor no cambió."
+        si delta > 0:
+            nota = "El p95 de B aumentó "+milis_visor(delta)+". Revisa los picos del recorrido."
+        si delta < 0:
+            nota = "El p95 de B bajó "+milis_visor(-delta)+". Comprueba también la calidad de imagen."
+    etiqueta(dc,x,cy+23,w,24,nota,op_muted,normal,0)
+    cy += 56
+    si plano:
+        caja_ui(dc,x,cy,w,109,op_panel,op_linea,11)
+        etiqueta(dc,x+17,cy+8,w-34,26,"Dibujo de sprites    /    Visor 2D",op_texto,negrita,0)
+        etiqueta(dc,x+17,cy+37,w-34,26,"{total_sprite} sprites con textura    /    {lotes_sprite} lotes    /    "+opt_mb(pixeles_2d*4)+" de píxeles RGBA    /    "+texto(largo(lista_bloque))+" bloques de mapa",op_verde,mono,0)
+        etiqueta(dc,x+17,cy+67,w-34,26,"Abre Calidad para comprobar solapamientos y alternar los contornos de colisión.",op_muted,normal,0)
+        devolver
+    extender = largo(medicion_vk)==10 y largo(ventana_vk)>0 y cy+184 < alto_ui-58
+    tam_vk = 109
+    si extender:
+        tam_vk = 186
+    caja_ui(dc,x,cy,w,tam_vk,op_panel,op_linea,11)
+    etiqueta(dc,x+17,cy+8,w-34,26,"Vulkan    /    Vista F5",op_texto,negrita,0)
+    si largo(medicion_vk) == 10 y no plano:
+        metodos = ["","Nativa","FSR 1","FSR 3","DLSS"]
+        serie_gpu_opt: lista[entero] = []
+        peor = 0
+        pico_gpu = 0
+        para j en rango(largo(ventana_vk)):
+            v = ventana_vk[j]
+            si v > 0:
+                agregar(serie_gpu_opt,v)
+            si v > pico_gpu:
+                peor = cuadro_vk-largo(ventana_vk)+j+1
+                pico_gpu = v
+        si pico_gpu > 0:
+            suma = texto(largo(serie_gpu_opt))+" muestras GPU    /    p50 "+milis_visor(percentil_opt(serie_gpu_opt,50))+"    /    p95 "+milis_visor(percentil_opt(serie_gpu_opt,95))+"    /    Pico "+milis_visor(pico_gpu)+" en cuadro "+texto(peor)
+            etiqueta(dc,x+206,cy+8,w-226,26,suma,op_texto,letra_archivo,2)
+            si extender:
+                escala = maximo(pico_gpu,1000000//efectivo_opt(0))
+                ancho_b = (w-34)//48
+                para j en rango(largo(ventana_vk)):
+                    v = ventana_vk[j]
+                    c_barra = op_verde
+                    si v*efectivo_opt(0) > 1000000:
+                        c_barra = op_ambar
+                    si v > 0:
+                        alto_b = maximo(1,v*60//escala)
+                        bloque(dc,x+17+j*ancho_b,cy+168-alto_b,ancho_b-2,alto_b,c_barra)
+                bloque(dc,x+17,cy+168-(1000000//efectivo_opt(0))*60//escala,ancho_b*48,1,op_muted)
+        texto_gpu = "GPU sin datos"
+        si medicion_vk[0] > 0:
+            texto_gpu = "GPU "+milis_visor(medicion_vk[0])
+            si largo(detalle_vk)==25:
+                nombres_tramo = ["TLAS","Rayos","Escala y AA","Brillo","Copia"]
+                para f en rango(5):
+                    texto_gpu += "   "+nombres_tramo[f]+" "+milis_visor(detalle_vk[f])
+        ruta_gpu = metodos[medicion_vk[5]]+" "+texto(medicion_vk[3])+" × "+texto(medicion_vk[4])
+        si largo(detalle_vk)==25 y detalle_vk[16]==1:
+            ruta_gpu += " (DLSS no disponible)"
+        etiqueta(dc,x+17,cy+37,w-34,26,texto_gpu+"     /     "+ruta_gpu,op_verde,mono,0)
+        memoria = "Búfer de texturas, UV y normales   "+opt_mb(medicion_vk[6])
+        si largo(detalle_vk)==25:
+            memoria = "Reservas propias   "+opt_mb(detalle_vk[5]+detalle_vk[6]+detalle_vk[7])+"    /    Liberado   "+opt_mb(detalle_vk[9])+"    /    Espera CPU   "+milis_visor(medicion_vk[2])+"    /    Pico de cuadro   "+milis_visor(detalle_vk[12])+" en el "+texto(detalle_vk[13])+"    /    TLAS   "+texto(medicion_vk[8])+" cambios"
+        etiqueta(dc,x+17,cy+67,w-34,26,memoria,op_muted,normal,0)
+    sino:
+        etiqueta(dc,x+17,cy+43,w-34,27,"Abre la vista 3D con F5 para consultar el trazado. Los tiempos de GPU se muestran por separado.",op_muted,normal,0)
+    si cy+tam_vk+34 < alto_ui-52:
+        etiqueta(dc,x,cy+tam_vk+6,w,27,"El p95 es el tiempo que no supera el 95 % de las muestras. El ámbar marca los cuadros fuera del objetivo.",op_muted,normal,0)
+
+func pintar_opt(d:Documento):
+    destino = GetDC(principal)
+    dc = CreateCompatibleDC(destino)
+    mapa = CreateCompatibleBitmap(destino,ancho_ui,alto_ui)
+    viejo = SelectObject(dc,mapa)
+    zona_opt = []
+    SetBkMode(dc,1)
+    bloque(dc,0,0,ancho_ui,alto_ui,op_fondo)
+    icono_ui(dc,"falcon",13,9,24,2)
+    etiqueta(dc,49,0,81,44,"Proyecto",op_muted,normal,0)
+    icono_ui(dc,"flechaDerecha",119,14,16,0)
+    etiqueta(dc,146,0,150,44,"Optimización",op_texto,negrita,0)
+    controles_ventana(dc)
+    bloque(dc,0,44,ancho_ui,1,op_linea)
+    w = minimo(1720,ancho_ui-36)
+    x = (ancho_ui-w)//2
+    t_escena = titulo
+    si ruta != "":
+        t_escena = reemplazar(subtexto(ruta,largo(padre_ruta(ruta)),largo(ruta)),".fscn","")
+    ancho_nombre = minimo(365,w-768)
+    etiqueta(dc,x,53,ancho_nombre-6,40,t_escena,op_texto,op_titulo,0)
+    tabs = ["Objetos","Calidad","Rendimiento","Informe"]
+    ids_tabs = [1,2,3,7]
+    para i en rango(4):
+        opt_opcion(dc,x+ancho_nombre+i*115,57,112,tabs[i],ids_tabs[i],seccion_opt == i)
+    opt_btn(dc,x+w-297,57,92,"Volver",4,falso)
+    aplicar = "Aplicar cambios"
+    si numero_opt > 0:
+        aplicar = "Aplicar  ("+texto(numero_opt)+")"
+    opt_btn(dc,x+w-193,57,193,aplicar,5,numero_opt>0)
+    si seccion_opt == 0:
+        pintar_objetos_opt(dc,d,x,w)
+    sino:
+        ShowWindow(op_buscar,0)
+        si seccion_opt == 1:
+            pintar_calidad_opt(dc,x,w,d)
+        sino si seccion_opt == 2:
+            pintar_tiempos_opt(dc,x,w)
+        sino:
+            pintar_informe_opt(dc,d,x,w)
+    nota = mensaje_opt
+    si nota == "":
+        nota = "Ctrl+S guarda la escena después de aplicar. Esc vuelve al editor."
+        si seccion_opt == 0:
+            nota = "{largo(filas_opt)} grupos   /   Flechas para navegar. Visibilidad del árbol. Pulsa Copias o Triángulos para ordenar."
+        si seccion_opt == 1:
+            nota = "Aplicar modifica la escena. Guardar perfil cambia los valores predeterminados del proyecto."
+        si plano y seccion_opt == 0:
+            nota = "{largo(filas_opt)} grupos   /   Flechas para navegar. Visibilidad del árbol."
+    icono_ui(dc,"info",x,alto_ui-37,16,0)
+    etiqueta(dc,x+25,alto_ui-49,w-277,40,nota,op_muted,normal,0)
+    si seccion_opt == 0:
+        opt_btn(dc,x+w-87,alto_ui-45,39,"‹",16,falso)
+        opt_btn(dc,x+w-41,alto_ui-45,39,"›",17,falso)
+    si numero_opt > 0:
+        opt_btn(dc,x+w-234,alto_ui-45,134,"Descartar",6,falso)
+    presentar_ui(dc,destino,mapa,viejo)
+
+func opcion_opt(d:Documento,id:entero):
+    mensaje_opt = ""
+    si id<90 o id>94:
+        borrador_informe = ""
+    si id >= 1 y id <= 3:
+        seccion_opt = id-1
+        SetFocus(principal)
+    sino si id == 7:
+        seccion_opt = 3
+        SetFocus(principal)
+        preparar_informe_opt(d)
+    sino si id == 6:
+        opt_vaciar()
+        actualizar_visibilidad_opt(d)
+        mensaje_opt = "Se han descartado los ajustes pendientes."
+    sino si id >= 10 y id <= 13:
+        filtro_opt = id-10
+        actualizar_opt = verdadero
+        copia_opt = -1
+    sino si id == 14 o id == 15:
+        orden_opt = 15-id
+        actualizar_opt = verdadero
+    sino si id == 18:
+        orden_opt = 2
+        actualizar_opt = verdadero
+        mensaje_opt = "Orden por triángulos enviados en el último encuadre de OpenGL. Incluye modelos lejanos."
+    sino si id == 16 o id == 17:
+        inicio_opt = maximo(0,minimo(maximo(0,largo(filas_opt)-capacidad_opt()),inicio_opt+(id*2-33)*capacidad_opt()))
+    sino si id >= 1000 y id-1000 < largo(filas_opt):
+        foco_opt = filas_opt[id-1000]
+        copia_opt = -1
+        optar_copia_filtrada()
+        SetFocus(principal)
+    sino si id >= 31 y id <= 44 y foco_opt >= 0:
+        g = grupos_opt[foco_opt]
+        si id == 31:
+            copia_opt = -1
+        sino si id == 32 o id == 33:
+            size = largo(g.nodos)
+            si copia_opt < 0:
+                copia_opt = 0
+                si id == 32:
+                    copia_opt = size-1
+            sino:
+                copia_opt = (copia_opt+size+id*2-65)%size
+        sino si id >= 35 y id <= 39:
+            claves = ["opt_protegido","visible","sombras","resplandor","niebla"]
+            opt_cambiar_flag(d,claves[id-35],id>=36 y id<=38)
+        sino si id >= 40 y id <= 44:
+            metros = [0,10,25,50,100]
+            clave = "distancia_dibujo"
+            si g.tipo == "Luz3D":
+                clave = "alcance"
+            opt_limite(d,clave,metros[id-40])
+    sino si id==84:
+        ver_fotos = no ver_fotos
+    sino si id==83 y foco_opt>=0:
+        opt_cambiar_flag(d,"opt_sector",falso)
+        mensaje_opt = "Agrupa cubos sin distancia individual. Se conservan el color y la selección por objeto."
+    sino si id==47 y foco_opt>=0:
+        opt_cambiar_flag(d,"luz_esencial",falso)
+    sino si id==48:
+        indice_l = menu_opciones(principal,["4 luces locales","8 luces locales","16 luces locales","24 luces locales","32 luces locales"])
+        si indice_l>0:
+            limites_l = [4,8,16,24,32]
+            opt_cambio(0,"opt_luces",texto(limites_l[indice_l-1]),texto(entero(numero_en(d.j,0,"opt_luces",32.0))))
+            mensaje_opt = "Las luces esenciales tienen prioridad hasta el máximo de 32."
+    sino si id==49:
+        op_z = menu_opciones(principal,["Zona de 20 m en el centro de órbita · 30 FPS","Zona de 20 m en el centro de órbita · 60 FPS","Zona de 20 m en el centro de órbita · 90 FPS","Quitar última zona"])
+        si op_z>0:
+            definir_zona_opt(d,op_z)
+    sino si id == 45 y foco_opt >= 0:
+        elegir_lod_opt(d)
+    sino si id == 46 y foco_opt >= 0:
+        op = menu_opciones(principal,["A partir de 5 m","A partir de 10 m","A partir de 25 m","A partir de 50 m","A partir de 100 m","Diámetro inferior a 64 píxeles","Diámetro inferior a 128 píxeles","Diámetro inferior a 256 píxeles"])
+        limites = [5,10,25,50,100]
+        si op>=6:
+            diametros = [64,128,256]
+            opt_limite(d,"lod_px",diametros[op-6])
+        sino si op > 0:
+            opt_limite(d,"lod_px",0)
+            opt_limite(d,"lod_desde",limites[op-1])
+    sino si id == 90:
+        si borrador_informe=="":
+            borrador_informe = informe_opt(d)
+            pagina_informe = 0
+        sino:
+            guardar_informe_opt(d)
+    sino si id == 91:
+        borrador_informe = ""
+    sino si id == 92:
+        pagina_informe = maximo(0,pagina_informe-1)
+    sino si id == 93:
+        pagina_informe += 1
+    sino si id == 94:
+        r = dialogo_archivo(principal,falso,"*.json")
+        si r!="":
+            mensaje_opt = "Elige un informe de rendimiento .json válido."
+            si extension_activo(r)=="json" y cabecera_activo(r):
+                mensaje_opt = comparar_entrega_opt(Documento(leer_archivo(r)),Documento(informe_opt(d)))
+    sino si id >= 100 y id < 100+largo(saltos_opt):
+        destino = saltos_opt[id-100]
+        si destino >= 0:
+            foco_opt = destino
+            copia_opt = -1
+            inicio_opt = 0
+            filtro_opt = 0
+            actualizar_opt = verdadero
+            poner(op_buscar,"")
+            seccion_opt = 0
+        sino:
+            seccion_opt = -destino
+    sino si id >= 50 y id <= 53:
+        opt_ajuste(0,metas_opt[id-50])
+    sino si id >= 54 y id <= 58:
+        opt_ajuste(1,id-54)
+    sino si id >= 60 y id <= 64:
+        modos = [0,1,2,5,8]
+        opt_ajuste(2,modos[id-60])
+    sino si id >= 66 y id <= 69:
+        opt_ajuste(3,textura_opt[id-66])
+    sino si id >= 70 y id <= 72:
+        perfiles = [[30,2,4,256],[60,3,8,512],[60,4,1,1024]]
+        para i en rango(4):
+            si no opt_flag(d,0,"fijar_"+campos_opt[i],falso):
+                opt_ajuste(i,perfiles[id-70][i])
+        advertir_presupuesto(d)
+    sino si id==86 y no plano:
+        ver_vectores_gl = no ver_vectores_gl
+        prev_vectores = {}
+        mensaje_opt = "Vista de pivotes GLB en OpenGL. Mueve la cámara o una malla para revisar su desplazamiento."
+    sino si id==85 y no plano:
+        etiquetas = ["Objetivo FPS","Rayos","Escala","Texturas"]
+        para i en rango(4):
+            si opt_flag(d,0,"fijar_"+campos_opt[i],falso):
+                etiquetas[i] = "Liberar   /   "+etiquetas[i]
+            sino:
+                etiquetas[i] = "Fijar   /   "+etiquetas[i]
+        agregar(etiquetas,"Presupuesto de memoria…")
+        opcion = menu_opciones(principal,etiquetas)
+        si opcion>=1 y opcion<=4:
+            fijar_ajuste(d,opcion-1)
+        sino si opcion==5:
+            limite = menu_opciones(principal,["Sin aviso","128 MiB","256 MiB","512 MiB","1 GiB","2 GiB","4 GiB"])
+            si limite>0:
+                limites_mib = [0,128,256,512,1024,2048,4096]
+                opt_cambio(0,"opt_mib",texto(limites_mib[limite-1]),texto(entero(numero_en(d.j,0,"opt_mib",0))))
+                advertir_presupuesto(d)
+    sino si id == 79 y no plano:
+        opt_cambio(0,"opt_limitar",opt_bool(no opt_flag(d,0,"opt_limitar",falso)),opt_bool(cierto_en(d.j,0,"opt_limitar",falso)))
+        mensaje_opt = "Límite del visor Vulkan y del juego nativo. No modifica la velocidad de la simulación."
+    sino si id == 73:
+        actual_m = valores_opt[2]
+        si actual_m == 4 o actual_m == 7:
+            opt_ajuste(2,actual_m-2)
+        sino:
+            opt_ajuste(2,actual_m+1)
+    sino si id == 74:
+        para i en rango(4):
+            si no opt_flag(d,0,"fijar_"+campos_opt[i],falso):
+                opt_ajuste(i,0)
+        mensaje_opt = "Al aplicar, la escena heredará el perfil del proyecto."
+    sino si id == 75:
+        guardar_perfil_opt()
+    sino si id == 76:
+        item = menu_opciones(principal,["Heredar del proyecto","Guardar perfil del proyecto…"])
+        si item == 1 o item == 2:
+            opcion_opt(d,item+73)
+
+
+func opt_lod(d:Documento,n:entero) -> texto:
+    llave = "{n}/lod_modelo"
+    si tiene(cambios_opt,llave) y cambios_opt[llave] != "":
+        valor = cambios_opt[llave]
+        devolver subtexto(valor,1,largo(valor)-1)
+    devolver texto_en(d.j,n,"lod_modelo","")
+
+func aplicar_lod_opt(d:Documento,r:texto):
+    si foco_opt < 0 o grupos_opt[foco_opt].tris == 0:
+        devolver
+    si r != "":
+        si no relativa_valida(r) o no termina_con(r,".glb") o minusculas(r) == minusculas(grupos_opt[foco_opt].nombre):
+            mensaje_opt = "Elige un GLB distinto dentro del proyecto."
+            devolver
+        preparar_recurso(r)
+        si lista_modelo(r) <= 0:
+            mensaje_opt = "No se pudo leer la malla de menor detalle."
+            devolver
+        si tris_modelo[ids_modelo[r]] >= grupos_opt[foco_opt].tris:
+            mensaje_opt = "El modelo lejano debe tener menos triángulos que el original."
+            devolver
+    para ix en opt_afectados(d):
+        p = campo(d.j,d.nodos[ix],"props")
+        opt_cambio(p,"lod_modelo",comillas(r),comillas(texto_en(d.j,p,"lod_modelo","")))
+    mensaje_opt = "Comprueba la escala y el punto de origen del segundo GLB antes de guardar."
+
+func elegir_lod_opt(d:Documento):
+    op = menu_opciones(principal,["Elegir GLB de menor detalle…","Quitar modelo lejano"])
+    si op == 2:
+        aplicar_lod_opt(d,"")
+    si op != 1:
+        devolver
+    si base_modelos == "" o ruta == "":
+        mensaje_opt = "Guarda la escena en el proyecto para enlazar un GLB."
+        devolver
+    elegido = reemplazar(dialogo_carpeta(principal,falso,"*.glb",base_modelos),"\\","/")
+    base = reemplazar(base_modelos,"\\","/")
+    si elegido == "":
+        devolver
+    si no empieza_con(minusculas(elegido),minusculas(base)):
+        mensaje_opt = "El modelo debe estar en la carpeta del proyecto."
+        devolver
+    aplicar_lod_opt(d,subtexto(elegido,largo(base),largo(elegido)))
+
+func sugerir_opt(t:texto,s:texto,f:entero):
+    agregar(sugerencias_opt,t)
+    agregar(explicaciones_opt,s)
+    agregar(saltos_opt,f)
+
+func preparar_informe_opt(d:Documento):
+    sugerencias_opt = []
+    explicaciones_opt = []
+    saltos_opt = []
+    pesado = -1
+    repetido = -1
+    pesos = 0
+    veces = 0
+    fallo = -1
+    luz = -1
+    sombras = 0
+    variante = 0
+    indice_sombra = -1
+    para i en rango(largo(grupos_opt)):
+        g = grupos_opt[i]
+        n = largo(g.nodos)
+        si g.error y fallo < 0:
+            fallo = i
+        si g.tipo == "Luz3D" y luz < 0:
+            luz = i
+        si g.tris*n > pesos:
+            pesado = i
+            pesos = g.tris*n
+        si n > veces y g.tris == 0 y g.tipo != "Luz3D":
+            repetido = i
+            veces = n
+        proyectan = 0
+        si g.tipo == "Malla3D":
+            para ix en g.nodos:
+                p = campo(d.j,d.nodos[ix],"props")
+                si opt_flag(d,p,"sombras",verdadero) y visibles_opt[ix]:
+                    proyectan += 1
+        si proyectan > sombras:
+            sombras = proyectan
+            indice_sombra = i
+            variante = g.materiales
+    si fallo >= 0:
+        sugerir_opt("Revisa los recursos que faltan","{errores_opt} grupos con una imagen o malla sin cargar. Abre el primero y comprueba su ruta.",fallo)
+    si pesado >= 0:
+        peso = (pesos*100+instancias_opt//2)//maximo(instancias_opt,1)
+        sugerir_opt("Prepara un nivel de detalle para "+grupos_opt[pesado].nombre,"{peso} % de los triángulos GLB al contar copias. Prueba una versión más sencilla para la distancia.",pesado)
+    si sombras > 1:
+        composicion = "El grupo comparte un material."
+        si variante > 1:
+            composicion = "El grupo usa {variante} materiales."
+        sugerir_opt("Compara sombras en "+grupos_opt[indice_sombra].nombre,"{sombras} mallas visibles con sombras. "+composicion+" Protege las protagonistas.",indice_sombra)
+    si repetido >= 0 y veces > 1 y (plano o repetido != indice_sombra):
+        sugerir_opt("Revisa las copias de "+grupos_opt[repetido].nombre,"{veces} objetos usan el recurso. Comprueba solapamientos y conserva los que intervienen en el juego.",repetido)
+    si largo(sugerencias_opt)<4:
+        asesor_imagen_opt(d)
+    si luces_opt > 1 y luz >= 0:
+        sugerir_opt("Acota la iluminación local","Hay {luces_opt} nodos de luz. Ajusta el alcance de los focos y las luces puntuales que cruzan varias zonas.",luz)
+    si no plano y largo(medicion_vk)==10 y largo(detalle_vk)==25 y medicion_vk[0]>0:
+        causa = 0
+        para tramo en rango(1,5):
+            si detalle_vk[tramo]>detalle_vk[causa]:
+                causa = tramo
+        fases = ["Estructuras de escena","Trazado de rayos","Reconstrucción de imagen","Brillo","Copia a pantalla"]
+        consejos = ["Revisa las transformaciones y cuántos objetos cambian.","Compara un perfil de rayos con el mismo encuadre.","Compara el escalado con la resolución nativa.","Mide la escena con el efecto desactivado.","Revisa el tamaño de salida y la presentación."]
+        presupuesto = opt_num(d,0,"opt_mib")
+        si presupuesto>0 y detalle_vk[8]>presupuesto*1048576:
+            sugerir_opt("Pico de reservas por encima del límite",opt_mb(detalle_vk[8])+" en Vulkan. El máximo indicado es "+texto(presupuesto)+" MiB. Revisa las texturas.",-1)
+        sino si medicion_vk[0]*efectivo_opt(0)>1000000:
+            sugerir_opt(fases[causa]+"    /    "+milis_visor(detalle_vk[causa]),"Fase GPU más cara en el cuadro "+texto(cuadro_vk)+". "+consejos[causa],-1)
+        sino:
+            sugerir_opt("GPU dentro del presupuesto","Si aún hay tirones, revisa la lógica y las esperas del cuadro en Rendimiento.",-2)
+    sugerir_opt("Verifica el resultado","Compara el recorrido de edición y consulta por separado la muestra de GPU de F5.",-2)
+
+func pintar_informe_opt(dc:entero,d:Documento,x:entero,w:entero):
+    si borrador_informe!="":
+        vista_informe_opt(dc,x,w)
+        devolver
+    opt_btn(dc,x+w-402,107,190,"Comparar con…",94,falso)
+    etiqueta(dc,x,110,w-415,30,"Sugerencias para esta escena",op_texto,op_titular,0)
+    etiqueta(dc,x,140,w-24,24,"Incluye ajustes pendientes de visibilidad y sombras. Elige una fila para comprobarla. Los recuentos no equivalen a tiempo de GPU.",op_muted,normal,0)
+    opt_btn(dc,x+w-202,107,202,"Revisar y exportar",90,falso)
+    paso = minimo(88,(alto_ui-239)//maximo(1,largo(sugerencias_opt)))
+    para i en rango(largo(sugerencias_opt)):
+        yy = 174+i*paso
+        caja_ui(dc,x,yy,w,paso-6,op_panel,op_linea,10)
+        icono_ui(dc,"objetivo",x+17,yy+paso//2-13,20,2)
+        etiqueta(dc,x+54,yy+paso//2-28,w-122,24,sugerencias_opt[i],op_texto,negrita,0)
+        etiqueta(dc,x+54,yy+paso//2-5,w-122,23,explicaciones_opt[i],op_muted,letra_archivo,0)
+        icono_ui(dc,"flechaDerecha",x+w-34,yy+paso//2-11,16,0)
+        opt_zona(x,yy,w,paso-6,100+i)
+    si alto_ui > 714 y 174+largo(sugerencias_opt)*paso <= alto_ui-96 y censo_gl:
+        etiqueta(dc,x,alto_ui-96,w,35,"Última vista OpenGL   /   "+cuenta_opt(enviados_gl)+" triángulos GLB enviados    /    {fuera_gl} objetos descartados    /    {lod_gl} modelos lejanos   /   "+texto(largo(d.nodos))+" nodos",op_muted,mono,0)
+
+func lista_medidas_opt(lista_us:lista[entero]) -> texto:
+    datos: lista[texto] = []
+    para n en lista_us:
+        agregar(datos,texto(n))
+    devolver "["+unir(datos,",")+"]"
+
+func informe_opt(d:Documento) -> texto:
+    # Sin rutas, nombres de escena, scripts ni identificadores del equipo.
+    filas: lista[texto] = []
+    para g en grupos_opt:
+        campo_gl = ""
+        si g.tipo == "Malla3D":
+            campo_gl = ",\"materiales\":"+texto(g.materiales)+",\"pbr_local\":"+texto(g.ajustes_pbr)
+            campo_gl += ",\"con_sombra\":"+texto(g.con_sombra)+",\"dos_caras\":"+texto(g.dos_caras)+",\"conjuntos_mapas\":"+texto(g.variantes_pbr)
+        si censo_gl y g.tris > 0:
+            campo_gl += ",\"copias_enviadas_gl\":"+texto(g.copias_gl)+",\"triangulos_enviados_gl\":"+texto(g.caras_gl)
+        agregar(filas,"{{\"tipo\":"+comillas(g.tipo)+campo_gl+",\"copias\":"+texto(largo(g.nodos))+",\"triangulos_glb_por_copia\":"+texto(g.tris)+",\"error\":"+opt_bool(g.error)+"}}")
+    s = "{{\"version\":1,\"nodos\":"+texto(largo(d.nodos))+",\"glb_unicos\":"+texto(unicos_opt)+",\"glb_con_copias\":"+texto(instancias_opt)+",\"objetivo_fps\":"+texto(efectivo_base_opt(0))
+    s += ",\"grupos\":["+unir(filas,",")+"],\"visor_opengl\":{{\"ancho\":"+texto(op_toma_w)+",\"alto\":"+texto(op_toma_h)+",\"reloj\":\"QPC\",\"sesiones\":"+lista_medidas_opt(op_series)+",\"a_us\":"+lista_medidas_opt(op_tomas[0])+",\"b_us\":"+lista_medidas_opt(op_tomas[1])+"}}"
+    s += ",\"perfil_aplicado\":{{\"rayos\":"+texto(efectivo_base_opt(1))+",\"escala\":"+texto(efectivo_base_opt(2))+",\"textura_px\":"+texto(efectivo_base_opt(3))+"}}"
+    si no plano:
+        s += ",\"presupuesto_mib\":"+texto(entero(numero_en(d.j,0,"opt_mib",0)))
+    si no plano y censo_gl:
+        s += ",\"sectores\":"+texto(largo(celdas_gl))+",\"sectores_visibles\":"+texto(sectores_vistos)
+    si plano:
+        s += ",\"sprites\":"+texto(total_sprite)+",\"lotes_sprite\":"+texto(lotes_sprite)+",\"pixeles_atlas\":"+texto(pixeles_2d)
+    si largo(medicion_vk)==10 y no plano:
+        s += ",\"vulkan\":{{\"reloj\":\"Vulkan timestamp\",\"primer_cuadro\":"+texto(cuadro_vk-largo(ventana_vk)+1)+",\"cuadro\":"+texto(cuadro_vk)+",\"gpu_us\":"
+        si medicion_vk[0] <= 0:
+            s += "null"
+        sino:
+            s += texto(medicion_vk[0])
+        metodos = ["","Nativa","FSR 1","FSR 3","DLSS"]
+        si largo(detalle_vk)==25:
+            claves_detalle = ["tlas_us","trazado_us","reconstruccion_imagen_us","brillo_us","copia_us","buffers_bytes","estructuras_bytes","imagenes_bytes","pico_bytes","temporales_liberados_bytes","refits","cortes","pico_cuadro_us","numero_pico","salida_ancho","salida_alto","sustitucion_dlss","matrices_actualizadas","mascaras_actualizadas","tlas_movimiento_us","tlas_solo_visibilidad_us","escala_solicitada","cambios_zona","objetivo_zona_fps","luces_gpu"]
+            para j en rango(25):
+                si j>=5 o medicion_vk[0]>0:
+                    s += ","+comillas(claves_detalle[j])+":"+texto(detalle_vk[j])
+            s += ",\"sesion_local\":"+texto(medicion_vk[9])
+        s += ",\"metodo\":"+comillas(metodos[medicion_vk[5]])+",\"ventana_gpu_us\":"+lista_medidas_opt(ventana_vk)+",\"espera_cpu_us\":"+texto(medicion_vk[2])
+        s += ",\"ancho_interno\":"+texto(medicion_vk[3])+",\"alto_interno\":"+texto(medicion_vk[4])+",\"bufer_texturas_bytes\":"+texto(medicion_vk[6])+",\"ahorro_uniformes_bytes\":"+texto(medicion_vk[7])+",\"actualizaciones_tlas\":"+texto(medicion_vk[8])+"}}"
+    devolver s+"}}"
+
+func guardar_informe_opt(d:Documento):
+    archivo = dialogo_archivo(principal,verdadero,"*.json")
+    si archivo == "":
+        devolver
+    escribir_informe_opt(d,archivo)
+
+func escribir_informe_opt(d:Documento,archivo:texto):
+    si no termina_con(minusculas(archivo),".json") o existe_archivo(archivo):
+        mensaje_opt = "Elige un archivo .json nuevo para evitar sobrescribir datos."
+        devolver
+    s = borrador_informe
+    si s=="":
+        s = informe_opt(d)
+    si analizar(Documento(s)) y escribir_seguro(archivo,s,"",verdadero):
+        mensaje_opt = "Informe guardado sin nombres de recursos ni rutas personales."
+    sino:
+        mensaje_opt = "No se ha podido guardar el informe."
+
+
+func leer_perfil_opt(d:Documento,perfil:lista[entero]):
+    para k en rango(4):
+        dato = entero(maximo(-1.0,minimo(1025.0,numero_en(d.j,0,campos_opt[k],-1))))
+        si (k == 0 y contiene(metas_opt,dato)) o (k == 1 y dato >= 0 y dato <= 4) o (k == 2 y dato >= 0 y dato <= 8) o (k == 3 y contiene(textura_opt,dato)):
+            perfil[k] = dato
+
+func efectivo_opt(i:entero) -> entero:
+    si valores_opt[i] == 0:
+        devolver perfil_proyecto_opt[i]
+    devolver valores_opt[i]
+
+func efectivo_base_opt(i:entero) -> entero:
+    si base_opt[i] == 0:
+        devolver perfil_proyecto_opt[i]
+    devolver base_opt[i]
+
+# Guardar la revisión de formato junto al perfil sin reescribir los demás campos.
+func proponer_perfil_opt(anterior:texto) -> texto:
+    s = anterior
+    para i en rango(5):
+        pj = Documento(s)
+        si no analizar(pj) o pj.j.tipo[0] != J_OBJETO o campo(pj.j,0,"escena_principal") < 0:
+            devolver ""
+        k = "opt_version"
+        v = "1"
+        si i<4:
+            k = campos_opt[i]
+            v = texto(efectivo_opt(i))
+        n = campo(pj.j,0,k)
+        si i==4 y n>=0 y numero_en(pj.j,0,k,0.0)>1.0:
+            devolver ""
+        si n >= 0:
+            s = sustituir(pj,pj.inicio[n],pj.fin[n],v)
+        sino:
+            s = sustituir(pj,pj.fin[0]-1,pj.fin[0]-1,",\n  "+comillas(k)+": "+v+"\n")
+    si no analizar(Documento(s)):
+        devolver ""
+    devolver s
+
+func guardar_perfil_opt():
+    si original_proyecto_opt == "" o base_modelos == "":
+        mensaje_opt = "Abre una escena de un proyecto con un archivo proyecto.falcon válido."
+        devolver
+    si efectivo_opt(0) == perfil_proyecto_opt[0] y efectivo_opt(1) == perfil_proyecto_opt[1] y efectivo_opt(2) == perfil_proyecto_opt[2] y efectivo_opt(3) == perfil_proyecto_opt[3]:
+        mensaje_opt = "Este perfil ya es el predeterminado del proyecto."
+        devolver
+    s = proponer_perfil_opt(original_proyecto_opt)
+    si s == "":
+        mensaje_opt = "No se pudo validar el perfil. El proyecto sigue intacto."
+        devolver
+    detalle = texto(efectivo_opt(0))+" FPS    /    "+texto(efectivo_opt(3))+" px    /    Rayos · "+rayos_opt[efectivo_opt(1)]+"    /    "+escala_opt[efectivo_opt(2)]
+    si aviso(principal,"¿Guardar estos valores en proyecto.falcon ahora?\n\n"+detalle+"\n\nAfectará a las escenas que heredan el perfil. Las excepciones de cada escena se conservan. Se crea una copia .bak. Ctrl+Z y Descartar solo afectan a la escena.",36) != 6:
+        devolver
+    si no escribir_seguro(base_modelos+"proyecto.falcon",s,original_proyecto_opt,falso):
+        mensaje_opt = "El archivo ha cambiado o no se puede escribir. Vuelve a abrir Optimización."
+        devolver
+    original_proyecto_opt = s
+    pj = Documento(s)
+    si analizar(pj):
+        leer_perfil_opt(pj,perfil_proyecto_opt)
+    reiniciar_perfil_opt = verdadero
+    medicion_vk = []
+    mensaje_opt = "Perfil del proyecto guardado con copia .bak. Los ajustes de escena se aplican por separado."
+
+
+# La previsualización se congela. Guardar usa los mismos bytes aunque avance el visor.
+func vista_informe_opt(dc:entero,x:entero,w:entero):
+    columnas = maximo(38,(w-54)//10)
+    renglones = maximo(3,(alto_ui-265)//22)
+    por_hoja = columnas*renglones
+    total = maximo(1,(largo(borrador_informe)+por_hoja-1)//por_hoja)
+    pagina_informe = minimo(total-1,pagina_informe)
+    etiqueta(dc,x,110,w-430,30,"Vista previa del informe   /   JSON",op_texto,op_titular,0)
+    etiqueta(dc,x,140,w-30,24,"Estos son los datos que se guardarán en tu equipo. El ajuste de línea es solo visual.",op_muted,normal,0)
+    opt_btn(dc,x+w-342,107,157,"Volver",91,falso)
+    opt_btn(dc,x+w-174,107,174,"Guardar JSON",90,verdadero)
+    caja_ui(dc,x,174,w,renglones*22+20,op_panel,op_linea,10)
+    para i en rango(renglones):
+        inicio = pagina_informe*por_hoja+i*columnas
+        si inicio>=largo(borrador_informe):
+            romper
+        etiqueta(dc,x+16,184+i*22,w-32,22,subtexto(borrador_informe,inicio,minimo(inicio+columnas,largo(borrador_informe))),op_texto,mono,0)
+    fila = 200+renglones*22
+    etiqueta(dc,x,fila,w-270,32,"Página "+texto(pagina_informe+1)+" de "+texto(total),op_muted,normal,0)
+    si pagina_informe>0:
+        opt_btn(dc,x+w-246,fila,118,"Anterior",92,falso)
+    si pagina_informe+1<total:
+        opt_btn(dc,x+w-118,fila,118,"Siguiente",93,falso)
+
+func muestras_entrega_opt(d:Documento,p:entero,k:texto) -> lista[entero]:
+    salida: lista[entero] = []
+    si p<0:
+        devolver []
+    indice = campo(d.j,p,k)
+    si indice<0:
+        devolver []
+    para n en hijos(d.j,indice):
+        si d.j.tipo[n]!=J_NUMERO o d.j.num[n]<=0.0 o d.j.num[n]>10000000.0 o largo(salida)>=48:
+            devolver []
+        agregar(salida,entero(d.j.num[n]))
+    devolver salida
+
+func comparar_entrega_opt(a:Documento,b:Documento) -> texto:
+    pendiente = "Pendiente   /   Faltan 48 muestras equivalentes de la toma A o de Vulkan."
+    si no analizar(a) o no analizar(b) o numero_en(a.j,0,"version",0.0)!=1.0 o numero_en(b.j,0,"version",0.0)!=1.0:
+        devolver "No es un informe de Falcon compatible."
+    para k en ["nodos","glb_unicos","glb_con_copias"]:
+        si numero_en(a.j,0,k,-1.0)!=numero_en(b.j,0,k,-1.0):
+            devolver "Escenas diferentes. Comprueba los objetos antes de comparar."
+    para tipo en ["visor_opengl","vulkan"]:
+        ia = campo(a.j,0,tipo)
+        ib = campo(b.j,0,tipo)
+        si ia<0 o ib<0:
+            continuar
+        nombre = "OpenGL A"
+        eje = "ancho"
+        vertical = "alto"
+        clave = "a_us"
+        si tipo=="vulkan":
+            nombre = "Vulkan"
+            eje = "salida_ancho"
+            vertical = "salida_alto"
+            clave = "ventana_gpu_us"
+        va = muestras_entrega_opt(a,ia,clave)
+        vb = muestras_entrega_opt(b,ib,clave)
+        si largo(va)!=48 o largo(vb)!=48:
+            continuar
+        para dim en [eje,vertical]:
+            si numero_en(a.j,ia,dim,0.0)<=0.0 o numero_en(a.j,ia,dim,0.0)!=numero_en(b.j,ib,dim,0.0):
+                devolver "Resolución distinta o desconocida. Repite la medición al mismo tamaño."
+        anterior = percentil_opt(va,95)
+        ahora = percentil_opt(vb,95)
+        diagnostico = "Diferencia de hasta el 5 %"
+        si ahora*100>anterior*105:
+            diagnostico = "Posible regresión"
+        sino si ahora*100<anterior*95:
+            diagnostico = "Mejora superior al 5 %"
+        devolver diagnostico+"    /    "+nombre+"   p95   "+milis_visor(anterior)+" → "+milis_visor(ahora)+"    /    Repite el mismo recorrido."
+    devolver pendiente
+
+
+func definir_zona_opt(d:Documento,op:entero):
+    zonas_n = campo(d.j,0,"zonas_opt")
+    inicial = "[]"
+    si zonas_n>=0:
+        inicial = texto_de_bytes(d.j.b,d.inicio[zonas_n],d.fin[zonas_n])
+    lista_actual = inicial
+    si tiene(cambios_opt,"0/zonas_opt") y cambios_opt["0/zonas_opt"]!="":
+        lista_actual = cambios_opt["0/zonas_opt"]
+    contenido = Documento(lista_actual)
+    si no analizar(contenido) o no empieza_con(lista_actual,"["):
+        mensaje_opt = "Revisa las zonas de la escena."
+        devolver
+    cajas: lista[texto] = []
+    nodos_caja = hijos(contenido.j,0)
+    prioridad = 0
+    para z en nodos_caja:
+        si op==4 y largo(cajas)+1==largo(nodos_caja):
+            romper
+        prioridad = maximo(prioridad,entero(numero_en(contenido.j,z,"prioridad",0.0)))
+        agregar(cajas,texto_de_bytes(contenido.j.b,contenido.inicio[z],contenido.fin[z]))
+    si op!=4:
+        agregar(cajas,"{{\"centro\":[{centro_x},{centro_y},{centro_z}],\"semiejes\":[10,10,10],\"prioridad\":"+texto(prioridad+1)+",\"fps\":"+texto(op*30)+",\"exposicion\":1}}")
+    opt_cambio(0,"zonas_opt","["+unir(cajas,",")+"]",inicial)
+    mensaje_opt = texto(largo(cajas))+" zonas. El perfil Dinámico usa la de mayor prioridad al mover la cámara."
+
+
+func fijar_ajuste(d:Documento,i:entero):
+    clave = "fijar_"+campos_opt[i]
+    marcar = no opt_flag(d,0,clave,falso)
+    opt_cambio(0,clave,opt_bool(marcar),opt_bool(cierto_en(d.j,0,clave,falso)))
+    si marcar:
+        opt_ajuste(i,efectivo_opt(i))
+    mensaje_opt = "Las opciones fijas se conservan al aplicar perfiles. Puedes editarlas manualmente."
+
+func advertir_presupuesto(d:Documento):
+    limite = opt_num(d,0,"opt_mib")
+    mensaje_opt = "Usa F5 para comprobar el presupuesto. Se respetan los ajustes fijos."
+    si largo(medicion_vk)==10 y largo(detalle_vk)==25:
+        si limite>0 y detalle_vk[8]>limite*1048576:
+            mensaje_opt = "Última vista F5   /   Pico de "+opt_mb(detalle_vk[8])+" superior al presupuesto de "+texto(limite)+" MiB."
+        sino si medicion_vk[0]*efectivo_opt(0)>1000000:
+            mensaje_opt = "La muestra anterior supera el objetivo de cuadro. Repite F5 tras aplicar."
+
+
+# Solo orientar, sin redimensionar los archivos. Guardar la huella máxima de las 48 vistas.
+global huella_opt: lista[entero] = []
+global fuente_huella = ""
+
+func tomar_huella(d:Documento,paso:entero):
+    si paso==4:
+        huella_opt = []
+        fuente_huella = ""
+        para i en rango(largo(d.nodos)):
+            agregar(huella_opt,0)
+    si largo(huella_opt)!=largo(d.nodos):
+        devolver
+    si plano:
+        escala = decimal(visor_h)/(2.0*maximo(0.001,distancia))
+        para ix en rango(largo(posiciones_sprite)):
+            m = posiciones_sprite[ix]
+            si largo(m)!=7:
+                continuar
+            p = campo(d.j,d.nodos[ix],"props")
+            w = abs(numero_en(d.j,p,"ancho",36))
+            h = abs(numero_en(d.j,p,"alto",36))
+            huella_px = maximo(abs(m[0])*w+abs(m[2])*h,abs(m[1])*w+abs(m[3])*h)*escala
+            si abs(m[4]-centro_x)*escala*2.0<decimal(visor_w)+huella_px y abs(m[5]-centro_y)*escala*2.0<decimal(visor_h)+huella_px:
+                huella_opt[ix] = maximo(huella_opt[ix],entero(huella_px)+1)
+    sino:
+        para obj en recortes_gl:
+            si envio_nodo_gl[obj.nodo]>0:
+                z = distancia
+                si no ortografica:
+                    z = maximo(0.01,obj.profundidad-obj.radio_original)
+                px = minimo(100000.0,obj.radio_original*decimal(visor_h)/(0.509525*z))
+                huella_opt[obj.nodo] = maximo(huella_opt[obj.nodo],entero(px)+1)
+    si paso==51:
+        fuente_huella = texto_de_bytes(d.j.b,0,largo(d.j.b))
+
+func lado_imagen_opt(r:texto) -> entero:
+    si no relativa_valida(r) o no existe_archivo(base_modelos+r) o no iniciar_imagenes():
+        devolver 0
+    nombre = ancho(reemplazar(base_modelos+r,"/","\\"))
+    ctx = bufer(16)
+    resultado = 0
+    si GdipCreateBitmapFromFile(nombre.dir,ctx.dir)==0:
+        im = leer_i64(ctx,0)
+        GdipGetImageWidth(im,direccion(ctx,8))
+        GdipGetImageHeight(im,direccion(ctx,12))
+        GdipDisposeImage(im)
+        resultado = maximo(leer_i32(ctx,8),leer_i32(ctx,12))
+    soltar_bufer(ctx)
+    soltar_bufer(nombre)
+    devolver resultado
+
+func asesor_imagen_opt(d:Documento):
+    si largo(huella_opt)!=largo(d.nodos) o fuente_huella=="" o fuente_huella!=texto_de_bytes(d.j.b,0,largo(d.j.b)):
+        devolver
+    maximos: diccionario[texto,entero] = {}
+    propietarios: diccionario[texto,entero] = {}
+    imagenes: lista[texto] = []
+    para i en rango(largo(grupos_opt)):
+        para ix en grupos_opt[i].nodos:
+            si huella_opt[ix]<=0:
+                continuar
+            p = campo(d.j,d.nodos[ix],"props")
+            r = texto_en(d.j,campo(d.j,p,"pbr"),"albedo","")
+            si plano:
+                r = texto_en(d.j,p,"imagen","")
+            si r=="":
+                continuar
+            si no tiene(maximos,r):
+                agregar(imagenes,r)
+                maximos[r] = 0
+            si huella_opt[ix]>maximos[r]:
+                maximos[r] = huella_opt[ix]
+                propietarios[r] = i
+    para r en imagenes:
+        tam_origen = lado_imagen_opt(r)
+        si plano:
+            f = indice_2d(r)
+            si f>=0:
+                tam_origen = tam_origen//minimo(columnas_2d[f],filas_2d[f])
+        si tam_origen>=256 y tam_origen>maximos[r]*4:
+            sugerir_opt("Revisa la resolución de "+subtexto(r,largo(padre_ruta(r)),largo(r)),texto(tam_origen)+" px de origen frente a "+texto(maximos[r])+" px estimados en la última toma. Prueba también un primer plano.",propietarios[r])
+            devolver

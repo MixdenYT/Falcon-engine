@@ -1,0 +1,148 @@
+importar glb
+importar documento
+importar json
+importar nativo.bufer
+
+externa "opengl32.dll" func glDeleteLists(i:u32,n:i32)
+externa "opengl32.dll" func glNewList(i:u32,m:u32)
+externa "opengl32.dll" func glEndList()
+externa "opengl32.dll" func glBegin(k:u32)
+externa "opengl32.dll" func glEnd()
+externa "opengl32.dll" func glVertex3d(x:decimal,yy:decimal,z:decimal)
+externa "opengl32.dll" func glColor3d(r:decimal,g:decimal,b:decimal)
+
+global base_modelos = ""
+global rutas_glb: lista[texto] = []
+global listas_glb: lista[entero] = []
+global fallidos = 0
+global caras_glb = 0
+global tris_modelo: lista[entero] = []
+global ids_modelo: diccionario[texto,entero] = {}
+global limites_glb: lista[lista[decimal]] = []
+global iconos_glb: lista[Bufer] = []
+
+func raiz_proyecto(r:texto) -> texto:
+    dir = padre_ruta(r)
+    mientras largo(dir) > 3:
+        si existe_archivo(dir+"proyecto.falcon"):
+            devolver dir
+        dir = padre_ruta(subtexto(dir,0,largo(dir)-1))
+    devolver padre_ruta(r)
+
+func reiniciar_glb(r:texto):
+    si largo(rutas_glb) > 0:
+        glDeleteLists(10,2*largo(rutas_glb))
+    rutas_glb = []
+    listas_glb = []
+    para icono_glb en iconos_glb:
+        soltar_bufer(icono_glb)
+    iconos_glb = []
+    limites_glb = []
+    base_modelos = raiz_proyecto(r)
+    fallidos = 0
+    caras_glb = 0
+    tris_modelo = []
+    ids_modelo = {}
+
+func lista_modelo(r:texto) -> entero:
+    si tiene(ids_modelo,r):
+        devolver listas_glb[ids_modelo[r]]
+    devolver -1
+
+func preparar_glb(d:Documento):
+    para n en d.nodos:
+        props_glb = campo(d.j,n,"props")
+        ruta_glb = texto_en(d.j,props_glb,"malla","")
+        si termina_con(minusculas(ruta_glb),".glb"):
+            preparar_recurso(ruta_glb)
+            lejano = texto_en(d.j,props_glb,"lod_modelo","")
+            si lejano != "":
+                preparar_recurso(lejano)
+
+func preparar_recurso(ruta_glb:texto):
+        si no termina_con(minusculas(ruta_glb),".glb") o lista_modelo(ruta_glb) >= 0:
+            devolver
+        indice = 10+2*largo(rutas_glb)
+        ids_modelo[ruta_glb] = largo(rutas_glb)
+        agregar(rutas_glb,ruta_glb)
+        agregar(tris_modelo,0)
+        agregar(limites_glb,[0.0,0.0,0.0,1.0,1.0,1.0])
+        si base_modelos == "" o no relativa_valida(ruta_glb):
+            agregar(listas_glb,0)
+            fallidos += 1
+            devolver
+        md = leer_glb(base_modelos+ruta_glb)
+        si md.error != "":
+            agregar(listas_glb,0)
+            fallidos += 1
+            devolver
+        agregar(listas_glb,indice)
+        compilar_malla_gl(md,largo(listas_glb)-1)
+
+func compilar_malla_gl(md:Modelo,pos:entero):
+        indice = 10+2*pos
+        caras_glb -= tris_modelo[pos]
+        tris_modelo[pos] = 0
+        limites_glb[pos] = md.caja
+        # Una lista con color por cara y otra para selección por píxel y contorno.
+        para modo en rango(2):
+            glNewList(indice+modo,4864)
+            glBegin(4)
+            para parte en md.partes:
+                v = parte.triangulos
+                c = parte.color
+                e = parte.emision
+                si modo == 0:
+                    caras_glb += largo(v)//9
+                    tris_modelo[pos] += largo(v)//9
+                para j en rango(largo(v)//9):
+                    i = j*9
+                    si modo == 0:
+                        ax = v[i+3]-v[i]
+                        ay = v[i+4]-v[i+1]
+                        az = v[i+5]-v[i+2]
+                        bx = v[i+6]-v[i]
+                        by = v[i+7]-v[i+1]
+                        bz = v[i+8]-v[i+2]
+                        nx = ay*bz-az*by
+                        ny = az*bx-ax*bz
+                        nz = ax*by-ay*bx
+                        luz = 0.54+0.46*maximo(0.0,(0.32*nx+0.84*ny+0.43*nz)/maximo(0.00000001,raiz(nx*nx+ny*ny+nz*nz)))
+                        glColor3d(raiz(c[0])*luz+e[0],raiz(c[1])*luz+e[1],raiz(c[2])*luz+e[2])
+                    para jv en rango(3):
+                        iv = i+jv*3
+                        si modo == 0 y largo(parte.normales)==largo(v):
+                            nx = parte.normales[iv]
+                            ny = parte.normales[iv+1]
+                            nz = parte.normales[iv+2]
+                            brillo = 0.53+0.47*maximo(0.0,(0.32*nx+0.84*ny+0.43*nz)/maximo(0.00000001,raiz(nx*nx+ny*ny+nz*nz)))
+                            glColor3d(raiz(c[0])*brillo+e[0],raiz(c[1])*brillo+e[1],raiz(c[2])*brillo+e[2])
+                        glVertex3d(v[iv],v[iv+1],v[iv+2])
+            glEnd()
+            glEndList()
+
+func contar_modelo(f:texto) -> entero:
+    modelo = leer_glb(f)
+    si modelo.error!="":
+        devolver 0
+    caras = 0
+    para parte en modelo.partes:
+        caras += largo(parte.triangulos)//9
+    devolver caras
+
+func actualizar_malla_gl(rel:texto) -> booleano:
+    si no tiene(ids_modelo,rel):
+        devolver falso
+    i = ids_modelo[rel]
+    md = leer_glb(base_modelos+rel)
+    si md.error!="":
+        devolver falso
+    si listas_glb[i]==0:
+        fallidos -= 1
+        listas_glb[i] = 10+2*i
+    compilar_malla_gl(md,i)
+    # Las miniaturas son pequeñas y se regeneran en el siguiente repintado.
+    para b en iconos_glb:
+        soltar_bufer(b)
+    iconos_glb = []
+    devolver verdadero

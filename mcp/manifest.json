@@ -1,0 +1,55 @@
+{
+  "manifest_version": "0.3",
+  "name": "falcon-engine",
+  "display_name": "Falcon Engine",
+  "version": "1.1.0",
+  "description": "Controla la escena activa de Falcon Engine 1.8 desde Claude Desktop. Permite consultar, seleccionar, encuadrar, editar, deshacer y guardar.",
+  "author": {
+    "name": "Falcon Engine"
+  },
+  "server": {
+    "type": "binary",
+    "entry_point": "server/FalconMCP.exe",
+    "mcp_config": {
+      "command": "${__dirname}/server/FalconMCP.exe",
+      "args": [
+        "--proyecto=${user_config.proyecto}",
+        "--editar=${user_config.editar}",
+        "--scripts=${user_config.scripts}",
+        "--vivo=${user_config.vivo}"
+      ]
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "win32"
+    ]
+  },
+  "tools_generated": true,
+  "user_config": {
+    "proyecto": {
+      "type": "directory",
+      "title": "Proyecto de Falcon",
+      "description": "Selecciona la carpeta que contiene proyecto.falcon. Usa una copia para las primeras pruebas.",
+      "required": true
+    },
+    "editar": {
+      "type": "boolean",
+      "title": "Permitir edición de escenas",
+      "description": "Permite controlar el visor, editar, deshacer y guardar escenas cuando Falcon también lo autorice.",
+      "default": false
+    },
+    "scripts": {
+      "type": "boolean",
+      "title": "Permitir escritura de scripts Rau",
+      "description": "Requiere edición de escenas. Permite guardar y vincular archivos .rau sin ejecutarlos.",
+      "default": false
+    },
+    "vivo": {
+      "type": "boolean",
+      "title": "Conectar con el editor abierto",
+      "description": "Requiere Proyecto → Conexión MCP. Desactiva solo si vas a trabajar en archivos con Falcon cerrado.",
+      "default": true
+    }
+  }
+}

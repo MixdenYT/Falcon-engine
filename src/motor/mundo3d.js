@@ -1,5 +1,5 @@
 // Parte 3D del mundo en ejecución: three.js, física sencilla con cajas y personajes.
-import { Escena3D, THREE, aplicarTransformacion, aplicarReflejos, materialPropio } from './escena3d.js';
+import { Escena3D, THREE, aplicarTransformacion, aplicarReflejos, materialPropio, aplicarHumedad } from './escena3d.js';
 import { RECORTABLES, restarCajas, solapan } from './huecos.js';
 import { Lumbre } from './lumbre.js';
 import { EnlaceRTX } from './rtx.js';
@@ -645,9 +645,13 @@ export class Mundo3D {
         const l = o.userData.luz, p = n.props;
         l.intensity = p.tipo_luz === 'puntual' ? p.intensidad * 2 : p.tipo_luz === 'foco' ? p.intensidad * 3 : p.intensidad;
         if (n._colorPrev !== p.color) { l.color.set(p.color); n._colorPrev = p.color; }
-      } else if (n.tipo === 'Malla3D' && n._colorPrev !== n.props.color) {
+      } else if (n.tipo === 'Malla3D' && (n._colorPrev !== n.props.color || n._humedadPrev !== n.props.humedad)) {
         const malla = o.userData.malla;
-        if (n._colorPrev !== undefined && malla && malla.isMesh && !malla.userData.hueco && !n.props.material) materialPropio(malla).color.set(n.props.color);
+        if (n._colorPrev !== undefined && malla && malla.isMesh && !malla.userData.hueco && !n.props.material) {
+          if (malla.userData.forma) aplicarHumedad(materialPropio(malla), n.props);
+          else materialPropio(malla).color.set(n.props.color);
+        }
+        n._humedadPrev = n.props.humedad;
         n._colorPrev = n.props.color;
       }
       // Los scripts pueden hacer que un objeto proyecte sombra o no, y que emita luz.

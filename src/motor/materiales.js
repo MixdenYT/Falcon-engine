@@ -120,6 +120,10 @@ export function construirMaterial(THREE, mat, cargarTextura) {
   if (Clase === THREE.MeshStandardMaterial) {
     m.metalness = v.metalico?.t === 'num' ? v.metalico.v : 0;
     m.roughness = v.rugosidad?.t === 'num' ? v.rugosidad.v : 0.8;
+    if (v.metalico?.t === 'tex') {
+      m.metalnessMap = cargarTextura(v.metalico.archivo, {});
+      m.metalness = 1;
+    }
     if (v.rugosidad?.t === 'tex') m.roughnessMap = cargarTextura(v.rugosidad.archivo, {});
     if (v.brillo?.t === 'num') m.roughness = Math.max(0, m.roughness - v.brillo.v * 0.3);
     if (v.oclusion?.t === 'tex') m.aoMap = cargarTextura(v.oclusion.archivo, {});

@@ -1,0 +1,149 @@
+# Falcon 1.8. Las llamadas de un fotograma son síncronas. La tabla se
+# reutiliza entre escenas, se vacía antes de recibir las mallas visibles.
+importar humedad
+
+clase Graficos3D extiende Nucleo:
+    tabla: lista[entero] = []
+    formas: lista[entero] = []
+    materiales: lista[entero] = []
+    sombras: lista[entero] = []
+    sx: lista[entero] = []
+    sy: lista[entero] = []
+    sz: lista[entero] = []
+    cantidades: lista[entero] = []
+    grupos = 0
+    capacidad = 0
+    saldo = 0.0
+    media = 0.0
+
+    func admite_lotes(n: decimal, habilitado: booleano) -> booleano:
+        devolver habilitado y n >= 8.0
+
+    func empezar(n: decimal):
+        grupos = 0
+        capacidad = 2 * entero(n) + 1
+        mientras largo(tabla) < capacidad:
+            agregar(tabla, 0)
+        para i en rango(capacidad):
+            tabla[i] = 0
+
+    func compatible(dinamica: booleano, comun: booleano, transparente: booleano, textura: booleano, espejo: booleano, corte: booleano, hijos: decimal, orden: decimal, capa: decimal, especial: booleano, determinante: decimal) -> booleano:
+        devolver comun y no dinamica y no transparente y no textura y no espejo y no corte y hijos == 0.0 y orden == 0.0 y capa == 1.0 y no especial y determinante > 0.0
+
+    # Sondeo lineal con comprobación completa de la clave. Los sectores
+    # negativos se redondean hacia abajo igual que los positivos.
+    func agrupar(forma: decimal, material: decimal, proyecta: booleano, recibe: booleano, x: decimal, y_: decimal, z: decimal) -> decimal:
+        si grupos * 2 >= capacidad:
+            devolver -1.0
+        a = piso(x / 24.0)
+        b = piso(y_ / 24.0)
+        c = piso(z / 24.0)
+        f = entero(forma)
+        m = entero(material)
+        s = 0
+        si proyecta:
+            s += 1
+        si recibe:
+            s += 2
+        k = (a * 73856093 + b * 19349663 + c * 83492791 + m * 31 + f * 7 + s) % capacidad
+        si k < 0:
+            k += capacidad
+        mientras tabla[k] != 0:
+            j = tabla[k] - 1
+            si materiales[j] == m y formas[j] == f y sombras[j] == s y sx[j] == a y sy[j] == b y sz[j] == c:
+                cantidades[j] += 1
+                devolver decimal(j)
+            k = (k + 1) % capacidad
+        i = grupos
+        grupos += 1
+        tabla[k] = grupos
+        si i == largo(formas):
+            agregar(formas, f)
+            agregar(materiales, m)
+            agregar(sombras, s)
+            agregar(sx, a)
+            agregar(sy, b)
+            agregar(sz, c)
+            agregar(cantidades, 1)
+        sino:
+            formas[i] = f
+            materiales[i] = m
+            sombras[i] = s
+            sx[i] = a
+            sy[i] = b
+            sz[i] = c
+            cantidades[i] = 1
+        devolver decimal(i)
+
+    func dibujar_lote(indice: decimal) -> booleano:
+        i = entero(indice)
+        devolver i >= 0 y i < grupos y cantidades[i] >= 8
+
+    func intensidad(v: decimal) -> decimal:
+        devolver maximo(0.0, minimo(1.0, v))
+
+    func tinte(humedad: decimal, metal: decimal) -> decimal:
+        devolver tinte_humedo(humedad, metal)
+
+    func rugosidad(base: decimal, humedad: decimal) -> decimal:
+        devolver rugosidad_humeda(base, humedad)
+
+    func fuerza_solar(potencia: decimal) -> decimal:
+        devolver minimo(4.0, maximo(0.0, potencia)) * 0.32
+
+    func usar_atmosfera(perspectiva: booleano, sol: booleano, reflejo: decimal, contacto: decimal, volumen: decimal) -> booleano:
+        devolver perspectiva y (reflejo > 0.0 o (sol y (contacto > 0.0 o volumen > 0.0)))
+
+    func peso_sombra(potencia: decimal, alcance: decimal, activa: booleano) -> decimal:
+        peso = potencia * alcance
+        si activa:
+            devolver peso * 1.4
+        devolver peso
+
+    func nivel(fps: decimal, actual: decimal, limite: decimal) -> decimal:
+        si fps < 42.0 y actual > 0.0:
+            devolver actual - 1.0
+        si fps > 58.0 y actual < limite:
+            devolver actual + 1.0
+        devolver actual
+
+    func preparar_sondas(pedido: booleano, gi: booleano, rejillas: decimal, disponible: booleano) -> booleano:
+        devolver pedido y gi y rejillas > 0.0 y disponible
+
+    func regular(dt: decimal, promedio: decimal, factor: decimal, desde_captura: decimal) -> decimal:
+        media = promedio
+        si dt <= 0.0 o dt > 0.25:
+            devolver factor
+        si promedio > 0.0:
+            media += (dt - promedio) * 0.05
+        sino:
+            media = dt
+        si dt > maximo(media * 2.5, media + 0.008) y desde_captura <= 3.0:
+            devolver maximo(0.2, factor * 0.7)
+        devolver minimo(1.0, factor + dt * 0.1)
+
+    func promedio_dt() -> decimal:
+        devolver media
+
+    func cupo(primera: booleano, ms: decimal, factor: decimal, parte: decimal, coste: decimal, presupuesto: decimal, anterior: decimal) -> decimal:
+        ritmo = ms * factor
+        limite = presupuesto
+        minimo_inicial = 0.0
+        si primera:
+            ritmo = 16.0
+            limite = 64.0
+            minimo_inicial = 1.0
+        ritmo = ritmo * parte / maximo(0.000001, coste)
+        tope = minimo(limite, maximo(1.0, -decimal(piso(-ritmo * 2.0))))
+        disponible = minimo(tope, anterior + ritmo)
+        n = maximo(minimo_inicial, decimal(piso(disponible)))
+        saldo = maximo(0.0, disponible - n)
+        devolver n
+
+    func resto() -> decimal:
+        devolver saldo
+
+    func reservar_inicial(n: decimal, pendientes: booleano, faltan: decimal) -> decimal:
+        si pendientes:
+            devolver minimo(-decimal(piso(-n / 2.0)), faltan)
+        devolver minimo(n, faltan)

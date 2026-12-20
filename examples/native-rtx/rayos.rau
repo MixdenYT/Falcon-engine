@@ -23,6 +23,7 @@ importar fsr_spv
 importar fsr3_spv
 importar entrada
 importar escena
+importar humedad
 importar fisica3d
 importar movimiento3d
 importar rigidos3d
@@ -57,6 +58,40 @@ externa "user32.dll" func SetWindowTextW(ventana: entero, titulo: entero) -> boo
 externa "user32.dll" func AdjustWindowRectEx(rect: entero, estilo: u32, menu: booleano, estilo_ext: u32) -> booleano
 externa "user32.dll" func GetAsyncKeyState(tecla: i32) -> i32
 externa "user32.dll" func GetForegroundWindow() -> entero
+externa "user32.dll" func GetPropW(vp:entero,clave:entero) -> entero
+externa "user32.dll" func SetPropW(vp:entero,clave:entero,dato:entero) -> booleano
+externa "user32.dll" func MoveWindow(vp:entero,x:i32,yy:i32,an:i32,al:i32,redibujar:booleano) -> booleano
+externa "kernel32.dll" func GetTickCount64() -> entero
+externa "kernel32.dll" func OpenFileMappingW(acceso:u32,heredar:booleano,nombre:entero) -> entero
+externa "kernel32.dll" func MapViewOfFile(f:entero,acceso:u32,hi:u32,lo:u32,n:entero) -> entero
+externa "kernel32.dll" func UnmapViewOfFile(p:entero) -> booleano
+
+func escena_panel(proy:texto,ruta_panel:texto,panel_id:entero,sesion:entero) -> Escena:
+    si panel_id == 0:
+        devolver cargar_escena(proy,ruta_panel)
+    nombre_panel = bufer(256)
+    poner_texto_ancho(nombre_panel,0,"Local\\Falcon-{panel_id}-{sesion}")
+    f_panel = OpenFileMappingW(4,falso,nombre_panel.dir)
+    soltar_bufer(nombre_panel)
+    si f_panel == 0:
+        fallar("Sesión del panel cerrada")
+    p_panel = MapViewOfFile(f_panel,4,0,0,4)
+    si p_panel == 0:
+        fallar("Cabecera no disponible")
+    n_panel = leer_i32(Bufer(p_panel,4),0)
+    UnmapViewOfFile(p_panel)
+    si n_panel <= 0 o n_panel > 67108864:
+        fallar("Tamaño de escena no válido")
+    p_panel = MapViewOfFile(f_panel,4,0,0,n_panel+4)
+    si p_panel == 0:
+        fallar("Datos de escena incompletos")
+    bloque_panel = Bufer(p_panel,n_panel+4)
+    datos_panel: lista[entero] = []
+    para pos_panel en rango(n_panel):
+        agregar(datos_panel,leer_u8(bloque_panel,pos_panel+4))
+    UnmapViewOfFile(p_panel)
+    CloseHandle(f_panel)
+    devolver escena_desde_texto(proy,texto_de_bytes(datos_panel,0,n_panel))
 externa "user32.dll" func GetCursorPos(punto: entero) -> booleano
 externa "user32.dll" func SetCursorPos(x: i32, y_: i32) -> booleano
 externa "user32.dll" func GetWindowRect(ventana: entero, rect: entero) -> booleano
@@ -65,6 +100,7 @@ externa "user32.dll" func GetSystemMetrics(que: i32) -> i32
 externa "xinput1_4.dll" func XInputGetState(indice: u32, estado: entero) -> u32
 externa "user32.dll" func SetProcessDPIAware() -> booleano
 externa "user32.dll" func ScreenToClient(ventana: entero, punto: entero) -> booleano
+externa "user32.dll" func IsWindowVisible(h:entero) -> booleano
 externa "user32.dll" func GetClientRect(ventana: entero, rect: entero) -> booleano
 externa "kernel32.dll" func GetStdHandle(cual: i32) -> entero
 externa "kernel32.dll" func ReadFile(archivo: entero, datos: entero, n: u32, leidos: entero, solapado: entero) -> booleano
@@ -90,6 +126,11 @@ externa "vulkan-1.dll" func vkAllocateCommandBuffers(dispositivo: entero, info: 
 externa "vulkan-1.dll" func vkBeginCommandBuffer(ordenes: entero, info: entero) -> i32
 externa "vulkan-1.dll" func vkEndCommandBuffer(ordenes: entero) -> i32
 externa "vulkan-1.dll" func vkQueueSubmit(cola: entero, n: u32, info: entero, valla: entero) -> i32
+externa "vulkan-1.dll" func vkCreateQueryPool(dev:entero,info:entero,asignador:entero,dst:entero) -> i32
+externa "vulkan-1.dll" func vkDestroyQueryPool(dev:entero,grupo:entero,asignador:entero)
+externa "vulkan-1.dll" func vkCmdResetQueryPool(orden:entero,grupo:entero,primero:u32,n:u32)
+externa "vulkan-1.dll" func vkCmdWriteTimestamp(orden:entero,etapa:u32,grupo:entero,indice:u32)
+externa "vulkan-1.dll" func vkGetQueryPoolResults(dev:entero,grupo:entero,primero:u32,n:u32,tam:entero,dst:entero,paso:entero,flags:u32) -> i32
 externa "vulkan-1.dll" func vkQueueWaitIdle(cola: entero) -> i32
 externa "vulkan-1.dll" func vkCreateShaderModule(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
 externa "vulkan-1.dll" func vkCreateDescriptorSetLayout(dispositivo: entero, info: entero, asignador: entero, salida: entero) -> i32
@@ -158,6 +199,29 @@ global recrear_cadena = falso
 global fallos = 0
 # Mientras vale, crear_bufer_vk reserva en la memoria de la gráfica sin verla desde el programa (construir_ea).
 global solo_grafica = falso
+# Memoria pedida por Falcon a Vulkan, sin estimar residencia ni sumar recursos externos.
+global bytes_buffers_vk = 0
+global bytes_ea_vk = 0
+global bytes_imagenes_vk = 0
+global pico_vk = 0
+global liberados_vk = 0
+global conservar_temporales = falso
+global permitir_refit = verdadero
+
+func memoria_propia_vk() -> entero:
+    devolver bytes_buffers_vk + bytes_ea_vk + bytes_imagenes_vk
+
+func contar_imagen_vk(tamano:entero):
+    bytes_imagenes_vk += tamano
+    pico_vk = maximo(pico_vk,memoria_propia_vk())
+
+externa "vulkan-1.dll" func vkDestroyBuffer(d: entero, b: entero, a: entero)
+externa "vulkan-1.dll" func vkFreeMemory(d: entero, m: entero, a: entero)
+externa "vulkan-1.dll" func vkCreateFence(d: entero, i: entero, a: entero, s: entero) -> i32
+externa "vulkan-1.dll" func vkResetFences(d: entero, n: u32, p: entero) -> i32
+externa "vulkan-1.dll" func vkWaitForFences(d: entero, n: u32, p: entero, todas: u32, t: entero) -> i32
+externa "vulkan-1.dll" func vkDestroyFence(d: entero, f: entero, a: entero)
+externa "vulkan-1.dll" func vkDestroySemaphore(d: entero, h: entero, a: entero)
 
 func ventana_proc(ventana: entero, mensaje: entero, w: entero, l: entero) -> entero:
     m = mensaje % 4294967296
@@ -302,6 +366,11 @@ func crear_bufer_vk(dispositivo: entero, fisico: entero, n: entero, uso: entero)
         poner_i32(reserva, 24, respaldo)
         reservada = vkAllocateMemory(dispositivo, direccion(reserva, 0), 0, direccion(s, 0))
     bien(reservada, "vkAllocateMemory")
+    si solo_grafica:
+        bytes_ea_vk += leer_i64(reserva,16)
+    sino:
+        bytes_buffers_vk += leer_i64(reserva,16)
+    pico_vk = maximo(pico_vk,memoria_propia_vk())
     memoria = leer_i64(s, 0)
     bien(vkBindBufferMemory(dispositivo, manejador, memoria, 0), "vkBindBufferMemory")
     datos = Bufer(0, 0)
@@ -358,12 +427,31 @@ estructura Ea:
     info: Bufer      # VkAccelerationStructureBuildGeometryInfoKHR, para rehacerla
     rangos: Bufer    # la lista de punteros a rangos está en 16
 
-func construir_ea(g: Gpu, geometria: Bufer, tipo: entero, primitivas: entero) -> Ea:
+# Las BLAS estáticas se construyen en serie. Solo se conserva la mayor reserva hasta acabar el lote.
+global auxiliar_blas = BuferVk(0,0,Bufer(0,0),0)
+global tam_auxiliar = 0
+global reserva_auxiliar = 0
+global usos_auxiliar = 0
+global altas_auxiliar = 0
+
+func liberar_auxiliar(g:Gpu):
+    si tam_auxiliar>0:
+        vkDestroyBuffer(g.dispositivo,auxiliar_blas.manejador,0)
+        vkFreeMemory(g.dispositivo,auxiliar_blas.memoria,0)
+        liberados_vk += reserva_auxiliar
+        bytes_ea_vk -= reserva_auxiliar
+        tam_auxiliar = 0
+        reserva_auxiliar = 0
+        auxiliar_blas = BuferVk(0,0,Bufer(0,0),0)
+
+func construir_ea(g: Gpu, geometria: Bufer, tipo: entero, primitivas: entero, estatica: booleano) -> Ea:
     # VkAccelerationStructureBuildGeometryInfoKHR: construir, prefiriendo trazar rápido.
     info = bufer(80)
     poner_i32(info, 0, 1000150000)
     poner_i32(info, 16, tipo)
     poner_i32(info, 20, 4)
+    si tipo==0 y permitir_refit:
+        poner_i32(info,20,5)
     poner_i32(info, 48, 1)
     poner_i64(info, 56, direccion(geometria, 0))
     cuantas = bufer(4)
@@ -374,7 +462,23 @@ func construir_ea(g: Gpu, geometria: Bufer, tipo: entero, primitivas: entero) ->
     vk_tamanos(funcion_vk(g, "vkGetAccelerationStructureBuildSizesKHR"), g.dispositivo, 1, direccion(info, 0), direccion(cuantas, 0), direccion(tam, 0))
     solo_grafica = verdadero
     almacen = crear_bufer_vk(g.dispositivo, g.fisico, leer_i64(tam, 16), USO_ALMACEN_EA + USO_DIRECCION)
-    borrador = crear_bufer_vk(g.dispositivo, g.fisico, leer_i64(tam, 32) + 256, USO_ALMACEN + USO_DIRECCION)
+    temporal_vk = leer_i64(tam,32)
+    si tipo==0 y permitir_refit:
+        temporal_vk = maximo(temporal_vk,leer_i64(tam,24))
+    borrador = BuferVk(0,0,Bufer(0,0),0)
+    si estatica y no conservar_temporales:
+        si temporal_vk+256>tam_auxiliar:
+            liberar_auxiliar(g)
+            antes_vk = bytes_ea_vk
+            auxiliar_blas = crear_bufer_vk(g.dispositivo,g.fisico,temporal_vk+256,USO_ALMACEN+USO_DIRECCION)
+            tam_auxiliar = temporal_vk+256
+            reserva_auxiliar = bytes_ea_vk-antes_vk
+            altas_auxiliar += 1
+        sino:
+            usos_auxiliar += 1
+        borrador = auxiliar_blas
+    sino:
+        borrador = crear_bufer_vk(g.dispositivo,g.fisico,temporal_vk+256,USO_ALMACEN+USO_DIRECCION)
     solo_grafica = falso
     # VkAccelerationStructureCreateInfoKHR
     crear = bufer(64)
@@ -395,6 +499,9 @@ func construir_ea(g: Gpu, geometria: Bufer, tipo: entero, primitivas: entero) ->
     empezar_ordenes(g)
     vk_construir_ea(funcion_vk(g, "vkCmdBuildAccelerationStructuresKHR"), g.ordenes, 1, direccion(info, 0), direccion(rango_ea, 16))
     ejecutar_ordenes(g)
+    # ejecutar_ordenes ya ha esperado la finalización de la BLAS estática.
+    si estatica y no conservar_temporales:
+        poner_i64(info,72,0)
     devolver Ea(ea, info, rango_ea)
 
 # De la matriz de una pieza (3 filas de 4): sus escalas y su giro como cuaternión [w, x, y, z].
@@ -626,6 +733,7 @@ func imagen_de(dispositivo: entero, fisico: entero, ancho: entero, alto: entero,
     poner_i64(reserva, 16, leer_i64(req, 0))
     poner_i32(reserva, 24, tipo_de_memoria(fisico, leer_i32(req, 16), falso))
     bien(vkAllocateMemory(dispositivo, direccion(reserva, 0), 0, direccion(s, 0)), "vkAllocateMemory (imagen)")
+    contar_imagen_vk(leer_i64(reserva,16))
     bien(vkBindImageMemory(dispositivo, im, leer_i64(s, 0), 0), "vkBindImageMemory")
     cv = bufer(80)
     poner_i32(cv, 0, 15)
@@ -695,6 +803,7 @@ func imagen_mips_de(dispositivo: entero, fisico: entero, ancho: entero, alto: en
     poner_i64(reserva, 16, leer_i64(req, 0))
     poner_i32(reserva, 24, tipo_de_memoria(fisico, leer_i32(req, 16), falso))
     bien(vkAllocateMemory(dispositivo, direccion(reserva, 0), 0, direccion(s, 0)), "vkAllocateMemory (FSR 3)")
+    contar_imagen_vk(leer_i64(reserva,16))
     bien(vkBindImageMemory(dispositivo, im, leer_i64(s, 0), 0), "vkBindImageMemory (FSR 3)")
     r = [im]
     para nivel en rango(mips + 1):
@@ -989,6 +1098,106 @@ func halton_rau(i: entero, b: entero) -> decimal:
         k = k // b
     devolver r
 
+# El controlador consume únicamente tiempo de GPU válido. Se amortiguan picos aislados.
+func regular_escala(contadores:lista[entero],us:entero,fps:entero):
+    si us<=0:
+        devolver
+    contadores[0] = maximo(0,contadores[0]-1)
+    contadores[1] = maximo(0,contadores[1]-1)
+    si us*fps>1050000:
+        contadores[0] += 2
+        contadores[1] = 0
+    sino si us*fps<670000:
+        contadores[1] += 2
+        contadores[0] = 0
+    si contadores[0]>=16 o contadores[1]>=100:
+        si contadores[0]>=16:
+            contadores[2] = minimo(2,contadores[2]+1)
+        sino:
+            contadores[2] = maximo(0,contadores[2]-1)
+        contadores[0] = 0
+        contadores[1] = 0
+
+externa "kernel32.dll" func RtlMoveMemory(dst:entero,src:entero,bytes:entero)
+
+# Albedo y emisión siguen la conversión de color del trazador. Los datos ORM son lineales.
+func separar_orm(origen:Imagen,canal:entero) -> Imagen:
+    n = origen.ancho*origen.alto
+    salida = Imagen(origen.ancho,origen.alto,bufer(maximo(4,n*4)))
+    para i en rango(n):
+        pos = 4*i
+        v = leer_u8(origen.pixeles,pos+canal)
+        poner_i32(salida.pixeles,pos,v*65793-16777216)
+    devolver salida
+
+func invertir_normal_y(im:Imagen):
+    para i en rango(im.ancho*im.alto):
+        poner_u8(im.pixeles,4*i+1,255-leer_u8(im.pixeles,4*i+1))
+
+func uniforme_pbr(im:Imagen,solo_rojo:booleano) -> booleano:
+    n = im.ancho*im.alto
+    si n<=1:
+        devolver falso
+    si solo_rojo:
+        r = leer_u8(im.pixeles,0)
+        para i en rango(1,n):
+            si leer_u8(im.pixeles,4*i)!=r:
+                devolver falso
+    sino:
+        rgba = leer_i32(im.pixeles,0)
+        para i en rango(1,n):
+            si leer_i32(im.pixeles,4*i)!=rgba:
+                devolver falso
+    devolver verdadero
+
+func probar_politicas():
+    carta = Imagen(2,1,bufer(8))
+    para i en rango(2):
+        poner_u8(carta.pixeles,4*i,128)
+        poner_u8(carta.pixeles,4*i+1,125+i)
+        poner_u8(carta.pixeles,4*i+2,74)
+        poner_u8(carta.pixeles,4*i+3,255)
+    para canal en rango(3):
+        datos_c = separar_orm(carta,canal)
+        para i en rango(2):
+            si leer_u8(datos_c.pixeles,4*i)!=leer_u8(carta.pixeles,4*i+canal):
+                salir(26)
+        soltar_bufer(datos_c.pixeles)
+    si uniforme_pbr(carta,falso) o no uniforme_pbr(carta,verdadero):
+        salir(27)
+    invertir_normal_y(carta)
+    si leer_u8(carta.pixeles,1)!=130 o leer_u8(carta.pixeles,0)!=128:
+        salir(28)
+    soltar_bufer(carta.pixeles)
+    imprimir("FALCON-ORM-OK")
+    control = [0,0,0]
+    para ix en rango(600):
+        regular_escala(control,15000,60)
+        regular_escala(control,0,60)
+    si control[2]!=0:
+        salir(21)
+    para ix en rango(32):
+        regular_escala(control,26000,60)
+    si control[2]!=2:
+        salir(22)
+    para ix en rango(220):
+        regular_escala(control,5000,60)
+    si control[2]!=0:
+        salir(23)
+    zonas = [[0.0,0.0,0.0,8.0,8.0,8.0,1.0,60.0,1.0],[3.0,0.0,0.0,2.0,2.0,2.0,3.0,30.0,1.5]]
+    si zona_activa(zonas,[2.0,0.0,0.0])!=1 o zona_activa(zonas,[0.0,0.0,0.0])!=0 o zona_activa(zonas,[10.0,0.0,0.0])!=-1:
+        salir(24)
+    prueba = Escena()
+    prueba.cupo_luz = 4
+    para ix en rango(40):
+        prueba.marcar_luz = ix==39
+        luz_nueva(prueba,Luz([decimal(ix),0.0,0.0],[1.0,1.0,1.0],5.0,0.1),texto(ix),decimal(ix),falso,verdadero)
+    priorizar_luces(prueba)
+    si prueba.luz_id[0]!="39" o prueba.luz_factor[0]!=39.0 o prueba.luces[0].pos[0]!=39.0:
+        salir(25)
+    imprimir("FALCON-POLITICAS-OK",control[2],prueba.luz_id[0])
+    salir(0)
+
 func escala_fsr(calidad: texto) -> decimal:
     si calidad == "nativa":
         devolver 1.0
@@ -1096,14 +1305,49 @@ pantalla_completa = falso
 enlace = falso
 archivo_fotogramas = ""
 exigir_gpu = falso
+tope_cuadros = 0
+cuadros_prueba = 0
+prueba_corte = falso
+sin_marcas = falso
+prueba_pausa = falso
+prueba_movimiento = falso
+cortes_vk = 0
+refits_vk = 0
+pico_cpu_vk = 0
+cuadro_pico_vk = 0
+reconstruir_vk = falso
+panel_editor = 0
+sesion_editor = 0
 para a en argumentos_del_programa():
     partes = dividir(a, "=")
     si partes[0] == "--segundos" y largo(partes) > 1:
         segundos = decimal(partes[1])
     sino si partes[0] == "--captura" y largo(partes) > 1:
         captura = partes[1]
+    sino si partes[0] == "--panel" y largo(partes) == 2:
+        panel_editor = entero(partes[1])
+    sino si partes[0] == "--sesion" y largo(partes) == 2:
+        sesion_editor = entero(partes[1])
     sino si a == "--gpu-fisica":
         exigir_gpu = verdadero
+    sino si a == "--conservar-temporales":
+        conservar_temporales = verdadero
+    sino si a == "--reconstruir":
+        permitir_refit = falso
+    sino si partes[0]=="--cuadros" y largo(partes)==2:
+        cuadros_prueba = maximo(1,entero(partes[1]))
+    sino si a == "--prueba-politicas":
+        probar_politicas()
+    sino si a == "--prueba-corte":
+        prueba_corte = verdadero
+    sino si a == "--prueba-movimiento":
+        prueba_movimiento = verdadero
+    sino si a == "--sin-marcas":
+        sin_marcas = verdadero
+    sino si a == "--prueba-pausa":
+        prueba_pausa = verdadero
+    sino si partes[0]=="--limitar" y largo(partes)==2:
+        tope_cuadros = maximo(1,minimo(360,entero(partes[1])))
     sino si a == "--sin-vsync":
         con_vsync = falso
     sino si a == "--coche":
@@ -1161,7 +1405,9 @@ si proyecto == "" y existe_archivo(carpeta_del_programa() + "\\juego\\proyecto.f
 si proyecto == "":
     imprimir("Uso: falcon-rayos.exe <carpeta del proyecto> [escena.fscn] [--segundos=N] [--captura=archivo.bmp] [--sin-vsync] [--gpu-fisica]")
     salir(2)
-e = cargar_escena(proyecto, archivo_escena)
+# El enlace trae su propia lista de instancias y no conmuta niveles de detalle.
+admitir_lod = no enlace
+e = escena_panel(proyecto,archivo_escena,panel_editor,sesion_editor)
 # La ventana lleva el nombre del juego.
 titulo = "Falcon nativo RTX"
 si existe_archivo(proyecto + "/proyecto.falcon"):
@@ -1200,6 +1446,20 @@ si tamano_opcion != "":
     si largo(medidas) == 2:
         ANCHO = entero(medidas[0])
         ALTO = entero(medidas[1])
+claves_editor = bufer(5952)
+panel_w = 0
+panel_h = 0
+si panel_editor != 0:
+    para indice_editor en rango(93):
+        poner_texto_ancho(claves_editor,indice_editor*64,"FalconVista{indice_editor}")
+    si sesion_editor <= 0 o GetPropW(panel_editor,claves_editor.dir) != sesion_editor:
+        fallar("Panel de edición no disponible")
+    GetClientRect(panel_editor,direccion(claves_editor,512))
+    panel_w = leer_i32(claves_editor,520)
+    panel_h = leer_i32(claves_editor,524)
+    ANCHO = panel_w
+    ALTO = panel_h
+    pantalla_completa = falso
 ANCHO = minimo(maximo(ANCHO, 320), 7680)
 ALTO = minimo(maximo(ALTO, 180), 4320)
 escala_ui = decimal(ALTO) / decimal(maximo(alto_diseno, 1))
@@ -1270,6 +1530,23 @@ si existe_archivo(proyecto + "/proyecto.falcon"):
         logica.nivel_dlss = texto_en(datos_pj, graficos_pj, "dlss", "desactivado")
         logica.nivel_fsr = texto_en(datos_pj, graficos_pj, "fsr", "desactivado")
         aplicar_niveles_graficos()
+# Prioridad de valores iniciales: proyecto, escena, línea de órdenes. Los scripts conservan el control en juego.
+si e.perfil_rayos > 0:
+    niveles_escena = ["","desactivado","bajo","medio","alto"]
+    logica.nivel_rtx = niveles_escena[e.perfil_rayos]
+si e.perfil_escala > 0:
+    modos_escena = ["","apagado","fsr","fsr","fsr","dlss","dlss","dlss","fsr"]
+    calidades_escena = ["","nativa","calidad","equilibrado","rendimiento","calidad","equilibrado","rendimiento","calidad"]
+    logica.escalado = modos_escena[e.perfil_escala]
+    logica.calidad = calidades_escena[e.perfil_escala]
+    logica.nivel_fsr = "desactivado"
+    logica.nivel_dlss = "desactivado"
+    si logica.escalado == "fsr":
+        niveles_escala = ["","","alto","medio","bajo","","","","alto"]
+        logica.nivel_fsr = niveles_escala[e.perfil_escala]
+    si logica.escalado == "dlss":
+        niveles_dlss = ["","","","","","alto","medio","bajo"]
+        logica.nivel_dlss = niveles_dlss[e.perfil_escala]
 si fsr_opcion == "no":
     logica.escalado = "apagado"
 sino si fsr_opcion != "":
@@ -1335,8 +1612,15 @@ si pantalla_completa y no enlace:
     estilo = 2415919104
     ventana_x = 0
     ventana_y = 0
+si panel_editor != 0:
+    # WS_CHILD | WS_VISIBLE | WS_DISABLED. La entrada pertenece al lienzo de Rau.
+    estilo = 1476395008
+    ventana_x = 0
+    ventana_y = 0
 AdjustWindowRectEx(direccion(w, 600), estilo, falso, 0)
-ventana = CreateWindowExW(0, direccion(w, 96), direccion(w, 160), estilo, ventana_x, ventana_y, leer_i32(w, 608) - leer_i32(w, 600), leer_i32(w, 612) - leer_i32(w, 604), 0, 0, modulo, 0)
+ventana = CreateWindowExW(0, direccion(w, 96), direccion(w, 160), estilo, ventana_x, ventana_y, leer_i32(w, 608) - leer_i32(w, 600), leer_i32(w, 612) - leer_i32(w, 604), panel_editor, 0, modulo, 0)
+si ventana == 0:
+    fallar("No se pudo crear la superficie de presentación")
 
 # DLSS (NVIDIA, dlss.rau): si el proyecto lo tiene instalado (complementos/dlss/nvngx_dlss.dll, Ajustes del proyecto ›
 # Complementos) y el controlador trae NGX. Sus extensiones de Vulkan se encienden al crear la instancia y el dispositivo.
@@ -1508,6 +1792,46 @@ poner_i32(pide_ordenes, 28, 1)
 bien(vkAllocateCommandBuffers(dispositivo, direccion(pide_ordenes, 0), direccion(s, 0)), "vkAllocateCommandBuffers")
 g = Gpu(fisico, dispositivo, cola, leer_i64(s, 0))
 
+# Windows x64, VkPhysicalDeviceProperties.limits.timestampPeriod (ns) y timestampValidBits.
+# Solo en la ruta de presentación. La lectura aprovecha la finalización que ya hace esa ruta.
+periodo_gpu = leer_f32(props,720)
+grupo_gpu = 0
+datos_gpu = bufer(80)
+previo_movil = falso
+previa_distancia = falso
+valores_medidos: lista[entero] = []
+desglose_vk: lista[entero] = []
+tramos_vk = [0,0,0,0,0]
+suma_tramos = [0,0,0,0,0]
+orden_marcas = [0,24,32,8,40,16]
+si no sin_marcas y no enlace y (panel_editor != 0 o e.perfil_escala == 8 o segundos > 0.0 o cuadros_prueba>0) y leer_i32(familias,24*familia+8) == 64 y periodo_gpu > 0.0 y periodo_gpu < 1000000.0:
+    poner_i32(datos_gpu,0,11)
+    poner_i32(datos_gpu,20,2)
+    poner_i32(datos_gpu,24,12)
+    si vkCreateQueryPool(dispositivo,datos_gpu.dir,0,direccion(datos_gpu,32)) == 0:
+        grupo_gpu = leer_i64(datos_gpu,32)
+us_gpu = 0
+us_base = 0
+us_espera = 0
+vistos_gpu = 0
+suma_gpu = 0
+ventana_gpu = [0,0,0,0,0]
+tlas_cambios = 0
+regulador_gpu = [0,0,0]
+nivel_dinamico = 0
+fps_zona = decimal(e.perfil_fps)
+expo_zona = 1.0
+zona_previa = -1
+cambios_zona = 0
+matrices_modificadas = 0
+poses_calculadas = 0
+poses_visuales: diccionario[entero,entero] = {}
+para ix_pose en rango(largo(e.partes_animadas)):
+    poses_visuales[e.partes_animadas[ix_pose].pieza] = ix_pose
+cambios_mascara = 0
+us_tlas_movimiento = 0
+us_tlas_visibilidad = 0
+calidades_auto = ["calidad","equilibrado","rendimiento"]
 # Los triángulos de todas las formas, seguidos, en un búfer que la GPU lee al construir y el shader al sombrear.
 n_formas = 6 + largo(e.alturas) + largo(e.modelo_tris)
 mallas: lista[lista[decimal]] = []
@@ -1546,9 +1870,12 @@ para f en rango(n_formas):
     poner_i32(geo, 64, largo(mallas[f]) // 3 - 1)
     poner_i32(geo, 68, 1000165000)
     poner_i32(geo, 88, 1)
-    poner_i64(pide_dir, 16, construir_ea(g, geo, 1, largo(mallas[f]) // 9).manejador)
+    poner_i64(pide_dir, 16, construir_ea(g, geo, 1, largo(mallas[f]) // 9, verdadero).manejador)
     agregar(blas, vk_direccion_ea(direccion_ea, dispositivo, direccion(pide_dir, 0)))
 
+liberar_auxiliar(g)
+si cuadros_prueba>0:
+    imprimir("FALCON-AUXILIAR-BLAS",altas_auxiliar,usos_auxiliar)
 # La TLAS: una instancia por pieza (VkAccelerationStructureInstanceKHR, 64 bytes), con su matriz y su número.
 n_piezas = largo(e.piezas)
 # Sitio para las piezas que creen los scripts (crear): instancias que no se trazan (máscara 0) hasta que se usan.
@@ -1561,9 +1888,44 @@ tex_inicio: lista[entero] = []
 tex_ancho: lista[entero] = []
 tex_alto: lista[entero] = []
 imagenes: lista[Imagen] = []
-total_texeles = 0
-para ruta_tex en e.texturas:
-    im = leer_imagen(proyecto + "/" + ruta_tex, 1024)
+# Directorio PBR y UV estáticas antes de los píxeles. Índice cero reservado para ausencia.
+total_texeles = 1+18*largo(e.mapas)
+inicio_uv: lista[entero] = []
+para uv_modelo en e.modelo_uv:
+    total_texeles += 1+largo(e.modelo_normales[largo(inicio_uv)])
+    agregar(inicio_uv,total_texeles)
+    total_texeles += largo(uv_modelo)
+ahorro_tex = 0
+# Un mapa compartido con albedo, normales o emisión conserva siempre sus cuatro componentes.
+requiere_rgba: diccionario[entero,booleano] = {}
+para idx_tex en e.pieza_textura:
+    requiere_rgba[idx_tex] = verdadero
+para mapa_pbr en e.mapas:
+    requiere_rgba[mapa_pbr[0]] = verdadero
+    requiere_rgba[mapa_pbr[4]] = verdadero
+ruta_orm = ""
+fuente_orm = imagen_vacia()
+para it_tex en rango(largo(e.texturas)):
+    ruta_tex = e.texturas[it_tex]
+    modo_lectura = e.lectura_pbr[it_tex]
+    im = imagen_vacia()
+    soltar_bufer(im.pixeles)
+    si modo_lectura>=0 y modo_lectura<=2:
+        si ruta_orm!=ruta_tex:
+            soltar_bufer(fuente_orm.pixeles)
+            fuente_orm = leer_imagen(proyecto+"/"+ruta_tex,e.lado_textura)
+            ruta_orm = ruta_tex
+        im = separar_orm(fuente_orm,modo_lectura)
+    sino:
+        im = leer_imagen(proyecto+"/"+ruta_tex,e.lado_textura)
+        si modo_lectura==3:
+            invertir_normal_y(im)
+    si uniforme_pbr(im,no tiene(requiere_rgba,it_tex)):
+        ahorro_tex += 4*(im.ancho*im.alto-1)
+        pixel = leer_i32(im.pixeles,0)
+        soltar_bufer(im.pixeles)
+        im = Imagen(1,1,bufer(4))
+        poner_i32(im.pixeles,0,pixel)
     si im.ancho == 0:
         imprimir("{ruta_tex}: no se puede leer la imagen")
     agregar(imagenes, im)
@@ -1571,20 +1933,53 @@ para ruta_tex en e.texturas:
     agregar(tex_ancho, im.ancho)
     agregar(tex_alto, im.alto)
     total_texeles += im.ancho * im.alto
+soltar_bufer(fuente_orm.pixeles)
+imprimir("FALCON-TEXTURAS",e.lado_textura,total_texeles*4,ahorro_tex)
+si e.limitar_fps y tope_cuadros==0:
+    tope_cuadros = e.perfil_fps
+imprimir("FALCON-PERFIL-ESCENA",e.perfil_fps,logica.escalado,logica.calidad,logica.nivel_rtx)
 # Y sitio para las texturas de las mallas dinámicas (shortcut: 4 millones de píxeles, cuatro de 1024 × 1024).
 tex_din_max = 0
 si enlace:
     tex_din_max = 4194304
 texeles = crear_bufer_vk(dispositivo, fisico, 4 * maximo(total_texeles + tex_din_max, 1), USO_ALMACEN)
+poner_f32(texeles.datos,0,e.densidad_aire)
+para imat en rango(largo(e.mapas)):
+    para canal_pbr en rango(6):
+        itex = e.mapas[imat][canal_pbr]
+        ipbr = 4*(1+18*imat+3*canal_pbr)
+        poner_i32(texeles.datos,ipbr,0)
+        si itex >= 0 y tex_ancho[itex] > 0:
+            poner_i32(texeles.datos,ipbr,tex_inicio[itex])
+            poner_i32(texeles.datos,ipbr+4,tex_ancho[itex])
+            poner_i32(texeles.datos,ipbr+8,tex_alto[itex])
+para iuv en rango(largo(e.modelo_uv)):
+    normales_parte = e.modelo_normales[iuv]
+    off_normal = inicio_uv[iuv]-1-largo(normales_parte)
+    poner_i32(texeles.datos,4*(inicio_uv[iuv]-1),0)
+    si largo(normales_parte)>0:
+        poner_i32(texeles.datos,4*(inicio_uv[iuv]-1),off_normal)
+        para inorm en rango(largo(normales_parte)):
+            poner_f32(texeles.datos,4*(off_normal+inorm),normales_parte[inorm])
+    para iuv2 en rango(largo(e.modelo_uv[iuv])):
+        poner_f32(texeles.datos,4*(inicio_uv[iuv]+iuv2),e.modelo_uv[iuv][iuv2])
+si largo(e.mapas) > 0:
+    imprimir("PBR",largo(e.mapas),"materiales",largo(e.texturas),"imágenes")
 para t_i en rango(largo(imagenes)):
-    para k en rango(tex_ancho[t_i] * tex_alto[t_i]):
-        poner_i32(texeles.datos, 4 * (tex_inicio[t_i] + k), leer_i32(imagenes[t_i].pixeles, 4 * k))
+    bytes_subida = 4*tex_ancho[t_i]*tex_alto[t_i]
+    si bytes_subida>0:
+        RtlMoveMemory(direccion(texeles.datos,4*tex_inicio[t_i]),imagenes[t_i].pixeles.dir,bytes_subida)
     soltar_bufer(imagenes[t_i].pixeles)
 # Lo que el shader sabe de cada pieza: color y rugosidad, emisión y metal, su forma y su textura (64 bytes).
 datos_piezas = crear_bufer_vk(dispositivo, fisico, 80 * capacidad, USO_ALMACEN)
 triangulos = 0
+con_limite: lista[entero] = []
+en_lod: lista[booleano] = []
 para i en rango(n_piezas):
     p = e.piezas[i]
+    agregar(en_lod,falso)
+    si e.limites_pieza[i] > 0 o e.umbrales_lod[i] != 0:
+        agregar(con_limite,i)
     para k en rango(12):
         poner_f32(instancias.datos, 64 * i + 4 * k, p.m[k])
     # Su número en los 24 bits bajos y la máscara 0xFF en el byte alto; la cara delantera, la de three.js.
@@ -1592,7 +1987,10 @@ para i en rango(n_piezas):
     poner_i32(instancias.datos, 64 * i + 48, i)
     # En primera persona el cuerpo del jugador no se traza (la cámara está dentro).
     si e.pieza_visible[i] y no (i == e.jugador y e.jugador_primera):
-        poner_i32(instancias.datos, 64 * i + 48, i + mascara_de(pieza_h[i], e.pieza_opacidad[i]))
+        mascara_inicial = mascara_de(pieza_h[i],e.pieza_opacidad[i])
+        si pieza_h[i] <= 0 y no e.sombras_pieza[i] y e.pieza_opacidad[i] >= 0.999:
+            mascara_inicial = 16777216
+        poner_i32(instancias.datos,64*i+48,i+mascara_inicial)
     poner_i32(instancias.datos, 64 * i + 52, caras_de(p.forma, 6 + largo(e.alturas), e.pieza_recorte[i]))
     poner_i64(instancias.datos, 64 * i + 56, blas[p.forma])
     normal = normal_de_forma(e, p.forma)
@@ -1609,6 +2007,13 @@ para i en rango(n_piezas):
         fila[17] = 1.0
     agregar(fila, 0.0)
     agregar(fila, 0.0)
+    parte_uv = p.forma-6-largo(e.alturas)
+    si parte_uv >= 0 y parte_uv < largo(inicio_uv) y largo(e.modelo_uv[parte_uv]) > 0:
+        fila[18] = -decimal(inicio_uv[parte_uv])
+    sino si parte_uv >= 0 y parte_uv < largo(inicio_uv) y largo(e.modelo_normales[parte_uv]) > 0:
+        fila[18] = decimal(inicio_uv[parte_uv])
+    si e.pieza_mapa[i] > 0:
+        fila[19] = decimal(1+18*(e.pieza_mapa[i]-1))
     para k en rango(20):
         poner_f32(datos_piezas.datos, 80 * i + 4 * k, fila[k])
     triangulos += largo(mallas[p.forma]) // 9
@@ -1625,7 +2030,7 @@ poner_i32(geo_inst, 16, 2)
 poner_i32(geo_inst, 24, 1000150004)
 poner_i64(geo_inst, 48, instancias.direccion_gpu)
 poner_i32(geo_inst, 88, 1)
-ea_escena = construir_ea(g, geo_inst, 0, capacidad)
+ea_escena = construir_ea(g, geo_inst, 0, capacidad, falso)
 tlas = ea_escena.manejador
 # Las matrices del fotograma anterior (rayos.comp, antes_de): de dónde viene lo que se mueve, para los vectores de
 # movimiento y la historia de la luz. Al empezar, las de ahora.
@@ -1703,7 +2108,7 @@ raton_bufer = bufer(64)
 boton_antes = falso
 
 # Las luces (32 bytes cada una): posición y alcance, color y radio.
-n_luces = minimo(largo(e.luces), 32)
+n_luces = minimo(largo(e.luces),e.cupo_luz)
 datos_luces = crear_bufer_vk(dispositivo, fisico, 32 * maximo(n_luces, 1), USO_ALMACEN)
 # El texto en pantalla (los nodos Etiqueta), que el shader pone encima: ver rotulos.rau.
 capa_rotulos = crear_bufer_vk(dispositivo, fisico, 4 * ANCHO * ALTO, USO_ALMACEN)
@@ -1737,6 +2142,7 @@ poner_i32(reserva, 0, 5)
 poner_i64(reserva, 16, leer_i64(req, 0))
 poner_i32(reserva, 24, tipo_de_memoria(fisico, leer_i32(req, 16), falso))
 bien(vkAllocateMemory(dispositivo, direccion(reserva, 0), 0, direccion(s, 0)), "vkAllocateMemory (imagen)")
+contar_imagen_vk(leer_i64(reserva,16))
 bien(vkBindImageMemory(dispositivo, imagen, leer_i64(s, 0), 0), "vkBindImageMemory")
 # VkImageViewCreateInfo
 crear_vista = bufer(80)
@@ -2360,6 +2766,11 @@ bien(vkCreateSemaphore(dispositivo, direccion(crear_semaforo, 0), 0, direccion(s
 hay_imagen = leer_i64(s, 0)
 bien(vkCreateSemaphore(dispositivo, direccion(crear_semaforo, 0), 0, direccion(s, 0)), "vkCreateSemaphore")
 pintada = leer_i64(s, 0)
+# Solo volver a señalizar tras recuperar la misma imagen.
+avisos_vk = [pintada]
+valla_vk = bufer(32)
+poner_i32(valla_vk,0,8)
+bien(vkCreateFence(dispositivo,valla_vk.dir,0,direccion(valla_vk,24)),"vkCreateFence")
 
 # Lo que se repite en cada fotograma, ya preparado.
 # VkSubmitInfo: espera a `hay_imagen` (en la etapa de copia, 4096) y avisa con `pintada`. En 72: los manejadores.
@@ -2655,7 +3066,7 @@ mientras enlace y no cerrada y fallos == 0:
                 poner_i32(geo_i, 64, nv_i - 1)
                 poner_i32(geo_i, 68, 1000165000)
                 poner_i32(geo_i, 88, 1)
-                ea_i = construir_ea(g, geo_i, 1, nv_i // 3)
+                ea_i = construir_ea(g, geo_i, 1, nv_i // 3, falso)
                 poner_i64(pide_dir, 16, ea_i.manejador)
                 # Sin trazar (máscara 0) hasta que el juego diga que se ve. La cara delantera es la de three.js y glTF (giro
                 # antihorario), como en los modelos .glb: sin el indicador de las formas propias (caras_de).
@@ -2760,6 +3171,9 @@ mientras enlace y no cerrada y fallos == 0:
             poner_i32(instancias.datos, 64 * i + 48, i + mascara_de(h, e.pieza_opacidad[i]))
         si e.pieza_propia[i]:
             color_nodo = color_lineal(l3_texto(h, "color", "#8A8F8C"))
+            agua = l3_numero(h, "humedad", 0.0)
+            color_nodo = escalado(color_nodo, tinte_humedo(agua, e.piezas[i].metal))
+            poner_f32(datos_piezas.datos, 80 * i + 12, rugosidad_humeda(l3_numero(h, "rugosidad", 0.7), agua))
             emision_nodo = escalado(color_lineal(l3_texto(h, "emision", "#000000")), l3_numero(h, "intensidad_emision", 1.4))
             para k en rango(3):
                 poner_f32(datos_piezas.datos, 80 * i + 4 * k, color_nodo[k])
@@ -2817,6 +3231,18 @@ mientras enlace y no cerrada y fallos == 0:
         ancho_t = maximo(entero(redondear(decimal(ANCHO) * escala_fsr(logica.calidad))), 64)
         alto_t = maximo(entero(redondear(decimal(ALTO) * escala_fsr(logica.calidad))), 36)
     fila = [ojo[0], ojo[1], ojo[2], tan(e.fov * PI / 360.0), derecha[0], derecha[1], derecha[2], decimal(ancho_t), arriba[0], arriba[1], arriba[2], decimal(alto_t), delante[0], delante[1], delante[2], decimal(n_luces), e.sol_dir[0], e.sol_dir[1], e.sol_dir[2], e.ambiente, e.sol_color[0], e.sol_color[1], e.sol_color[2], exposicion_e, e.cielo[0], e.cielo[1], e.cielo[2], decimal(fotogramas), e.horizonte[0], e.horizonte[1], e.horizonte[2], 0.0]
+    # No mezclar salas ni resoluciones distintas en las historias temporales.
+    salto_vk = 0.0
+    rumbo_vk = 0.0
+    para eje_vk en rango(3):
+        delta_vk = fila[eje_vk]-cam_previa[eje_vk]
+        salto_vk += delta_vk*delta_vk
+        rumbo_vk += fila[eje_vk+12]*cam_previa[eje_vk+12]
+    si cam_previa[3]>0.0 y (salto_vk>25.0 o rumbo_vk<0.7 o fila[3]!=cam_previa[3] o fila[7]!=cam_previa[7] o fila[11]!=cam_previa[11]):
+        cam_previa[3] = 0.0
+        dlss_reiniciar = verdadero
+        f3_clave = ""
+        cortes_vk += 1
     para k en rango(16):
         agregar(fila, cam_previa[k])
     # Con antialiasing temporal (el juego del editor y los exportados).
@@ -2993,7 +3419,10 @@ mientras enlace y no cerrada y fallos == 0:
     brillo_ahora = 0.0
     si entorno_h > 0 y l3_booleano(entorno_h, "resplandor", verdadero):
         brillo_ahora = l3_numero(entorno_h, "intensidad_resplandor", 0.5)
-    # El resplandor: lo que brilla mucho se difumina (horizontal a `interna`, vertical sobre `imagen`).
+    si panel_editor != 0 y entorno_h <= 0:
+        brillo_ahora = e.brillo_escena
+    si grupo_gpu != 0:
+        vkCmdWriteTimestamp(g.ordenes,8192,grupo_gpu,1)
     si brillo_ahora > 0.0:
         barrera(g, imagen, 1, 1, 64, 32, 2048, 2048)
         barrera(g, interna[0], 0, 1, 0, 64, 1, 2048)
@@ -3060,22 +3489,41 @@ mientras enlace y no cerrada y fallos == 0:
     exposicion_e = base_e * expo_auto
 
 mientras no enlace y no cerrada y fallos == 0:
+    inicio_cpu_vk = reloj(tiempos)
+    si prueba_pausa y fotogramas==19:
+        Sleep(60)
+    si panel_editor != 0:
+        si GetPropW(panel_editor,claves_editor.dir) != sesion_editor:
+            romper
+        SetPropW(panel_editor,direccion(claves_editor,448),GetTickCount64())
+        GetClientRect(panel_editor,direccion(claves_editor,512))
+        nuevo_w = maximo(1,leer_i32(claves_editor,520))
+        nuevo_h = maximo(1,leer_i32(claves_editor,524))
+        si nuevo_w != panel_w o nuevo_h != panel_h:
+            panel_w = nuevo_w
+            panel_h = nuevo_h
+            MoveWindow(ventana,0,0,panel_w,panel_h,verdadero)
     mientras PeekMessageW(direccion(w, 512), 0, 0, 0, 1):
         TranslateMessage(direccion(w, 512))
         DispatchMessageW(direccion(w, 512))
+    si panel_editor != 0 y no IsWindowVisible(panel_editor):
+        Sleep(75)
+        continuar
     ahora_ = reloj(tiempos)
     dt = minimo(ahora_ - anterior, 0.1)
+    si cuadros_prueba>0:
+        dt = 1.0/60.0
     anterior = ahora_
     # El tiempo del juego, no el del reloj: un tirón (abrir un sonido, medio segundo) cuenta como un paso de 0,1 s,
     # así que no le quita tiempo a la lógica ni se salta lo que las pruebas piden a una hora (--segundos, --clic…).
     t += dt
-    si segundos > 0.0 y t >= segundos y no pedido:
+    si ((cuadros_prueba==0 y segundos > 0.0 y t >= segundos) o (cuadros_prueba>0 y fotogramas+1>=cuadros_prueba)) y no pedido:
         PostMessageW(ventana, WM_CLOSE, 0, 0)
         pedido = verdadero
     si cerrada:
         romper
     # Teclado y ratón (solo con la ventana delante). Un clic atrapa el ratón para mirar; Esc lo suelta.
-    delante_ = GetForegroundWindow() == ventana
+    delante_ = panel_editor == 0 y GetForegroundWindow() == ventana
     # El mando (XInput, el primero conectado), solo con la ventana delante.
     mando_ok = falso
     mando_botones = 0
@@ -3193,7 +3641,7 @@ mientras no enlace y no cerrada y fallos == 0:
     delante = [sen(giro) * cos(inclinacion), sen(inclinacion), -cos(giro) * cos(inclinacion)]
     derecha = [cos(giro), 0.0, sen(giro)]
     arriba = [-sen(giro) * sen(inclinacion), cos(inclinacion), cos(giro) * sen(inclinacion)]
-    si e.jugador >= 0:
+    si e.jugador >= 0 y panel_editor == 0:
         # Jugar: la entrada mueve al personaje con la física del motor.
         ex = 0.0
         ez = 0.0
@@ -3374,6 +3822,7 @@ mientras no enlace y no cerrada y fallos == 0:
                             poner_f32(datos_piezas.datos, 80 * j + 4 * k, leer_f32(datos_piezas.datos, 80 * i + 4 * k))
                         poner_i32(instancias.datos, 64 * j + 52, caras_de(p.forma, 6 + largo(e.alturas), e.pieza_recorte[i]))
                         poner_i64(instancias.datos, 64 * j + 56, blas[p.forma])
+                        reconstruir_vk = verdadero
                         triangulos += largo(mallas[p.forma]) // 9
                         n_piezas += 1
             vacia_de: lista[entero] = []
@@ -3440,15 +3889,20 @@ mientras no enlace y no cerrada y fallos == 0:
                 agregar(fila_rueda, centro[f])
             e.piezas[pieza_coche + 1 + i].m = fila_rueda
             agregar(movidas, pieza_coche + 1 + i)
-    sino si largo(cuerpos) > 0:
+    sino si largo(cuerpos) > 0 y panel_editor == 0:
         fis.avanzar(dt)
-    si largo(cuerpos) > 0:
+    si largo(cuerpos) > 0 y panel_editor == 0:
         para k en rango(largo(cuerpos)):
             si no fis.dormido[cuerpos[k]]:
                 e.piezas[e.empujables[k]].m = matriz_de(fis, cuerpos[k], escalas[k])
                 agregar(movidas, e.empujables[k])
-    si e.jugador >= 0:
-        agregar(movidas, e.jugador)
+    si e.jugador >= 0 y panel_editor == 0:
+        # Compara en la misma precisión de las matrices Vulkan. Una cápsula inmóvil no invalida toda la TLAS.
+        para eje_j en [3,7,11]:
+            poner_f32(datos_gpu,40,e.piezas[e.jugador].m[eje_j])
+            si leer_i32(datos_gpu,40) != leer_i32(instancias.datos,64*e.jugador+4*eje_j):
+                agregar(movidas,e.jugador)
+                romper
     # Lo que han cambiado los scripts: cada pieza cuyo nodo (o un antepasado) tiene una versión nueva.
     para i en rango(largo(pieza_h)):
         h = pieza_h[i]
@@ -3500,13 +3954,31 @@ mientras no enlace y no cerrada y fallos == 0:
     para i en movidas_antes:
         para k en rango(12):
             poner_f32(previas.datos, 48 * i + 4 * k, leer_f32(instancias.datos, 64 * i + 4 * k))
+    # Muestrear la pose visual a 15 Hz a distancia. La simulación conserva su propio reloj.
+    para ix_pose en rango(largo(e.partes_animadas)):
+        animada = e.partes_animadas[ix_pose]
+        base_pose = e.piezas[animada.pieza].m
+        lejos2 = 0.0
+        para dim_pose en rango(3):
+            dif_pose = base_pose[4*dim_pose+3]-ojo[dim_pose]
+            lejos2 += dif_pose*dif_pose
+        instante = entero(t*15.0)
+        si animada.distancia<=0.0 o lejos2<animada.distancia*animada.distancia o instante!=animada.ultimo:
+            animada.ultimo = instante
+            animada.delta = pose_malla(e.clips_malla[animada.clip],t)
+            si no contiene(movidas,animada.pieza):
+                agregar(movidas,animada.pieza)
+            poses_calculadas += 1
     para i en movidas:
         para k en rango(12):
             poner_f32(previas.datos, 48 * i + 4 * k, leer_f32(instancias.datos, 64 * i + 4 * k))
     movidas_antes = movidas
     para i en movidas:
+        matriz_visual = e.piezas[i].m
+        si tiene(poses_visuales,i):
+            matriz_visual = por(matriz_visual,e.partes_animadas[poses_visuales[i]].delta)
         para k en rango(12):
-            poner_f32(instancias.datos, 64 * i + 4 * k, e.piezas[i].m[k])
+            poner_f32(instancias.datos, 64 * i + 4 * k, matriz_visual[k])
     # FSR: a qué resolución se traza (la lógica puede cambiarla en cualquier momento con reescalado()).
     # «auto» no reescala: a 1280×720 trazar a resolución completa es más barato que los dos pasos de FSR (medido en una
     # RTX 4070: 821 fotogramas por segundo sin FSR, 638 con FSR a resolución nativa y 856 con FSR «calidad»).
@@ -3527,6 +3999,19 @@ mientras no enlace y no cerrada y fallos == 0:
     # Las constantes del shader: ocho vectores de cuatro (horizonte.w: 1 si el trazado pone los rótulos él mismo).
     # Con el TAA, los rótulos los pone taa_copia.comp (sin FSR) o RCAS (con FSR): el trazado nunca.
     rotulos_aqui = 0.0
+    si panel_editor != 0:
+        orbita_editor: lista[decimal] = []
+        para indice_editor en rango(1,7):
+            agregar(orbita_editor,decimal(GetPropW(panel_editor,direccion(claves_editor,64*indice_editor))-1000000000)/10000.0)
+        az_editor = orbita_editor[4]*PI/180.0
+        el_editor = -orbita_editor[5]*PI/180.0
+        aspecto_editor = decimal(panel_w)*alto_t/(decimal(panel_h)*ancho_t)
+        delante = [sen(az_editor)*cos(el_editor),sen(el_editor),-cos(az_editor)*cos(el_editor)]
+        derecha = [cos(az_editor)*aspecto_editor,0.0,sen(az_editor)*aspecto_editor]
+        arriba = [-sen(az_editor)*sen(el_editor),cos(el_editor),cos(az_editor)*sen(el_editor)]
+        para eje_editor en rango(3):
+            ojo[eje_editor] = orbita_editor[eje_editor]-delante[eje_editor]*orbita_editor[3]
+        e.fov = 54.0
     # El temblor de cámara (temblar_camara en un script): el ojo se mueve al azar en su plano.
     ojo_v = [ojo[0], ojo[1], ojo[2]]
     amplitud = temblor_ahora(dt)
@@ -3535,7 +4020,39 @@ mientras no enlace y no cerrada y fallos == 0:
         dy_t = (aleatorio() - 0.5) * amplitud
         para k en rango(3):
             ojo_v[k] = ojo[k] + derecha[k] * dx_t + arriba[k] * dy_t
+    si prueba_corte y fotogramas==12:
+        ojo_v[0] += 12.0
     fila = [ojo_v[0], ojo_v[1], ojo_v[2], tan(e.fov * PI / 360.0), derecha[0], derecha[1], derecha[2], decimal(ancho_t), arriba[0], arriba[1], arriba[2], decimal(alto_t), delante[0], delante[1], delante[2], decimal(n_luces), e.sol_dir[0], e.sol_dir[1], e.sol_dir[2], e.ambiente, e.sol_color[0], e.sol_color[1], e.sol_color[2], 1.0, e.cielo[0], e.cielo[1], e.cielo[2], decimal(fotogramas), e.horizonte[0], e.horizonte[1], e.horizonte[2], rotulos_aqui]
+    # No mezclar salas ni resoluciones distintas en las historias temporales.
+    salto_vk = 0.0
+    rumbo_vk = 0.0
+    para eje_vk en rango(3):
+        delta_vk = fila[eje_vk]-cam_previa[eje_vk]
+        salto_vk += delta_vk*delta_vk
+        rumbo_vk += fila[eje_vk+12]*cam_previa[eje_vk+12]
+    si cam_previa[3]>0.0 y (salto_vk>25.0 o rumbo_vk<0.7 o fila[3]!=cam_previa[3] o fila[7]!=cam_previa[7] o fila[11]!=cam_previa[11]):
+        cam_previa[3] = 0.0
+        dlss_reiniciar = verdadero
+        f3_clave = ""
+        cortes_vk += 1
+    si largo(e.zonas_opt)>0:
+        elegida_z = zona_activa(e.zonas_opt,ojo_v)
+        meta_z = decimal(e.perfil_fps)
+        luz_z = 1.0
+        si elegida_z>=0:
+            meta_z = e.zonas_opt[elegida_z][7]
+            luz_z = e.zonas_opt[elegida_z][8]
+        si zona_previa!=elegida_z:
+            cambios_zona += 1
+            zona_previa = elegida_z
+            regulador_gpu[0] = 0
+            regulador_gpu[1] = 0
+        avance_z = minimo(1.0,dt*4.0)
+        si cam_previa[3]==0.0:
+            avance_z = 1.0
+        expo_zona += avance_z*(luz_z-expo_zona)
+        fps_zona += avance_z*(meta_z-fps_zona)
+        fila[23] = expo_zona
     para k en rango(16):
         agregar(fila, cam_previa[k])
     # Con antialiasing temporal.
@@ -3544,6 +4061,42 @@ mientras no enlace y no cerrada y fallos == 0:
         poner_f32(datos, 4 * k, fila[k])
     cam_previa = [ojo_v[0], ojo_v[1], ojo_v[2], tan(e.fov * PI / 360.0), derecha[0], derecha[1], derecha[2], decimal(ancho_t), arriba[0], arriba[1], arriba[2], decimal(alto_t), delante[0], delante[1], delante[2], 0.0]
 
+    # La distancia explícita afecta al dibujo y a rayos secundarios, nunca a física o scripts.
+    cambia_distancia = falso
+    para ix_limite en con_limite:
+        matriz_limite = e.piezas[ix_limite].m
+        dx_lim = ojo_v[0]-matriz_limite[3]
+        dy_lim = ojo_v[1]-matriz_limite[7]
+        dz_lim = ojo_v[2]-matriz_limite[11]
+        limite_m = e.limites_pieza[ix_limite]
+        se_muestra = e.pieza_visible[ix_limite]
+        hl = pieza_h[ix_limite]
+        si hl > 0:
+            se_muestra = l3_se_ve(hl)
+        distancia2 = dx_lim*dx_lim+dy_lim*dy_lim+dz_lim*dz_lim
+        umbral_m = e.umbrales_lod[ix_limite]
+        si umbral_m != 0.0:
+            umbral2 = umbral_m*umbral_m
+            distancia_lod2 = distancia2
+            si e.radios_px[ix_limite]>0.0:
+                umbral_px = e.radios_px[ix_limite]*decimal(ALTO)/maximo(fila[3],0.001)
+                umbral2 = umbral_px*umbral_px
+                profundidad = abs(dx_lim*delante[0]+dy_lim*delante[1]+dz_lim*delante[2])
+                distancia_lod2 = profundidad*profundidad
+            si en_lod[ix_limite]:
+                umbral2 *= 0.81
+            en_lod[ix_limite] = distancia_lod2 > umbral2
+            si en_lod[ix_limite] != (umbral_m < 0.0):
+                se_muestra = falso
+        nueva_mascara = 0
+        si se_muestra y (limite_m <= 0.0 o distancia2 <= limite_m*limite_m):
+            nueva_mascara = mascara_de(hl,e.pieza_opacidad[ix_limite])
+            si hl <= 0 y no e.sombras_pieza[ix_limite] y e.pieza_opacidad[ix_limite] >= 0.999:
+                nueva_mascara = 16777216
+        si leer_u8(instancias.datos,64*ix_limite+51) != nueva_mascara//16777216:
+            poner_i32(instancias.datos,64*ix_limite+48,nueva_mascara+ix_limite)
+            cambia_distancia = verdadero
+            cambios_mascara += 1
     si maximizar_t >= 0.0 y t >= maximizar_t:
         maximizar_t = -1.0
         # SW_MAXIMIZE
@@ -3584,13 +4137,39 @@ mientras no enlace y no cerrada y fallos == 0:
         recrear_cadena = verdadero
     sino:
         bien(r_cadena, "vkAcquireNextImageKHR")
-    destino = leer_i64(imagenes_v, 8 * leer_i32(presentar, 72))
+    indice_vista = leer_i32(presentar,72)
+    mientras largo(avisos_vk)<=indice_vista:
+        bien(vkCreateSemaphore(dispositivo,crear_semaforo.dir,0,s.dir),"vkCreateSemaphore")
+        agregar(avisos_vk,leer_i64(s,0))
+    poner_i64(envio,96,avisos_vk[indice_vista])
+    destino = leer_i64(imagenes_v, 8 * indice_vista)
     capturar = captura != "" y pedido
     bien(vkBeginCommandBuffer(g.ordenes, direccion(empezar, 0)), "vkBeginCommandBuffer")
-    si largo(movidas) > 0:
-        # La escena se rehace con las posiciones nuevas antes de trazarla.
+    si grupo_gpu != 0:
+        banco_vk = 6*(fotogramas%2)
+        vkCmdResetQueryPool(g.ordenes,grupo_gpu,banco_vk,6)
+        vkCmdWriteTimestamp(g.ordenes,1,grupo_gpu,banco_vk)
+    si prueba_movimiento:
+        poner_f32(instancias.datos,12,e.piezas[0].m[3]+decimal(fotogramas%30)*0.02)
+        cambia_distancia = verdadero
+    si largo(movidas) > 0 o cambia_distancia:
+        tlas_cambios += 1
+        matrices_modificadas += largo(movidas)
+        si prueba_movimiento:
+            matrices_modificadas += 1
+        # La actualización conserva capacidad y geometría. Si aparece una instancia, reconstruir.
+        si permitir_refit y no reconstruir_vk:
+            poner_i32(ea_escena.info,24,1)
+            poner_i64(ea_escena.info,32,ea_escena.manejador)
+            refits_vk += 1
+        sino:
+            poner_i32(ea_escena.info,24,0)
+            poner_i64(ea_escena.info,32,0)
+        reconstruir_vk = falso
         vk_construir_ea(rehacer_ea, g.ordenes, 1, direccion(ea_escena.info, 0), direccion(ea_escena.rangos, 16))
         vkCmdPipelineBarrier(g.ordenes, 33554432, 2048, 0, 1, direccion(tras_rehacer, 0), 0, 0, 0, 0)
+    si grupo_gpu != 0:
+        vkCmdWriteTimestamp(g.ordenes,8192,grupo_gpu,banco_vk+3)
     barrera(g, imagen, 0, 1, 0, 64, 1, 2048)
     vkCmdBindPipeline(g.ordenes, 1, tuberia)
     vkCmdPushConstants(g.ordenes, disposicion, ETAPA_COMPUTO, 0, 192, direccion(datos, 0))
@@ -3600,6 +4179,8 @@ mientras no enlace y no cerrada y fallos == 0:
         barrera(g, interna[0], 0, 1, 0, 64, 1, 2048)
         vkCmdBindDescriptorSets(g.ordenes, 1, disposicion, 0, 1, direccion(conjuntos_fsr, 0), 0, 0)
         vkCmdDispatch(g.ordenes, (ancho_t + 7) // 8, (alto_t + 7) // 8, 1)
+        si grupo_gpu != 0:
+            vkCmdWriteTimestamp(g.ordenes,8192,grupo_gpu,banco_vk+4)
         vkCmdPipelineBarrier(g.ordenes, 2048, 2048, 0, 1, direccion(tras_trazar, 0), 0, 0, 0, 0)
         clave_ahora = "{ancho_t}x{alto_t}x{logica.calidad}"
         si clave_ahora != dlss_clave:
@@ -3634,6 +4215,8 @@ mientras no enlace y no cerrada y fallos == 0:
         barrera(g, interna[0], 0, 1, 0, 64, 1, 2048)
         vkCmdBindDescriptorSets(g.ordenes, 1, disposicion, 0, 1, direccion(conjuntos_fsr, 0), 0, 0)
         vkCmdDispatch(g.ordenes, (ancho_t + 7) // 8, (alto_t + 7) // 8, 1)
+        si grupo_gpu != 0:
+            vkCmdWriteTimestamp(g.ordenes,8192,grupo_gpu,banco_vk+4)
         clave_f3 = "{ancho_t}x{alto_t}"
         si clave_f3 != f3_clave:
             # Otra resolución (otra calidad) o el primer fotograma: se empieza de nuevo.
@@ -3681,6 +4264,8 @@ mientras no enlace y no cerrada y fallos == 0:
     sino si no con_fsr:
         vkCmdBindDescriptorSets(g.ordenes, 1, disposicion, 0, 1, direccion(conjunto, 0), 0, 0)
         vkCmdDispatch(g.ordenes, (ANCHO + 7) // 8, (ALTO + 7) // 8, 1)
+        si grupo_gpu != 0:
+            vkCmdWriteTimestamp(g.ordenes,8192,grupo_gpu,banco_vk+4)
         # El antialiasing temporal (como en el enlace); los rótulos, después.
         vkCmdPipelineBarrier(g.ordenes, 2048, 2048, 0, 1, direccion(tras_trazar, 0), 0, 0, 0, 0)
         hay_antes = 0.0
@@ -3706,6 +4291,8 @@ mientras no enlace y no cerrada y fallos == 0:
         barrera(g, escalada[0], 0, 1, 0, 64, 1, 2048)
         vkCmdBindDescriptorSets(g.ordenes, 1, disposicion, 0, 1, direccion(conjuntos_fsr, 0), 0, 0)
         vkCmdDispatch(g.ordenes, (ancho_t + 7) // 8, (alto_t + 7) // 8, 1)
+        si grupo_gpu != 0:
+            vkCmdWriteTimestamp(g.ordenes,8192,grupo_gpu,banco_vk+4)
         # El antialiasing temporal (como en el enlace); los rótulos, después.
         vkCmdPipelineBarrier(g.ordenes, 2048, 2048, 0, 1, direccion(tras_trazar, 0), 0, 0, 0, 0)
         hay_antes = 0.0
@@ -3743,7 +4330,10 @@ mientras no enlace y no cerrada y fallos == 0:
     brillo_ahora = 0.0
     si entorno_h > 0 y l3_booleano(entorno_h, "resplandor", verdadero):
         brillo_ahora = l3_numero(entorno_h, "intensidad_resplandor", 0.5)
-    # El resplandor: lo que brilla mucho se difumina (horizontal a `interna`, vertical sobre `imagen`).
+    si panel_editor != 0 y entorno_h <= 0:
+        brillo_ahora = e.brillo_escena
+    si grupo_gpu != 0:
+        vkCmdWriteTimestamp(g.ordenes,8192,grupo_gpu,banco_vk+1)
     si brillo_ahora > 0.0:
         barrera(g, imagen, 1, 1, 64, 32, 2048, 2048)
         barrera(g, interna[0], 0, 1, 0, 64, 1, 2048)
@@ -3759,23 +4349,102 @@ mientras no enlace y no cerrada y fallos == 0:
         vkCmdPushConstants(g.ordenes, disposicion_fsr, ETAPA_COMPUTO, 0, 32, direccion(datos_brillo, 0))
         vkCmdDispatch(g.ordenes, (ANCHO + 7) // 8, (ALTO + 7) // 8, 1)
     barrera(g, imagen, 1, 6, 64, 2048, 2048, 4096)
+    si grupo_gpu != 0:
+        vkCmdWriteTimestamp(g.ordenes,8192,grupo_gpu,banco_vk+5)
     barrera(g, destino, 0, 7, 0, 4096, 4096, 4096)
     vkCmdBlitImage(g.ordenes, imagen, 6, destino, 7, 1, direccion(region, 0), 1)
     si capturar:
         vkCmdCopyImageToBuffer(g.ordenes, imagen, 6, copia.manejador, 1, direccion(a_bufer, 0))
     barrera(g, destino, 7, 1000001002, 4096, 0, 4096, 8192)
+    si grupo_gpu != 0:
+        vkCmdWriteTimestamp(g.ordenes,8192,grupo_gpu,banco_vk+2)
     bien(vkEndCommandBuffer(g.ordenes), "vkEndCommandBuffer")
-    bien(vkQueueSubmit(g.cola, 1, direccion(envio, 0), 0), "vkQueueSubmit")
+    bien(vkQueueSubmit(g.cola, 1, direccion(envio, 0), leer_i64(valla_vk,24)), "vkQueueSubmit")
+    # Consultar la otra mitad, sin WAIT, mientras la GPU trabaja en el envío actual.
+    # fotogramas identifica el envío anterior. La valla protege los búferes compartidos.
+    us_gpu = 0
+    us_base = 0
+    para fase_vk en rango(5):
+        tramos_vk[fase_vk] = 0
+    si fotogramas>0 y grupo_gpu != 0 y vkGetQueryPoolResults(dispositivo,grupo_gpu,6*((fotogramas-1)%2),6,48,datos_gpu.dir,8,1) == 0:
+        us_gpu = maximo(0,entero(decimal(leer_i64(datos_gpu,16)-leer_i64(datos_gpu,0))*periodo_gpu/1000.0))
+        us_base = maximo(0,entero(decimal(leer_i64(datos_gpu,8)-leer_i64(datos_gpu,0))*periodo_gpu/1000.0))
+        para fase_vk en rango(5):
+            tramos_vk[fase_vk] = maximo(0,entero(decimal(leer_i64(datos_gpu,orden_marcas[fase_vk+1])-leer_i64(datos_gpu,orden_marcas[fase_vk]))*periodo_gpu/1000.0))
+            suma_tramos[fase_vk] += tramos_vk[fase_vk]
+        si previo_movil:
+            us_tlas_movimiento += tramos_vk[0]
+        sino si previa_distancia:
+            us_tlas_visibilidad += tramos_vk[0]
+        vistos_gpu += 1
+        suma_gpu += us_gpu
+    si panel_editor != 0:
+        ventana_gpu[fotogramas%5] = us_gpu
+    si panel_editor != 0 y fotogramas>0 y (fotogramas == 1 o fotogramas%5 == 0) y GetPropW(panel_editor,claves_editor.dir) == sesion_editor:
+        # Publicar un registro completo. El número de cuadro se escribe al final.
+        SetPropW(panel_editor,direccion(claves_editor,576),0)
+        valores_medidos[0] = us_gpu
+        valores_medidos[1] = us_base
+        para tramo_previo en rango(5):
+            desglose_vk[tramo_previo] = tramos_vk[tramo_previo]
+        desglose_vk[19] = us_tlas_movimiento
+        desglose_vk[20] = us_tlas_visibilidad
+        para pos_m en rango(10):
+            SetPropW(panel_editor,direccion(claves_editor,640+64*pos_m),valores_medidos[pos_m])
+        # Los últimos 48 cuadros se consultan desde el editor sin perder los que caen entre dos lecturas.
+        para atras_gpu en rango(minimo(fotogramas,5)):
+            origen_gpu = fotogramas-atras_gpu
+            SetPropW(panel_editor,direccion(claves_editor,1280+64*(origen_gpu%48)),ventana_gpu[origen_gpu%5])
+        para pos_m en rango(25):
+            SetPropW(panel_editor,direccion(claves_editor,4352+64*pos_m),desglose_vk[pos_m])
+        SetPropW(panel_editor,direccion(claves_editor,576),fotogramas)
     r_cadena = vkQueuePresentKHR(g.cola, direccion(presentar, 0))
     si r_cadena == -1000001004 o r_cadena == 1000001003:
         recrear_cadena = verdadero
     sino:
         bien(r_cadena, "vkQueuePresentKHR")
-    # shortcut: se espera a la GPU en cada fotograma (sencillo y sin vallas); usar dos juegos de órdenes con
-    # vallas si hace falta exprimir más fotogramas.
-    bien(vkQueueWaitIdle(g.cola), "vkQueueWaitIdle")
+    inicio_espera = reloj(tiempos)
+    bien(vkWaitForFences(dispositivo,1,direccion(valla_vk,24),1,-1),"vkWaitForFences")
+    bien(vkResetFences(dispositivo,1,direccion(valla_vk,24)),"vkResetFences")
+    us_espera = entero((reloj(tiempos)-inicio_espera)*1000000.0)
+    coste_cpu_vk = entero((reloj(tiempos)-inicio_cpu_vk)*1000000.0)
+    si coste_cpu_vk>pico_cpu_vk:
+        pico_cpu_vk = coste_cpu_vk
+        cuadro_pico_vk = fotogramas+1
     fotogramas += 1
     cuadros_titulo += 1
+    previo_movil = largo(movidas)>0 o prueba_movimiento
+    previa_distancia = cambia_distancia
+    si panel_editor != 0 y (fotogramas==1 o fotogramas%5==0):
+        metodo_real = 1
+        si con_fsr:
+            metodo_real = 2
+        si con_fsr3:
+            metodo_real = 3
+        si con_dlss:
+            metodo_real = 4
+        valores_medidos = [us_gpu,us_base,us_espera,ancho_t,alto_t,metodo_real,total_texeles*4,ahorro_tex,tlas_cambios,sesion_editor]
+        motivo_metodo = 0
+        si logica.escalado == "dlss" y no con_dlss:
+            motivo_metodo = 1
+            si dlss_con_dll:
+                motivo_metodo = 2
+                si no existe_archivo(carpeta_dlss + "\\nvngx_dlss.dll"):
+                    motivo_metodo = 3
+                sino si contiene(dlss_estado,"DLSS falla al escalar"):
+                    motivo_metodo = 4
+        desglose_vk = [tramos_vk[0],tramos_vk[1],tramos_vk[2],tramos_vk[3],tramos_vk[4],bytes_buffers_vk,bytes_ea_vk,bytes_imagenes_vk,pico_vk,liberados_vk,refits_vk,cortes_vk,pico_cpu_vk,cuadro_pico_vk,ANCHO,ALTO,motivo_metodo,matrices_modificadas,cambios_mascara,us_tlas_movimiento,us_tlas_visibilidad,e.perfil_escala,cambios_zona,entero(redondear(fps_zona)),n_luces]
+    # El escalado dinámico solo reacciona al coste GPU. Histéresis y recuperación lenta.
+    si e.perfil_escala == 8 y us_gpu > 0 y logica.escalado == "fsr" y fsr_opcion == "" y dlss_opcion == "" y logica.calidad == calidades_auto[nivel_dinamico]:
+        regular_escala(regulador_gpu,us_gpu,entero(redondear(fps_zona)))
+        si nivel_dinamico!=regulador_gpu[2]:
+            nivel_dinamico = regulador_gpu[2]
+            logica.calidad = calidades_auto[nivel_dinamico]
+            logica.nivel_fsr = "alto"
+            si nivel_dinamico == 1:
+                logica.nivel_fsr = "medio"
+            si nivel_dinamico == 2:
+                logica.nivel_fsr = "bajo"
     si capturar:
         guardar_bmp(captura, copia.datos, ANCHO, ALTO)
         captura = ""
@@ -3793,6 +4462,47 @@ mientras no enlace y no cerrada y fallos == 0:
         ultimo_titulo = ahora_
         cuadros_titulo = 0
 
+    si tope_cuadros>0:
+        espera_tope = entero(1000.0*(1.0/decimal(tope_cuadros)-(reloj(tiempos)-inicio_cpu_vk)))
+        si espera_tope>0:
+            Sleep(espera_tope)
+
+bien(vkQueueWaitIdle(g.cola),"vkQueueWaitIdle")
+# No llega otro envío al cerrar. Recoger el último cuadro sin duplicar el anterior.
+si grupo_gpu != 0:
+    us_gpu = 0
+    us_base = 0
+    para fase_vk en rango(5):
+        tramos_vk[fase_vk] = 0
+    si fotogramas>0 y grupo_gpu != 0 y vkGetQueryPoolResults(dispositivo,grupo_gpu,6*((fotogramas-1)%2),6,48,datos_gpu.dir,8,1) == 0:
+        us_gpu = maximo(0,entero(decimal(leer_i64(datos_gpu,16)-leer_i64(datos_gpu,0))*periodo_gpu/1000.0))
+        us_base = maximo(0,entero(decimal(leer_i64(datos_gpu,8)-leer_i64(datos_gpu,0))*periodo_gpu/1000.0))
+        para fase_vk en rango(5):
+            tramos_vk[fase_vk] = maximo(0,entero(decimal(leer_i64(datos_gpu,orden_marcas[fase_vk+1])-leer_i64(datos_gpu,orden_marcas[fase_vk]))*periodo_gpu/1000.0))
+            suma_tramos[fase_vk] += tramos_vk[fase_vk]
+        si previo_movil:
+            us_tlas_movimiento += tramos_vk[0]
+        sino si previa_distancia:
+            us_tlas_visibilidad += tramos_vk[0]
+        vistos_gpu += 1
+        suma_gpu += us_gpu
+vkDestroyFence(dispositivo,leer_i64(valla_vk,24),0)
+para aviso_vk en avisos_vk:
+    vkDestroySemaphore(dispositivo,aviso_vk,0)
+vkDestroySemaphore(dispositivo,hay_imagen,0)
+soltar_bufer(valla_vk)
+imprimir("FALCON-MEMORIA",bytes_buffers_vk,bytes_ea_vk,bytes_imagenes_vk,memoria_propia_vk(),pico_vk,liberados_vk)
+si largo(e.partes_animadas)>0:
+    imprimir("FALCON-POSES",largo(e.partes_animadas),poses_calculadas,fotogramas)
+imprimir("FALCON-TLAS",matrices_modificadas,cambios_mascara,us_tlas_movimiento,us_tlas_visibilidad,cambios_zona)
+imprimir("FALCON-CONTROL",refits_vk,cortes_vk,pico_cpu_vk,cuadro_pico_vk)
+si grupo_gpu != 0:
+    para fase_vk en rango(5):
+        suma_tramos[fase_vk] = suma_tramos[fase_vk]//maximo(1,vistos_gpu)
+    imprimir("FALCON-ETAPAS",suma_tramos)
+    vkDestroyQueryPool(dispositivo,grupo_gpu,0)
+    imprimir("FALCON-TIEMPOS-GPU",vistos_gpu,suma_gpu//maximo(1,vistos_gpu),tlas_cambios)
+soltar_bufer(datos_gpu)
 si con_coche y fallos == 0:
     imprimir("coche: {redondear(coche.velocidad(fis))} km/h, marcha {coche.marcha + 1}, en ({redondear(fis.px[coche.chasis])}, {redondear(fis.pz[coche.chasis])})")
 si logica.ultimo_texto != "":
@@ -3800,6 +4510,8 @@ si logica.ultimo_texto != "":
 si fotogramas > 0 y con_fsr:
     imprimir("reescalado: FSR 1 {logica.calidad}, de {ancho_t}×{alto_t} a {ANCHO}×{ALTO}")
 si fallos == 0:
+    si cuadros_prueba>0:
+        t = reloj(tiempos)-inicio
     imprimir("{n_piezas} piezas, {triangulos} triángulos, {n_luces} luces, {ANCHO}×{ALTO}: {fotogramas} fotogramas en {redondear(t * 10) / 10.0} s ({redondear(fotogramas / maximo(t, 0.001))} por segundo)")
 si fallos != 0:
     salir(1)

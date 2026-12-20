@@ -1,0 +1,76 @@
+# Recursos de la misma biblioteca que src/ui/base.css e iconos.js.
+# Las fuentes privadas solo están disponibles durante la vida del proceso.
+importar windows
+importar nativo.bufer
+
+externa "gdi32.dll" func AddFontResourceExW(nombre:entero,flags:u32,reservado:entero) -> i32
+externa "gdi32.dll" func GetTextFaceW(dc:entero,n:i32,s:entero) -> i32
+externa "gdi32.dll" func CreateDIBSection(dc:entero,info:entero,modo:u32,puntero:entero,mapeo:entero,offset:u32) -> entero
+externa "gdi32.dll" func GdiAlphaBlend(dc:entero,x:i32,yy:i32,w:i32,h:i32,origen:entero,sx:i32,sy:i32,sw:i32,sh:i32,alfa:u32) -> booleano
+externa "kernel32.dll" func ReadFile(f:entero,b:entero,n:u32,leidos:entero,op:entero) -> booleano
+externa "gdi32.dll" func CreateCompatibleDC(dc:entero) -> entero
+externa "gdi32.dll" func DeleteDC(dc:entero) -> booleano
+
+global interfaz_fuentes = 0
+global atlas_dc = 0
+global atlas_viejo = 0
+global atlas_mapa = 0
+global atlas_nombres: lista[texto] = []
+
+func recursos_interfaz(base:texto):
+    dir = base+"Interfaz\\"
+    para familia en ["manrope-500","manrope-700","manrope-800","jetbrains-mono-400","jetbrains-mono-500","jetbrains-mono-700"]:
+        archivo = ancho(dir+familia+".ttf")
+        si AddFontResourceExW(archivo.dir,16,0) > 0:
+            interfaz_fuentes += 1
+        soltar_bufer(archivo)
+    si no existe_archivo(dir+"iconos.txt"):
+        devolver
+    atlas_nombres = dividir(leer_archivo(dir+"iconos.txt"),"|")
+    columnas = largo(atlas_nombres)
+    si columnas < 1 o columnas > 512:
+        devolver
+    f = ancho(dir+"iconos.bgra")
+    archivo_iconos = CreateFileW(f.dir,2147483648,1,0,3,128,0)
+    soltar_bufer(f)
+    si archivo_iconos == -1 o archivo_iconos == 0:
+        devolver
+    b = bufer(56)
+    poner_i32(b,0,40)
+    poner_i32(b,4,24*columnas)
+    poner_i32(b,8,-192)
+    poner_u16(b,12,1)
+    poner_u16(b,14,32)
+    atlas_mapa = CreateDIBSection(0,b.dir,0,direccion(b,40),0,0)
+    tam = columnas*24*192*4
+    si atlas_mapa != 0:
+        si ReadFile(archivo_iconos,leer_i64(b,40),tam,direccion(b,48),0) y leer_i32(b,48)==tam:
+            atlas_dc = CreateCompatibleDC(0)
+            atlas_viejo = SelectObject(atlas_dc,atlas_mapa)
+    CloseHandle(archivo_iconos)
+    soltar_bufer(b)
+
+func liberar_interfaz():
+    si atlas_dc != 0:
+        SelectObject(atlas_dc,atlas_viejo)
+        DeleteDC(atlas_dc)
+    si atlas_mapa != 0:
+        DeleteObject(atlas_mapa)
+
+# Tonos: secundario, texto, verde, fondo, ámbar, turquesa, atenuado, lila.
+func icono_ui(dc:entero,nombre:texto,x:entero,yy:entero,tam:entero,tono:entero):
+    si atlas_dc == 0:
+        devolver
+    para i en rango(largo(atlas_nombres)):
+        si atlas_nombres[i] == nombre:
+            GdiAlphaBlend(dc,x,yy,tam,tam,atlas_dc,i*24,tono*24,24,24,33488896)
+            devolver
+
+func comprobar_fuente(dc:entero,letra:entero) -> texto:
+    b = bufer(256)
+    viejo = SelectObject(dc,letra)
+    GetTextFaceW(dc,128,b.dir)
+    SelectObject(dc,viejo)
+    nombre = de_windows(b)
+    soltar_bufer(b)
+    devolver nombre

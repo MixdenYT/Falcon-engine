@@ -1,0 +1,91 @@
+# Programa por fragmento de Lumbre. Las externas son operaciones del dispositivo.
+externa tipo Raster
+externa tipo VectorGPU
+externa func punto_gpu(a: VectorGPU, b: VectorGPU) -> decimal
+externa func mover_gpu(p: VectorGPU, d: VectorGPU, t: decimal) -> VectorGPU
+externa func proyectar_gpu(p: VectorGPU) -> VectorGPU
+externa func valido_gpu(p: VectorGPU) -> booleano
+externa func borde_gpu(p: VectorGPU) -> decimal
+externa func profundidad_gpu(uv: VectorGPU) -> decimal
+externa func z_gpu(p: VectorGPU) -> decimal
+externa func impacto_gpu(uv: VectorGPU, fuerza: decimal) -> VectorGPU
+externa func cero_gpu() -> VectorGPU
+externa func posicion_gpu() -> VectorGPU
+externa func normal_gpu() -> VectorGPU
+externa func sol_gpu() -> VectorGPU
+externa func vertical_gpu(n: VectorGPU) -> decimal
+externa func unitario_gpu(v: VectorGPU) -> VectorGPU
+externa func reflejar_gpu(v: VectorGPU, n: VectorGPU) -> VectorGPU
+externa func longitud_gpu(p: VectorGPU) -> decimal
+externa func escalar_gpu(v: VectorGPU, k: decimal) -> VectorGPU
+externa func ruido_gpu() -> decimal
+externa func visibilidad_gpu(p: VectorGPU) -> decimal
+externa func cuarta_gpu(t: decimal) -> decimal
+externa func exponencial_gpu(t: decimal) -> decimal
+externa func suave_gpu(a: decimal, b: decimal, t: decimal) -> decimal
+externa func profundidad_actual() -> decimal
+externa func fuerza_contacto() -> decimal
+externa func fuerza_reflejo() -> decimal
+externa func fuerza_volumen() -> decimal
+externa func oscurecer_gpu(t: decimal)
+externa func mezclar_gpu(uv: VectorGPU, t: decimal)
+externa func iluminar_gpu(t: decimal)
+
+clase Atmosfera extiende Raster:
+    func trazar(p: VectorGPU, direccion: VectorGPU, alcance: decimal, pasos: entero) -> VectorGPU:
+        anterior: decimal = 0.0
+        para indice en rango(24):
+            si indice >= pasos:
+                romper
+            t: decimal = decimal(indice + 1) / decimal(pasos)
+            actual: decimal = alcance * t * t + 0.025
+            q: VectorGPU = mover_gpu(p, direccion, actual)
+            uv: VectorGPU = proyectar_gpu(q)
+            si no valido_gpu(uv):
+                romper
+            f: decimal = borde_gpu(uv)
+            si f <= 0.0:
+                romper
+            delta: decimal = profundidad_gpu(uv) - z_gpu(q)
+            si delta > 0.001 y delta < 0.08 + actual - anterior:
+                # Refinar el cruce evita franjas en el reflejo.
+                si pasos > 8:
+                    izq: decimal = anterior
+                    der: decimal = actual
+                    para j en rango(5):
+                        mitad: decimal = (izq + der) * 0.5
+                        muestra: VectorGPU = mover_gpu(p, direccion, mitad)
+                        u: VectorGPU = proyectar_gpu(muestra)
+                        si profundidad_gpu(u) > z_gpu(muestra):
+                            der = mitad
+                            uv = u
+                        sino:
+                            izq = mitad
+                    t = raiz(der / alcance)
+                devolver impacto_gpu(uv, f * maximo(0.0, 1.0 - t * t))
+            anterior = actual
+        devolver cero_gpu()
+
+    func fragmento():
+        p: VectorGPU = posicion_gpu()
+        n: VectorGPU = normal_gpu()
+        sol: VectorGPU = sol_gpu()
+        vista: VectorGPU = unitario_gpu(p)
+        si profundidad_actual() < 0.99999:
+            si fuerza_contacto() > 0.0 y punto_gpu(n, sol) > 0.0:
+                oclusion: VectorGPU = trazar(mover_gpu(p, n, 0.025), sol, 0.48, 8)
+                oscurecer_gpu(1.0 - z_gpu(oclusion) * fuerza_contacto() * 0.48)
+            suelo: decimal = suave_gpu(0.86, 0.99, vertical_gpu(n))
+            si fuerza_reflejo() > 0.0 y suelo > 0.0:
+                impacto: VectorGPU = trazar(mover_gpu(p, n, 0.045), reflejar_gpu(vista, n), 12.0, 24)
+                fresnel: decimal = 0.14 + 0.86 * cuarta_gpu(1.0 - minimo(1.0, maximo(0.0, -punto_gpu(vista, n))))
+                mezclar_gpu(impacto, fuerza_reflejo() * suelo * z_gpu(impacto) * fresnel)
+        si fuerza_volumen() > 0.0:
+            distancia: decimal = minimo(longitud_gpu(p), 42.0)
+            paso: VectorGPU = escalar_gpu(vista, distancia / 16.0)
+            luz: decimal = 0.0
+            ruido: decimal = ruido_gpu()
+            para i en rango(16):
+                luz += visibilidad_gpu(escalar_gpu(paso, decimal(i) + ruido))
+            fase: decimal = 0.28 + 0.72 * cuarta_gpu(maximo(punto_gpu(vista, sol), 0.0))
+            iluminar_gpu(fuerza_volumen() * fase * (1.0 - exponencial_gpu(-distancia * 0.055)) * luz / 16.0)

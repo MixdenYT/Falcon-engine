@@ -12,6 +12,8 @@ importar json
 
 estructura ParteModelo:
     triangulos: lista[decimal]
+    uv: lista[decimal]
+    normales: lista[decimal]
     # El nombre de su material en el glTF (las «ranuras» de un .malla le ponen un .mat por ese nombre).
     material: texto
     color: lista[decimal]
@@ -100,6 +102,8 @@ func leer_accesor(j: Json, datos: Bufer, a: entero) -> lista[decimal]:
         paso = partes * tam
     inicio = entero(numero_en(j, vistas[v], "byteOffset", 0.0)) + entero(numero_en(j, acc, "byteOffset", 0.0))
     cuantos = entero(numero_en(j, acc, "count", 0.0))
+    si inicio < 0 o paso < partes*tam o cuantos <= 0 o cuantos > datos.largo//tam o paso > datos.largo o inicio > datos.largo:
+        devolver r
     si inicio + (cuantos - 1) * paso + partes * tam > datos.largo:
         devolver r
     para i en rango(cuantos):
@@ -119,6 +123,10 @@ func parte_de(j: Json, datos: Bufer, primitiva: entero, m: lista[decimal], caja:
     triangulos: lista[decimal] = []
     pos = leer_accesor(j, datos, entero(numero_en(j, campo(j, primitiva, "attributes"), "POSITION", -1.0)))
     n = largo(pos) // 3
+    uv = leer_accesor(j,datos,entero(numero_en(j,campo(j,primitiva,"attributes"),"TEXCOORD_0",-1.0)))
+    coords: lista[decimal] = []
+    norm_glb = leer_accesor(j,datos,entero(numero_en(j,campo(j,primitiva,"attributes"),"NORMAL",-1.0)))
+    suaves: lista[decimal] = []
     indices: lista[entero] = []
     si campo(j, primitiva, "indices") >= 0:
         para v en leer_accesor(j, datos, entero(numero_en(j, primitiva, "indices", -1.0))):
@@ -135,9 +143,21 @@ func parte_de(j: Json, datos: Bufer, primitiva: entero, m: lista[decimal], caja:
             tri = [indices[3 * t], indices[3 * t + 1], indices[3 * t + 2]]
             si det < 0.0:
                 tri = [indices[3 * t], indices[3 * t + 2], indices[3 * t + 1]]
-            si tri[0] >= n o tri[1] >= n o tri[2] >= n:
+            si tri[0] < 0 o tri[1] < 0 o tri[2] < 0 o tri[0] >= n o tri[1] >= n o tri[2] >= n:
                 continuar
             para i en tri:
+                si largo(norm_glb) == 3*n y abs(det)>0.00000000001:
+                    # Inversa traspuesta para las escalas no uniformes del archivo.
+                    para fila_n en rango(3):
+                        a_n = 4*((fila_n+1)%3)
+                        b_n = 4*((fila_n+2)%3)
+                        normal_n = (m[a_n+1]*m[b_n+2]-m[a_n+2]*m[b_n+1])*norm_glb[3*i]
+                        normal_n += (m[a_n+2]*m[b_n]-m[a_n]*m[b_n+2])*norm_glb[3*i+1]
+                        normal_n += (m[a_n]*m[b_n+1]-m[a_n+1]*m[b_n])*norm_glb[3*i+2]
+                        agregar(suaves,normal_n/det)
+                si largo(uv) == 2*n:
+                    agregar(coords,uv[2*i])
+                    agregar(coords,uv[2*i+1])
                 para f en rango(3):
                     v = m[4 * f] * pos[3 * i] + m[4 * f + 1] * pos[3 * i + 1] + m[4 * f + 2] * pos[3 * i + 2] + m[4 * f + 3]
                     agregar(triangulos, v)
@@ -162,7 +182,7 @@ func parte_de(j: Json, datos: Bufer, primitiva: entero, m: lista[decimal], caja:
         rugosidad = numero_en(j, pbr, "roughnessFactor", 1.0)
         metal = numero_en(j, pbr, "metallicFactor", 1.0)
         emision = vector_en(j, materiales[k], "emissiveFactor", 0.0)
-    devolver ParteModelo(triangulos, nombre, color, rugosidad, metal, emision)
+    devolver ParteModelo(triangulos, coords, suaves, nombre, color, rugosidad, metal, emision)
 
 func visitar_nodo(j: Json, datos: Bufer, n: entero, padre: lista[decimal], md: Modelo, profundidad: entero):
     nodos = hijos(j, campo(j, 0, "nodes"))
@@ -189,6 +209,8 @@ func leer_glb(ruta: texto) -> Modelo:
     si largo(b) < 20 o u32_de(b, 0) != 1179937895 o u32_de(b, 16) != 1313821514:
         devolver modelo_vacio("no es un .glb de glTF 2.0")
     n = u32_de(b, 12)
+    si u32_de(b,4) != 2 o n > largo(b)-28:
+        devolver modelo_vacio("cabecera inválida")
     j = leer_json(texto_de_bytes(b, 20, 20 + n))
     # El trozo binario (BIN), si lo hay, a la memoria de la máquina para leer sus números.
     inicio = 20 + n + 8

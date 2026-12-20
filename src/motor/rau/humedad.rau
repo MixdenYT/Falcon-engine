@@ -1,0 +1,6 @@
+# Fuente compartida por WebAssembly y el trazador Vulkan nativo.
+func tinte_humedo(humedad: decimal, metal: decimal) -> decimal:
+    devolver 1.0 - 0.42 * maximo(0.0, minimo(1.0, humedad)) * (1.0 - metal)
+
+func rugosidad_humeda(base: decimal, humedad: decimal) -> decimal:
+    devolver base * (1.0 - 0.88 * maximo(0.0, minimo(1.0, humedad)))

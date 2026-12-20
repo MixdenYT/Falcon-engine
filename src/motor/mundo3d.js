@@ -4,8 +4,10 @@ import { RECORTABLES, restarCajas, solapan } from './huecos.js';
 import { Lumbre } from './lumbre.js';
 import { EnlaceRTX } from './rtx.js';
 import { Controles3D } from './control3d.js';
-import { Tactico3D, radioPersonaje, alturaPersonaje } from './tactico3d.js';
+import { Tactico3D } from './tactico3d.js';
 import { Vehiculos3D } from './vehiculos3d.js';
+import { CamaraCoche } from './camara-coche.js';
+import { SonidoMotor } from './sonido-motor.js';
 import { resolverCalidad, AjusteAutomatico, CALIDADES } from './graficos.js';
 
 const RAD = Math.PI / 180;
@@ -25,6 +27,9 @@ export class Mundo3D {
     this.controles = new Controles3D(this);
     this.tactico = new Tactico3D(this);
     this.vehiculos = new Vehiculos3D(this);
+    this.camaraCoche = new CamaraCoche(this);
+    this.sonidoMotor = new SonidoMotor(this);
+    this._cajas = new WeakMap();   // malla → su caja en el mundo la última vez (cajaMundo)
     this.trazas = [];
   }
 
@@ -82,11 +87,16 @@ export class Mundo3D {
     const f = this.rtx.fotograma, r = this.renderer;
     r.setRenderTarget(null);
     if (!f) { r.setClearColor(0x000000, 1); r.clear(); return; }
-    if (!this._rtx || this._rtx.ancho !== f.ancho || this._rtx.alto !== f.alto) {
+    // De una textura compartida (f.cuadro, un VideoFrame: la gráfica lo copia sin pasar por la memoria) o de los
+    // píxeles leídos del archivo.
+    const compartida = !!f.cuadro || !!f.compartida;
+    if (!this._rtx || this._rtx.ancho !== f.ancho || this._rtx.alto !== f.alto || this._rtx.compartida !== compartida) {
       this._rtx?.textura.dispose();
-      const textura = new THREE.DataTexture(new Uint8Array(f.ancho * f.alto * 4), f.ancho, f.alto, THREE.RGBAFormat);
+      const textura = compartida ? new THREE.VideoFrameTexture() : new THREE.DataTexture(new Uint8Array(f.ancho * f.alto * 4), f.ancho, f.alto, THREE.RGBAFormat);
       textura.magFilter = textura.minFilter = THREE.LinearFilter;
       textura.generateMipmaps = false;
+      textura.flipY = false;
+      textura.colorSpace = THREE.NoColorSpace;
       if (!this._rtx) {
         // La imagen ya viene con su curva de color (la misma que va a la pantalla): se copia tal cual.
         const material = new THREE.ShaderMaterial({
@@ -100,15 +110,21 @@ export class Mundo3D {
         this._rtx = { escena, camara: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), material };
       }
       this._rtx.material.uniforms.mapa.value = textura;
-      Object.assign(this._rtx, { textura, ancho: f.ancho, alto: f.alto });
+      Object.assign(this._rtx, { textura, ancho: f.ancho, alto: f.alto, compartida, lista: false });
     }
     if (this.rtx.nuevo) {
-      const d = f.datos;
-      this._rtx.textura.image.data = d instanceof Uint8Array ? d : new Uint8Array(d);
-      this._rtx.textura.needsUpdate = true;
+      if (f.cuadro) this._rtx.textura.setFrame(f.cuadro);
+      else if (f.datos) {
+        const d = f.datos;
+        this._rtx.textura.image.data = d instanceof Uint8Array ? d : new Uint8Array(d);
+        this._rtx.textura.needsUpdate = true;
+      }
+      this._rtx.lista = true;
       this.rtx.nuevo = false;
     }
-    r.render(this._rtx.escena, this._rtx.camara);
+    if (this._rtx.lista) r.render(this._rtx.escena, this._rtx.camara);
+    // La imagen compartida ya está copiada en la textura del lienzo: se suelta (el trazador volverá a escribir en ella).
+    if (f.cuadro) { try { f.cuadro.close(); } catch {} f.cuadro = null; f.compartida = true; }
   }
 
   /**
@@ -153,6 +169,7 @@ export class Mundo3D {
   }
 
   destruir() {
+    this.sonidoMotor.cerrar();
     this.tactico.destruir();
     this.rtx?.parar();
     this.limpiarTrazas(true);
@@ -214,14 +231,24 @@ export class Mundo3D {
   cajaMundo(n) {
     const o = this.obj(n);
     if (!o) return null;
-    const b = new THREE.Box3().setFromObject(o.userData.malla || o);
-    if (b.isEmpty()) return null;
-    if (b.max.y - b.min.y < 0.2) b.min.y = b.max.y - 0.2;
-    return b;
+    const malla = o.userData.malla || o;
+    // Una malla suelta que sigue donde estaba (misma matriz y misma geometría) tiene la caja de la última vez: la física
+    // la pide para cada sólido en cada fotograma, y casi todos están quietos.
+    const sencilla = malla.isMesh && !malla.isSkinnedMesh && malla.children.length === 0;
+    const previa = sencilla ? this._cajas.get(malla) : null;
+    if (previa && previa.geo === malla.geometry && previa.limite === malla.geometry.boundingBox && mismaMatriz(previa.m, malla.matrixWorld.elements)) return previa.caja ? previa.caja.clone() : null;
+    const b = new THREE.Box3().setFromObject(malla);
+    let caja = null;
+    if (!b.isEmpty()) {
+      if (b.max.y - b.min.y < 0.2) b.min.y = b.max.y - 0.2;
+      caja = b;
+    }
+    if (sencilla) this._cajas.set(malla, { geo: malla.geometry, limite: malla.geometry.boundingBox, m: Float64Array.from(malla.matrixWorld.elements), caja: caja && caja.clone() });
+    return caja;
   }
 
   cajaPersonaje(n, pos) {
-    const r = radioPersonaje(n), h = alturaPersonaje(n);
+    const r = n.props.tactico ? 0.42 : 0.38, h = n._alturaColision || n.props.altura || 1.8;
     return new THREE.Box3(new THREE.Vector3(pos[0] - r, pos[1], pos[2] - r), new THREE.Vector3(pos[0] + r, pos[1] + h, pos[2] + r));
   }
 
@@ -244,7 +271,6 @@ export class Mundo3D {
       }
       F.preparar();
       this._duenosFisicaRau = duenos;
-      this._totalDuenosFisica = duenos.length;
     }
     return F;
   }
@@ -255,8 +281,7 @@ export class Mundo3D {
     const F = this.prepararFisicaRau(solidos);
     if (!F) return false;
     F.empezarPersonaje();
-    const duenos = this._duenosFisicaRau;
-    duenos.length = this._totalDuenosFisica;
+    const duenos = this._duenosFisicaRau.slice();
     if (n.props.tactico || n.grupos.has('enemigos_cqb')) {
       for (const otro of nodos) {
         if (otro === n || otro.tipo !== 'Personaje3D' || otro._muerto) continue;
@@ -266,8 +291,8 @@ export class Mundo3D {
         F.caja(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z, indice, true, false);
       }
     }
-    const radio = radioPersonaje(n);
-    const altura = alturaPersonaje(n);
+    const radio = n.props.tactico ? 0.42 : 0.38;
+    const altura = n._alturaColision || n.props.altura || 1.8;
     const alturaTecho = n.props.altura || 1.8;
     F.mover(
       pos[0], pos[1], pos[2], radio, altura, alturaTecho,
@@ -344,14 +369,18 @@ export class Mundo3D {
     this.escena.scene.updateMatrixWorld(true);
     const solidos = [];
     // Los huecos no chocan: parten la caja de los sólidos que tocan para poder pasar por ellos.
+    // Qué huecos recortan cada sólido lo decide la escena (Escena3D.revisarHuecos: los de su capa que ya tocaba al
+    // empezar) y lo deja en su malla; si aún no lo ha hecho, valen los de su capa que toca.
     const huecos = [];
-    for (const n of nodos) if (n.tipo === 'Malla3D' && n.props.modo === 'hueco' && n.visible !== false) { const b = this.cajaMundo(n); if (b) huecos.push(b); }
+    const capaHueco = (n) => Math.round(Number(n.props.capa_hueco) || 1);
+    for (const n of nodos) if (n.tipo === 'Malla3D' && n.props.modo === 'hueco' && n.visible !== false) { const b = this.cajaMundo(n); if (b) huecos.push(Object.assign(b, { capa: capaHueco(n) })); }
     for (const n of nodos) {
       if (n.tipo !== 'Malla3D' || n.props.modo === 'hueco' || n.props.colision === 'ninguna' || n.props.colision === 'area' || n.visible === false) continue;
       const b = this.cajaMundo(n);
       if (!b) continue;
       const movil = !!n.props.empujable;
-      const corta = !movil && huecos.length && RECORTABLES.includes(n.props.malla || 'cubo') ? huecos.filter(h => solapan(b, h)) : [];
+      const suyos = this.obj(n)?.userData.malla?.userData.cajasHuecos;
+      const corta = !movil && huecos.length && RECORTABLES.includes(n.props.malla || 'cubo') ? (suyos ? suyos.filter(h => solapan(b, h)) : huecos.filter(h => h.capa === capaHueco(n) && solapan(b, h))) : [];
       if (corta.length) for (const t of restarCajas(b, corta)) solidos.push({ n, b: t, movil });
       else solidos.push({ n, b, movil });
     }
@@ -408,7 +437,7 @@ export class Mundo3D {
               const libre = !solidos.some(o => o !== s && o.b.intersectsBox(b2) && b2.min.y < o.b.max.y - 0.05);
               if (libre) { s.n.props.posicion[i] += d; s.b.copy(b2); n._contactosSolidos.add(s.n); continue; }
             }
-            const mitad = radioPersonaje(n);
+            const mitad = n.props.tactico ? 0.42 : 0.38;
             if (d > 0) pos[i] = Math.min(pos[i], (i === 0 ? s.b.min.x : s.b.min.z) - mitad - 0.001);
             else pos[i] = Math.max(pos[i], (i === 0 ? s.b.max.x : s.b.max.z) + mitad + 0.001);
             n.enPared = true;
@@ -592,7 +621,7 @@ export class Mundo3D {
 
   puntoVista(n, factor = 0.8) {
     if (n === this.controles.jugador && n.props.tactico && this.controles.activo && this.controles.primeraPersona) return (this.camaraUsada || this.controles.camara).position.clone();
-    const p = new THREE.Vector3(...this.posicionGlobal(n)); p.y += alturaPersonaje(n) * factor; return p;
+    const p = new THREE.Vector3(...this.posicionGlobal(n)); p.y += (n._alturaColision || n.props.altura || 1.8) * factor; return p;
   }
 
   rayo(sx, sy) {
@@ -656,8 +685,10 @@ export class Mundo3D {
       }
       // Los scripts pueden hacer que un objeto proyecte sombra o no, y que emita luz.
       if (n.tipo === 'Malla3D' || n.tipo === 'Personaje3D') {
-        const p = n.props, firma = p.sombras + '|' + p.emision + '|' + p.intensidad_emision;
-        if (n._luzPrev !== undefined && n._luzPrev !== firma) {
+        // (Sin componer un texto por nodo y fotograma: se comparan los tres valores.)
+        const p = n.props, l = n._luzPrev;
+        const cambia = !l || l[0] !== p.sombras || l[1] !== p.emision || l[2] !== p.intensidad_emision;
+        if (l && cambia) {
           (o.userData.visual || o.userData.malla || o).traverse(x => { if (x.isMesh && !x.userData.hueco) x.castShadow = p.sombras !== false; });
           const malla = o.userData.malla;
           if (n.tipo === 'Malla3D' && malla && malla.isMesh && !malla.userData.hueco && !p.material) {
@@ -665,7 +696,7 @@ export class Mundo3D {
             if (mat.emissive) { mat.emissive.set(p.emision || '#000000'); mat.emissiveIntensity = p.intensidad_emision ?? 1.4; }
           }
         }
-        n._luzPrev = firma;
+        if (cambia) n._luzPrev = [p.sombras, p.emision, p.intensidad_emision];
       }
       if (n.tipo === 'Entorno') {
         // Los scripts pueden cambiar el cielo, la luz ambiental o los ajustes de Lumbre.
@@ -695,14 +726,20 @@ export class Mundo3D {
     let cam = this.camaraPorDefecto;
     // Un personaje con controles de tercera o primera persona lleva la cámara si esta va dentro
     // de él (o si la escena no tiene cámara).
-    const nodosVista = m.todos();
-    const jugador = this.controles.buscarJugador(nodosVista);
+    const jugador = this.controles.buscarJugador(m.todos());
     const jo = jugador && this.obj(jugador);
     let dentro = false;
     if (act && jo) for (let o = act.camara; o; o = o.parent) if (o === jo) { dentro = true; break; }
     this.controles.activo = !!jugador && (!act || dentro) && !m.camaraLibre;
+    // Sin personaje que la lleve, un coche que se conduce lleva la suya (src/motor/camara-coche.js): gira con el ratón
+    // atrapado, como la de los personajes (por eso `activo`: el clic atrapa el ratón y la rueda acerca), y esquiva paredes.
+    const coche = !this.controles.activo && !m.camaraLibre ? this.camaraCoche.buscar(m.todos()) : null;
     if (this.controles.activo) cam = this.controles.actualizarCamara(jugador, act ? act.nodo : null, dtR);
-    else if (act) {
+    else if (coche) {
+      this.controles.activo = true;
+      this.controles.jugador = null;
+      cam = this.camaraCoche.actualizar(coche, act ? act.nodo : null, m.pausado ? 0 : dtR);
+    } else if (act) {
       this.controles.mostrarCuerpo();
       cam = act.camara;
       aplicarTransformacion(cam, act.nodo.props);
@@ -714,20 +751,17 @@ export class Mundo3D {
       }
     }
     if (m.camaraLibre && m.camaraLibre.camara3d) cam = m.camaraLibre.camara3d;
+    // El motor del coche que se conduce (simulado en Rau: src/motor/sonido-motor.js).
+    this.sonidoMotor.actualizar(m.todos(), m.pausado);
     cam.aspect = ancho / Math.max(1, alto);
     cam.updateProjectionMatrix();
     this.camaraUsada = cam;
     const dtAnimacion = m.pausado || m.estado !== 'jugando' ? 0 : (m.dtPaso || dtR);
-    for (const n of nodosVista) {
+    for (const n of m.todos()) {
       if (n.tipo !== 'Personaje3D') continue;
-      const o = this.obj(n); o?.userData.animador?.actualizar(n, m.tiempo, dtAnimacion, m.nucleo?.visual3d);
+      const o = this.obj(n); o?.userData.animador?.actualizar(n, m.tiempo, dtAnimacion);
     }
     this.tactico.actualizar(dtAnimacion);
-    // Después del agarre y la cinemática inversa. Cada cámara (incluidas las sombras)
-    // comprueba la misma esfera sin cambiar la visibilidad global del personaje.
-    if (!this.rtx?.fotograma) for (const n of nodosVista) {
-      if (n.tipo === 'Personaje3D') this.obj(n)?.userData.animador?.actualizarLimites(m.nucleo?.visual3d);
-    }
     // Temblor de cámara
     const t = m.camara.tiempoTemblor > 0 ? m.camara.temblor * 0.004 * (m.camara.tiempoTemblor / m.camara.duracionTemblor) : 0;
     if (m.camara.tiempoTemblor > 0 && !m.pausado) m.camara.tiempoTemblor -= dtR * (m.velocidad || 1);
@@ -774,6 +808,11 @@ export class Mundo3D {
     this.controles.dibujarAyudas(c, m.lienzo.width, m.lienzo.height, v.escala || 1);
     this.tactico.dibujarHUD(c, m.lienzo.width, m.lienzo.height);
   }
+}
+
+function mismaMatriz(a, b) {
+  for (let i = 0; i < 16; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 function proxyDesplazado(c, ox, oy) {

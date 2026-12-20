@@ -1,0 +1,59 @@
+importar windows
+importar nativo.bufer
+externa "gdi32.dll" func ChoosePixelFormat(dc:entero,p:entero) -> i32
+externa "gdi32.dll" func SetPixelFormat(dc:entero,n:i32,p:entero) -> booleano
+externa "gdi32.dll" func SwapBuffers(dc:entero) -> booleano
+externa "opengl32.dll" func wglCreateContext(dc:entero) -> entero
+externa "opengl32.dll" func wglMakeCurrent(dc:entero,gl:entero) -> booleano
+externa "opengl32.dll" func wglDeleteContext(gl:entero) -> booleano
+externa "opengl32.dll" func glViewport(x:i32,yy:i32,w:i32,h:i32)
+externa "opengl32.dll" func glEnable(k:u32)
+externa "opengl32.dll" func glDisable(k:u32)
+externa "opengl32.dll" func glClearColor(r:f32,g:f32,b:f32,a:f32)
+externa "opengl32.dll" func glClear(k:u32)
+externa "opengl32.dll" func glMatrixMode(k:u32)
+externa "opengl32.dll" func glLoadIdentity()
+externa "opengl32.dll" func glPushMatrix()
+externa "opengl32.dll" func glPopMatrix()
+externa "opengl32.dll" func glRotated(a:decimal,x:decimal,yy:decimal,z:decimal)
+externa "opengl32.dll" func glTranslated(x:decimal,yy:decimal,z:decimal)
+externa "opengl32.dll" func glScaled(x:decimal,yy:decimal,z:decimal)
+externa "opengl32.dll" func glOrtho(a:decimal,b:decimal,c:decimal,d:decimal,e:decimal,f:decimal)
+externa "opengl32.dll" func glReadPixels(x:i32,yy:i32,w:i32,h:i32,f:u32,t:u32,b:entero)
+externa "opengl32.dll" func glLineWidth(an:f32)
+externa "opengl32.dll" func glLightfv(luz:u32,clave:u32,datos:entero)
+externa "opengl32.dll" func glPolygonMode(c:u32,m:u32)
+externa "opengl32.dll" func glCallList(i:u32)
+externa "glu32.dll" func gluPerspective(f:decimal,aspecto:decimal,cerca:decimal,lejos:decimal)
+externa "glu32.dll" func gluNewQuadric() -> entero
+externa "glu32.dll" func gluSphere(q:entero,r:decimal,lon:i32,lat:i32)
+externa "glu32.dll" func gluCylinder(q:entero,a:decimal,b:decimal,h:decimal,n:i32,k:i32)
+externa "glu32.dll" func gluDisk(q:entero,a:decimal,b:decimal,n:i32,k:i32)
+
+global dcgl = 0
+global contexto = 0
+global esfera = 0
+func iniciar_gl(v:entero) -> booleano:
+    dcgl = GetDC(v)
+    b = bufer(40)
+    poner_u16(b,0,40)
+    poner_u16(b,2,1)
+    poner_i32(b,4,37)
+    poner_u8(b,9,32)
+    poner_u8(b,23,24)
+    ok = SetPixelFormat(dcgl,ChoosePixelFormat(dcgl,b.dir),b.dir)
+    soltar_bufer(b)
+    contexto = wglCreateContext(dcgl)
+    si no ok o contexto == 0 o no wglMakeCurrent(dcgl,contexto):
+        devolver falso
+    esfera = gluNewQuadric()
+    direccion_luz = bufer(16)
+    poner_f32(direccion_luz,0,-0.43)
+    poner_f32(direccion_luz,4,0.72)
+    poner_f32(direccion_luz,8,0.54)
+    poner_f32(direccion_luz,12,0)
+    glLightfv(16384,4611,direccion_luz.dir)
+    soltar_bufer(direccion_luz)
+    glDisable(3024)
+    devolver verdadero
+

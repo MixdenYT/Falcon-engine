@@ -1,0 +1,169 @@
+# Reglas compartidas de entrada, catálogo y publicación de proyectos.
+importar documento
+importar json
+importar windows
+importar identidad
+importar nativo.bufer
+
+externa "kernel32.dll" func GetFileAttributesW(nombre:entero) -> u32
+externa "kernel32.dll" func GetFileSizeEx(h:entero,p:entero) -> booleano
+externa "msvcrt.dll" func memcmp(a:entero,b:entero,n:entero) -> i32
+
+func hoja_activo(f:texto) -> texto:
+    devolver subtexto(f,largo(padre_ruta(f)),largo(f))
+
+func extension_activo(f:texto) -> texto:
+    partes = dividir(minusculas(hoja_activo(f)),".")
+    si largo(partes)<2:
+        devolver ""
+    devolver partes[largo(partes)-1]
+
+func directorio_activo(f:texto) -> texto:
+    nombre = minusculas(hoja_activo(f))
+    si no relativa_valida(nombre) o empieza_con(nombre,".") o termina_con(nombre," ") o contiene(nombre,"\""):
+        devolver ""
+    partes = dividir(nombre,".")
+    si largo(partes)<2:
+        devolver ""
+    para i en rango(1,largo(partes)):
+        si contiene(["js","cjs","mjs","jsx","ts","tsx","rs","cpp","cc","c","cxx","c++","h","hpp","hh","hxx","cs","java","py","pyw","pyd","go","kt","kts","swift","dart","r","pl","sql","bas","asm","class","vb","vba","cmd","psm1","psd1","so","dylib","ocx","sys","vbe","wsf","hta","php","rb","lua","luau","gd","sh","bat","cmd","ps1","vbs","wasm","dll","exe","com","scr","msi","jar","lnk","html","htm","svg","shader","glsl","hlsl","spv","wgsl","zip","rar","7z"],recortar(partes[i])):
+            devolver ""
+    ext = partes[largo(partes)-1]
+    si ext == "rau":
+        devolver "scripts"
+    si ext == "bp":
+        devolver "blueprints"
+    si ext == "fscn":
+        devolver "escenas"
+    si ext == "mat":
+        devolver "materiales"
+    si contiene(["glb","gltf","fbx","obj","blend","dae","stl","ply","mtl","3ds","malla","usd","usda","usdc","vrm","abc"],ext):
+        devolver "modelos"
+    si contiene(["bvh","anim","animacion","anim3d","atlas","skel"],ext):
+        devolver "animaciones"
+    si contiene(["png","jpg","jpeg","bmp","webp","gif","tga","tif","tiff","psd","exr","hdr","dds","ktx","ktx2","ase","aseprite","avif"],ext):
+        devolver "texturas"
+    si contiene(["ogg","wav","mp3","flac","opus","aiff","m4a","mid"],ext):
+        devolver "sonidos"
+    si contiene(["ttf","otf","woff","woff2"],ext):
+        devolver "fuentes"
+    si contiene(["mp4","webm","mov","avi","mkv","ogv"],ext):
+        devolver "videos"
+    si contiene(["json","csv","tsv","txt","md","srt","vtt","po","tmj","tsj","ldtk"],ext):
+        devolver "datos"
+    devolver ""
+
+func entrada_activo(r:texto) -> entero:
+    a = ancho(reemplazar(r,"/","\\"))
+    atr = GetFileAttributesW(a.dir)
+    soltar_bufer(a)
+    si atr < 0 o atr >= 4294967295 o atr//1024%2 != 0:
+        devolver -1
+    devolver atr//16%2
+
+func abrir_activo(r:texto) -> entero:
+    si entrada_activo(r) != 0:
+        devolver -1
+    a = ancho(r)
+    h = CreateFileW(a.dir,2147483648,1,0,3,128,0)
+    soltar_bufer(a)
+    devolver h
+
+func iguales_activo(a:texto,b:texto) -> booleano:
+    x = abrir_activo(a)
+    si x == -1:
+        devolver falso
+    yb = abrir_activo(b)
+    si yb == -1:
+        CloseHandle(x)
+        devolver falso
+    bloque_a = bufer(65536)
+    bloque_b = bufer(65536)
+    n = bufer(16)
+    ok = GetFileSizeEx(x,n.dir) y GetFileSizeEx(yb,direccion(n,8)) y leer_i64(n,0)==leer_i64(n,8)
+    mientras ok:
+        ok = ReadFile(x,bloque_a.dir,65536,n.dir,0) y ReadFile(yb,bloque_b.dir,65536,direccion(n,4),0)
+        cuenta = leer_i32(n,0)
+        ok = ok y cuenta == leer_i32(n,4) y memcmp(bloque_a.dir,bloque_b.dir,cuenta)==0
+        si cuenta == 0:
+            romper
+    soltar_bufer(bloque_a)
+    soltar_bufer(bloque_b)
+    soltar_bufer(n)
+    CloseHandle(x)
+    CloseHandle(yb)
+    devolver ok
+
+func es_script_rau(r:texto) -> booleano:
+    devolver relativa_valida(r) y directorio_activo(r) == "scripts"
+
+func vinculos_admitidos(d:Documento) -> booleano:
+    para i en rango(largo(d.j.tipo)):
+        k = d.j.clave[i]
+        si k != "script" y k != "blueprint":
+            continuar
+        si d.j.tipo[i] == J_NADA:
+            continuar
+        si d.j.tipo[i] != J_TEXTO:
+            devolver falso
+        r = d.j.txt[i]
+        si r != "" y ((k == "script" y no es_script_rau(r)) o (k == "blueprint" y (no relativa_valida(r) o directorio_activo(r) != "blueprints"))):
+            devolver falso
+    devolver verdadero
+
+func cabecera_activo(f:texto) -> booleano:
+    h = abrir_activo(f)
+    si h == -1:
+        devolver falso
+    datos = bufer(80)
+    ok = GetFileSizeEx(h,direccion(datos,64)) y ReadFile(h,datos.dir,56,direccion(datos,72),0)
+    CloseHandle(h)
+    n = leer_i32(datos,72)
+    tam = leer_i64(datos,64)
+    marca = leer_i32(datos,0)
+    ext = extension_activo(f)
+    si leer_u16(datos,0)==23117 o marca==1179403647 o marca==1836278016 o marca==67324752 o leer_u16(datos,0)==8483:
+        ok = falso
+    si ext == "glb":
+        ok = ok y n >= 20 y marca == 1179937895 y leer_i32(datos,4)==2 y leer_i32(datos,8)==tam y leer_i32(datos,16)==1313821514
+    sino si ext == "png":
+        ok = ok y n >= 24 y marca == 1196314761 y leer_i32(datos,4)==169478669
+    sino si ext == "jpg" o ext == "jpeg":
+        ok = ok y n>=3 y leer_u16(datos,0)==55551 y leer_u8(datos,2)==255
+    sino si ext == "wav":
+        ok = ok y n>=12 y marca==1179011410 y leer_i32(datos,8)==1163280727
+    sino si contiene(["rau","txt","csv","md","tsv","vtt","srt","po"],ext):
+        si ext=="rau":
+            ok = ok y tam<=4000000
+        para i en rango(n):
+            si leer_u8(datos,i)==0:
+                ok = falso
+    sino si contiene(["fscn","mat","bp","malla","gltf","json","tmj","tsj","ldtk","falcon","anim3d"],ext):
+        ok = ok y tam>0 y tam<=67108864
+        si ok:
+            d = Documento(leer_archivo(f))
+            si ext == "fscn":
+                ok = escena_valida(d) y vinculos_admitidos(d)
+            sino:
+                ok = analizar(d)
+                si ok y ext=="anim3d":
+                    segundos = numero_en(d.j,0,"segundos",0.0)
+                    claves_clip = hijos(d.j,campo(d.j,0,"fotogramas"))
+                    ok = segundos>=0.01 y segundos<=86400.0 y largo(claves_clip)>=2 y largo(claves_clip)<=65536
+                    para n en claves_clip:
+                        si d.j.tipo[n]!=J_OBJETO:
+                            ok = falso
+                        para canal en ["posicion","rotacion"]:
+                            propiedad = campo(d.j,n,canal)
+                            si propiedad<0:
+                                continuar
+                            vals = hijos(d.j,propiedad)
+                            si largo(vals)!=3:
+                                ok = falso
+                            para dato en vals:
+                                si d.j.tipo[dato]!=J_NUMERO o abs(d.j.num[dato])>1000000.0:
+                                    ok = falso
+                si ok y (ext=="bp" o ext=="mat" o ext=="falcon"):
+                    ok = d.j.tipo[0]==J_OBJETO y vinculos_admitidos(d)
+    soltar_bufer(datos)
+    devolver ok

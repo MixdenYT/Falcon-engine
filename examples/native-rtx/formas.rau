@@ -1,6 +1,10 @@
 # Las formas básicas de Falcon (las de `geometriaPrimitiva` en src/motor/escena3d.js) como triángulos sueltos:
 # nueve números por triángulo. Con trazado de rayos, las curvas se suavizan en el shader (normal exacta de la
 # esfera, el cilindro y la cápsula), así que aquí bastan pocas caras.
+#
+# Todos los triángulos giran como los de three.js y los modelos glTF: en sentido antihorario vistos desde fuera, de
+# modo que (b − a) × (c − a) es la normal hacia fuera. El trazador descarta las caras de atrás con esa regla y orienta
+# las texturas con esa normal: con el giro al revés, las texturas salían en espejo y cabeza abajo.
 
 const F_CUBO = 0
 const F_ESFERA = 1
@@ -8,10 +12,11 @@ const F_CILINDRO = 2
 const F_PLANO = 3
 const F_CONO = 4
 const F_CAPSULA = 5
-const GAJOS = 96
+const GAJOS = 24
 
+# (Las formas de abajo se describen en sentido horario: `tri` les da la vuelta.)
 func tri(v: lista[decimal], a: lista[decimal], b: lista[decimal], c: lista[decimal]):
-    para p en [a, b, c]:
+    para p en [a, c, b]:
         para k en rango(3):
             agregar(v, p[k])
 
@@ -39,11 +44,15 @@ func lado(v: lista[decimal], r: decimal, y0: decimal, y1: decimal):
         b = 2 * PI * (i + 1) / GAJOS
         cuadro(v, [r * cos(a), y0, r * sen(a)], [r * cos(b), y0, r * sen(b)], [r * cos(b), y1, r * sen(b)], [r * cos(a), y1, r * sen(a)])
 
-func tapa(v: lista[decimal], r: decimal, y_: decimal):
+# Una tapa: la de arriba mira hacia +y y la de abajo hacia −y (giran al revés una de la otra).
+func tapa(v: lista[decimal], r: decimal, y_: decimal, arriba: booleano):
     para i en rango(GAJOS):
         a = 2 * PI * i / GAJOS
         b = 2 * PI * (i + 1) / GAJOS
-        tri(v, [0.0, y_, 0.0], [r * cos(a), y_, r * sen(a)], [r * cos(b), y_, r * sen(b)])
+        si arriba:
+            tri(v, [0.0, y_, 0.0], [r * cos(a), y_, r * sen(a)], [r * cos(b), y_, r * sen(b)])
+        sino:
+            tri(v, [0.0, y_, 0.0], [r * cos(b), y_, r * sen(b)], [r * cos(a), y_, r * sen(a)])
 
 # Los triángulos de una forma. `r` y `h` solo cuentan en la cápsula: radio y media altura del tramo recto.
 func malla_de(forma: entero, r: decimal, h: decimal) -> lista[decimal]:
@@ -52,12 +61,12 @@ func malla_de(forma: entero, r: decimal, h: decimal) -> lista[decimal]:
         casquete(v, 0.5, 0.0, -PI / 2, PI / 2, 16)
     sino si forma == F_CILINDRO:
         lado(v, 0.5, -0.5, 0.5)
-        tapa(v, 0.5, -0.5)
-        tapa(v, 0.5, 0.5)
+        tapa(v, 0.5, -0.5, falso)
+        tapa(v, 0.5, 0.5, verdadero)
     sino si forma == F_PLANO:
         cuadro(v, [-0.5, 0.0, -0.5], [0.5, 0.0, -0.5], [0.5, 0.0, 0.5], [-0.5, 0.0, 0.5])
     sino si forma == F_CONO:
-        tapa(v, 0.5, -0.5)
+        tapa(v, 0.5, -0.5, falso)
         para i en rango(GAJOS):
             a = 2 * PI * i / GAJOS
             b = 2 * PI * (i + 1) / GAJOS

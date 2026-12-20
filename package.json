@@ -1,7 +1,7 @@
 {
   "name": "falcon-engine",
   "productName": "Falcon Engine",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Motor de videojuegos 2D y 3D con el lenguaje Rau",
   "main": "src/principal/main.js",
   "author": "Falcon Engine",
@@ -12,8 +12,6 @@
     "prestart": "node herramientas/reconstruir-cqb.cjs",
     "pretest": "node herramientas/reconstruir-cqb.cjs",
     "test": "node pruebas/ejecutar.js",
-    "test:gpu": "node --input-type=module -e \"process.env.FALCON_GPU_FISICA='1'; await import('./pruebas/nativo-rtx.test.js')\"",
-    "test:editor": "node pruebas/editor-electron.mjs",
     "build:win": "node herramientas/construir.js win32 x64",
     "build:linux": "node herramientas/construir.js linux x64",
     "build:linux-arm": "node herramientas/construir.js linux arm64",

@@ -6,7 +6,6 @@ import { crearInferior } from '../paneles/inferior.js';
 import { menuNuevo } from './escena.js';
 import { NODOS, CATEGORIAS, TIPOS_DATO, pinesDe, tituloNodo, compatibles, idNodoBp, generadoDe } from '../../motor/blueprints.js';
 import { compilarBlueprint } from '../../motor/blueprints-rau.js';
-import { pinPreferido } from '../editor-rau.js';
 import { crearGrafo } from '../../ui/grafo.js';
 import { crearEditorCodigo } from '../../ui/editor-codigo.js';
 import { icono } from '../../ui/iconos.js';
@@ -212,25 +211,25 @@ export async function crearDisposicionBlueprints(contenedor) {
         }
         for (const f of bp().funciones) base.push({ def: 'fn_llamar', titulo: `Llamar ${f.nombre}`, cat: 'Variables', extra: { funcion: f.nombre } });
         if (doc.vista.grafo !== 'eventos') base.push({ def: 'fn_devolver', titulo: 'Devolver', cat: 'Variables' });
-        if (!ctx?.desde) return base;
-        const candidatos = [];
-        for (const o of base) {
-          const pin = pinPreferido(ctx.desde, defNodo({ def: o.def, ...o.extra }), compatibles);
-          if (pin) candidatos.push({ ...o, puntos: pin.puntos, destino: pin.pin.etq || pin.pin.n });
-        }
-        return candidatos.sort((a, b) => b.puntos - a.puntos);
+        return base.filter(o => {
+          if (!ctx || !ctx.desde) return true;
+          const tmp = { def: o.def, ...(o.extra || {}) };
+          const { entradas, salidas } = pinesDe(tmp, bp());
+          const lista2 = ctx.desde.lado === 's' ? entradas : salidas;
+          if (NODOS[o.def].soloValor && ctx.desde.lado === 's') return false;
+          return lista2.some(pp => ctx.desde.lado === 's' ? compatibles(ctx.desde.tipo, pp.t) : compatibles(pp.t, ctx.desde.tipo));
+        });
       };
-      const catalogo = opciones();
       const pintarLista = () => {
         const q = input.value.toLowerCase();
-        items = catalogo.filter(o => !q || o.titulo.toLowerCase().includes(q) || o.cat.toLowerCase().includes(q));
+        items = opciones().filter(o => !q || o.titulo.toLowerCase().includes(q) || o.cat.toLowerCase().includes(q));
         foco = Math.min(foco, Math.max(0, items.length - 1));
         let cat = '';
         lista.innerHTML = '';
         items.forEach((o, i) => {
           if (o.cat !== cat) { cat = o.cat; lista.append(el(`<div class="cat">${esc(cat)}</div>`)); }
           const c = CATEGORIAS.find(x => x.id === o.cat);
-          const it = el(`<div class="item ${i === foco ? 'foco' : ''}"><span class="marca-cat" style="background:${c ? c.color : '#888'}"></span>${esc(o.titulo)}${o.destino ? '<small style="margin-left:auto">' + esc(o.destino) + '</small>' : ''}</div>`);
+          const it = el(`<div class="item ${i === foco ? 'foco' : ''}"><span class="marca-cat" style="background:${c ? c.color : '#888'}"></span>${esc(o.titulo)}</div>`);
           it.onmousedown = (e) => { e.preventDefault(); elegir(o); };
           lista.append(it);
         });
@@ -265,13 +264,7 @@ export async function crearDisposicionBlueprints(contenedor) {
         pintar: (c) => {
           editorGen = crearEditorCodigo(c, { texto: resultado.codigo, soloLectura: true, tamFuente: 13 });
           resaltarCodigo();
-          const irAlOrigen = () => {
-            const linea = editorGen.lineaActual();
-            const origen = Object.entries(resultado.lineas).find(([, l]) => l === linea);
-            if (origen) irABloque(origen[0]);
-          };
-          c.addEventListener('dblclick', irAlOrigen);
-          return () => { c.removeEventListener('dblclick', irAlOrigen); editorGen && editorGen.destruir(); editorGen = null; };
+          return () => { editorGen && editorGen.destruir(); editorGen = null; };
         },
       },
     },
@@ -303,9 +296,10 @@ export async function crearDisposicionBlueprints(contenedor) {
     if (!n) {
       c.innerHTML = `<div class="cab-nodo-bp"><div class="caja-ico" style="color:var(--verde)">${icono('blueprint', '', 18)}</div><div><b>${esc(doc.nombre)}</b><span>Blueprint · ${bp().base ? esc(bp().base) : 'cualquier nodo'}</span></div></div>
         <p>${seleccion.length > 1 ? `${seleccion.length} bloques seleccionados. Pulsa Supr para borrarlos o C para rodearlos con un comentario.` : 'Selecciona un bloque para ver qué hace y cómo está conectado. Pulsa <b>Espacio</b> o haz clic derecho en el grafo para añadir bloques.'}</p>
-        ${[...resultado.errores, ...resultado.avisos].map(a => `<button type="button" class="problema ${resultado.avisos.includes(a) ? 'aviso' : ''}" data-nodo="${esc(a.nodo || '')}"><span class="marca-problema">!</span><span>${esc(a.mensaje)}</span></button>`).join('')}
+        ${resultado.errores.length ? `<div class="problema"><span class="marca-problema">!</span><div><b>${esc(resultado.errores[0].mensaje)}</b></div></div>` : ''}
+        ${resultado.avisos.slice(0, 4).map(a => `<div class="problema aviso"><span class="marca-problema">!</span><div class="crece" data-nodo="${esc(a.nodo)}"><span>${esc(a.mensaje)}</span></div></div>`).join('')}
         ${leyendaTipos()}<button class="btn principal ancho grande" data-a="probar" style="margin-top:20px">${icono('play', '', 14)}Compilar y probar</button>`;
-      $$('[data-nodo]', c).forEach(x => x.onclick = () => irABloque(x.dataset.nodo));
+      $$('[data-nodo]', c).forEach(x => x.onclick = () => grafo.centrarEn(x.dataset.nodo));
       $('[data-a=probar]', c).onclick = compilarYProbar;
       return;
     }
@@ -433,22 +427,7 @@ export async function crearDisposicionBlueprints(contenedor) {
     else { e.className = 'estado-compilado'; e.innerHTML = `${icono('check', '', 14)}Compilado a Rau`; }
   }
   async function compilar() { await guardar(doc); pintarEstado(); }
-  function irABloque(id) {
-    if (!id) return;
-    const k = Object.keys(bp().grafos).find(k => bp().grafos[k].nodos.some(n => n.id === id));
-    if (!k) return;
-    irAGrafo(k);
-    grafo.centrarEn(id);
-  }
-
-  async function compilarYProbar() {
-    if (!await guardar(doc)) {
-      const error = doc.ultimaCompilacion?.errores[0];
-      if (error) { irABloque(error.nodo); avisar(error.mensaje, 'error'); }
-      return;
-    }
-    await probar();
-  }
+  async function compilarYProbar() { await guardar(doc); await probar(); }
   $('[data-a=compilar]', panelGrafo).onclick = compilar;
   $('[data-a=codigo]', panelGrafo).onclick = () => { est._pestanaBp = 'generado'; inferior.mostrar('generado'); };
 

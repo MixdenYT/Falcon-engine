@@ -1,4 +1,3 @@
-import { documentos, instanciaEditor } from './editor-rau.js';
 // Estado compartido del editor: proyecto, documentos abiertos, selección y eventos.
 import { normalizarEscena, extension, nombreBase, sinExtension, tipoRecurso } from '../motor/proyecto.js';
 import { generadoDe } from '../motor/blueprints.js';
@@ -35,13 +34,12 @@ export const est = {
   vivos: new Map(),      // nombre de nodo → { valores }
   eventos: new Map(),    // eventos de lecciones → número de veces
   portapapeles: null,
-  espacios: [],
   ultimoDocDe: {},       // tipo → rel del último documento usado
 };
 
 export function tipoDocumento(rel) {
-  documentos.tipo(extension(rel));
-  return documentos.texto() || null;
+  const e = extension(rel);
+  return { fscn: 'escena', bp: 'blueprint', agl: 'script', rau: 'script', ara: 'script', mat: 'material', malla: 'malla' }[e] || null;
 }
 
 // ---------- Documentos ----------
@@ -51,10 +49,12 @@ export class Documento {
     this.tipo = tipo;
     this.datos = datos;
     this.sucio = false;
-    this.historial = instanciaEditor('Historial');
+    this.historial = [];
+    this.futuro = [];
+    this.ultimaFusion = null;
     this.vista = {};
     this.seleccion = [];
-    this.soloLectura = documentos.solo_lectura(rel);
+    this.soloLectura = rel.startsWith('generado/');
   }
 
   get nombre() { return nombreBase(this.rel); }
@@ -65,7 +65,14 @@ export class Documento {
 
   /** Aplica un cambio guardando el estado anterior para deshacer. */
   cambiar(fn, op = {}) {
-    if (this.historial.iniciar(op.fusionar || '', Date.now())) this.historial.guardar(this.instantanea());
+    const ahora = Date.now();
+    const fusionar = op.fusionar && this.ultimaFusion && this.ultimaFusion.clave === op.fusionar && ahora - this.ultimaFusion.t < 900;
+    if (!fusionar) {
+      this.historial.push(this.instantanea());
+      if (this.historial.length > 150) this.historial.shift();
+    }
+    this.futuro = [];
+    this.ultimaFusion = op.fusionar ? { clave: op.fusionar, t: ahora } : null;
     const r = fn(this.datos);
     this.marcarSucio();
     bus.emit('doc:cambio', { doc: this, op });
@@ -73,7 +80,6 @@ export class Documento {
   }
 
   marcarSucio() {
-    this.historial.modificar();
     if (!this.sucio) { this.sucio = true; bus.emit('doc:sucio', this); }
   }
 
@@ -82,17 +88,24 @@ export class Documento {
     if (this.tipo === 'escena') this.datos = normalizarEscena(this.datos);
   }
 
-  deshacer() { return this.recorrerHistorial(false); }
-  rehacer() { return this.recorrerHistorial(true); }
-
-  recorrerHistorial(adelante) {
-    const h = this.historial;
-    if (!(adelante ? h.siguientes() : h.anteriores())) return false;
-    h.recorrer(this.instantanea(), adelante);
-    this.restaurar(h.texto());
+  deshacer() {
+    if (!this.historial.length) return false;
+    this.futuro.push(this.instantanea());
+    this.restaurar(this.historial.pop());
+    this.ultimaFusion = null;
     this.marcarSucio();
     this.limpiarSeleccion();
-    bus.emit('doc:cambio', { doc: this, op: adelante ? { rehacer: true } : { deshacer: true } });
+    bus.emit('doc:cambio', { doc: this, op: { deshacer: true } });
+    return true;
+  }
+
+  rehacer() {
+    if (!this.futuro.length) return false;
+    this.historial.push(this.instantanea());
+    this.restaurar(this.futuro.pop());
+    this.marcarSucio();
+    this.limpiarSeleccion();
+    bus.emit('doc:cambio', { doc: this, op: { rehacer: true } });
     return true;
   }
 
@@ -105,32 +118,19 @@ export class Documento {
   get nodoSel() { return this.tipo === 'escena' && this.seleccion.length ? buscarNodo(this.datos.raiz, this.seleccion[this.seleccion.length - 1]) : null; }
 
   async guardar() {
-    if (this.soloLectura) return false;
-    // Serializar las escrituras de una pestaña para que una versión antigua
-    // nunca pueda terminar después de la nueva y sobrescribirla.
-    while (this.escribiendo) await this.escribiendo;
-    this.escribiendo = this.escribirVersion();
-    try { return await this.escribiendo; }
-    finally { this.escribiendo = null; }
-  }
-
-  async escribirVersion() {
     const p = est.proyecto;
-    const revision = this.historial.comenzar_guardado();
-    const datos = this.tipo === 'blueprint' ? structuredClone(this.datos) : this.datos;
-    if (this.tipo === 'script') await p.escribir(this.rel, datos);
-    else await p.escribirJSON(this.rel, datos);
+    if (this.soloLectura) return;
+    if (this.tipo === 'script') await p.escribir(this.rel, this.datos);
+    else await p.escribirJSON(this.rel, this.datos);
     if (this.tipo === 'blueprint') {
-      const r = compilarBlueprint(datos, this.rel);
+      const r = compilarBlueprint(this.datos, this.rel);
       const destino = generadoDe(this.rel);
       await p.escribir(destino, r.codigo);
       this.ultimaCompilacion = r;
       bus.emit('bp:compilado', { doc: this, resultado: r });
     }
-    if (!this.historial.vigente(revision)) return false;
     this.sucio = false;
     bus.emit('doc:guardado', this);
-    return true;
   }
 }
 
@@ -157,9 +157,8 @@ export async function abrirDocumento(rel, op = {}) {
     try { d = await cargarDocumento(rel); }
     catch (e) { bus.emit('log', { tipo: 'error', texto: `No se pudo abrir ${rel}: ${e.message}` }); return null; }
     if (!d) return null;
-    const abierto = documento(rel);
-    if (abierto) d = abierto;
-    else { est.docs.push(d); bus.emit('docs:lista'); }
+    est.docs.push(d);
+    bus.emit('docs:lista');
   }
   if (op.activar !== false) activarDocumento(d);
   return d;
@@ -177,7 +176,7 @@ export function cerrarDocumento(d) {
   est.docs.splice(i, 1);
   if (est.activo === d) {
     est.activo = null;
-    const sig = est.docs[documentos.siguiente(i, est.docs.length)];
+    const sig = est.docs[Math.min(i, est.docs.length - 1)];
     bus.emit('docs:lista');
     activarDocumento(sig || null);
   } else bus.emit('docs:lista');

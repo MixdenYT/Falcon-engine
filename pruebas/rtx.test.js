@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ordenesRTX, ordenCamara, MODOS_ESCALADO, CALIDADES_ESCALADO, complementosDe, modosEscalado, nivelesDe, archivoMalla, huesosMalla } from '../src/motor/rtx.js';
+import { ordenesRTX, ordenesHuecos, ordenCamara, MODOS_ESCALADO, CALIDADES_ESCALADO, complementosDe, modosEscalado, nivelesDe, archivoMalla, huesosMalla } from '../src/motor/rtx.js';
 import { createRequire } from 'node:module';
 import { writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { API_MOTOR } from '../src/rau/api-motor.js';
@@ -89,9 +89,9 @@ test('falcon-rayos.exe --enlace: traza la escena de prueba, sigue las órdenes d
   if (!existsSync(join(proyecto, 'proyecto.falcon'))) return t.skip('falta la escena de prueba (examples/native-rtx)');
   const W = 320, H = 180;
   const p = spawn(trazador, [proyecto, '--enlace', `--tamano=${W}x${H}`, '--fotogramas=' + archivo], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  let texto = '', sinVulkan = false;
+  let texto = '';
   const fotogramas = [];
-  const fin = new Promise((ok, error) => { p.once('error', error); p.once('close', ok); });
+  const fin = new Promise((ok) => p.on('exit', ok));
   p.stdout.setEncoding('utf8');
   p.stdout.on('data', (d) => {
     texto += d;
@@ -110,18 +110,234 @@ test('falcon-rayos.exe --enlace: traza la escena de prueba, sigue las órdenes d
         else p.stdin.end('q\n');
       }
       if (linea.startsWith('LISTO')) p.stdin.write('c 0 3 12 0 -0.24 -0.97 1 0 0 0 0.97 -0.24 60\nf\n');
-      if (/vkCreateDevice|vkCreateInstance|ray_query/.test(linea)) sinVulkan = true;
+      if (/vkCreateDevice|vkCreateInstance|ray_query/.test(linea)) t.skip('esta gráfica no tiene trazado de rayos por hardware');
     }
   });
   const codigo = await fin;
   rmSync(tmp, { recursive: true, force: true });
-  if (codigo !== 0 && sinVulkan) return t.skip('Vulkan no pudo iniciar el trazado de rayos');
+  if (t.skipped) return;
   assert.equal(codigo, 0, 'sale bien al recibir «q»');
   assert.equal(fotogramas.length, 2, 'un fotograma por cada «f»');
   assert.equal(fotogramas[0].length, W * H * 4, 'RGBA de 8 bits');
   // Hay escena (no es todo el mismo color) y la orden de la cámara se nota.
   const distintos = (px) => new Set(Array.from({ length: 200 }, (_, i) => px.readUInt32LE(4 * Math.floor(i * W * H / 200)))).size;
   assert.ok(distintos(fotogramas[0]) > 10, 'el primer fotograma tiene escena');
+});
+
+test('falcon-rayos.exe --enlace --compartir: la imagen va a texturas compartidas cuando el juego lo pide, y el archivo sigue de respaldo', { skip: motivoSalto, timeout: 60000 }, async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'falcon-compartida-')), archivo = join(tmp, 'f.bin');
+  const proyecto = join(raizFalcon, 'examples', 'native-rtx', 'escena-de-prueba');
+  if (!existsSync(join(proyecto, 'proyecto.falcon'))) return t.skip('falta la escena de prueba (examples/native-rtx)');
+  // El «juego» es esta prueba: el trazador deja los manejadores de sus texturas en este proceso.
+  const p = spawn(trazador, [proyecto, '--enlace', '--tamano=320x180', '--fotogramas=' + archivo, '--compartir=' + process.pid], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const lineas = [];
+  let texto = '', compartida = null, sin = '';
+  const fin = new Promise((ok) => p.on('exit', ok));
+  // Por el archivo, la comprobación (los dos caminos a la vez), por las texturas, y de vuelta al archivo.
+  const guion = ['f', 'C 2\nf', 'f', 'f', 'C 0\nf'];
+  const seguir = () => { const o = guion.shift(); if (o) p.stdin.write(o + '\n'); else p.stdin.end('q\n'); };
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', (d) => {
+    texto += d;
+    for (let i; (i = texto.indexOf('\n')) >= 0;) {
+      const linea = texto.slice(0, i).trim();
+      texto = texto.slice(i + 1);
+      if (/^COMPARTIDA /.test(linea)) compartida = linea.split(' ').slice(1).map(Number);
+      if (/^compartida: no/.test(linea)) sin = linea;
+      if (/vkCreateDevice|vkCreateInstance|ray_query/.test(linea)) t.skip('esta gráfica no tiene trazado de rayos por hardware');
+      if (linea.startsWith('LISTO')) { if (compartida) seguir(); else p.stdin.end('q\n'); }
+      const f = /^(ARCHIVO|TEXTURA) (\d+) /.exec(linea);
+      if (!f) continue;
+      lineas.push(linea.split(' ').slice(0, 2).join(' '));
+      // El fotograma de la comprobación da dos líneas: se sigue con la segunda.
+      if (!(f[1] === 'ARCHIVO' && +f[2] === 2)) seguir();
+    }
+  });
+  const codigo = await fin;
+  rmSync(tmp, { recursive: true, force: true });
+  if (t.skipped) return;
+  if (!compartida) return t.skip('esta gráfica no comparte texturas con Direct3D: ' + sin);
+  assert.equal(codigo, 0, 'sale bien al recibir «q»');
+  // «COMPARTIDA ancho alto» y cuatro manejadores, distintos y válidos en este proceso.
+  assert.deepEqual(compartida.slice(0, 2), [320, 180]);
+  assert.equal(new Set(compartida.slice(2)).size, 4, 'cuatro texturas');
+  assert.ok(compartida.slice(2).every(h => Number.isInteger(h) && h > 0));
+  assert.deepEqual(lineas, ['ARCHIVO 1', 'ARCHIVO 2', 'TEXTURA 2', 'TEXTURA 3', 'TEXTURA 4', 'ARCHIVO 5']);
+});
+
+test('falcon-rayos.exe --enlace: una malla en modo «hueco» abre el sólido que toca, y si se aparta, se cierra', { skip: motivoSalto, timeout: 60000 }, async (t) => {
+  // Un muro gris delante de una pantalla roja que brilla, visto de frente; en el centro del muro, un hueco que lo atraviesa.
+  const tmp = mkdtempSync(join(tmpdir(), 'falcon-huecos-')), archivo = join(tmp, 'f.bin');
+  const nodo = (id, tipo, props, hijos = []) => ({ id, nombre: id, tipo, props, hijos, visible: true });
+  const malla = (id, posicion, escala, extra) => nodo(id, 'Malla3D', { posicion, rotacion: [0, 0, 0], escala, malla: 'cubo', color: '#808080', ...extra });
+  mkdirSync(join(tmp, 'escenas'));
+  writeFileSync(join(tmp, 'proyecto.falcon'), JSON.stringify({ formato: 'falcon-proyecto', nombre: 'Huecos', escena_principal: 'escenas/e.fscn' }));
+  writeFileSync(join(tmp, 'escenas', 'e.fscn'), JSON.stringify({ formato: 'falcon-escena', version: 1, tipo: '3D', raiz: nodo('raiz', 'Nodo3D', { posicion: [0, 0, 0], rotacion: [0, 0, 0], escala: [1, 1, 1] }, [
+    nodo('entorno', 'Entorno', { cielo: '#000000', horizonte: '#000000', ambiente: 0.2, exposicion_automatica: false, resplandor: false }),
+    nodo('sol', 'Luz3D', { posicion: [0, 5, 10], rotacion: [-20, 0, 0], escala: [1, 1, 1], tipo_luz: 'sol', intensidad: 2, color: '#FFFFFF' }),
+    malla('muro', [0, 0, 0], [8, 8, 0.5], {}),
+    malla('pantalla', [0, 0, -3], [8, 8, 0.2], { color: '#FF0000', emision: '#FF0000', intensidad_emision: 3 }),
+    malla('hueco', [0, 0, 0], [1.5, 1.5, 2], { modo: 'hueco' }),
+    // Otro hueco, oculto: no recorta.
+    { ...malla('oculto', [2.5, 0, 0], [1, 1, 2], { modo: 'hueco' }), visible: false },
+  ]) }));
+  const W = 320, H = 180;
+  const p = spawn(trazador, [tmp, '--enlace', `--tamano=${W}x${H}`, '--fotogramas=' + archivo], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  // Mirando al muro desde z = 6: ojo, delante, derecha, arriba y campo de visión.
+  const camara = 'c 0 0 6 0 0 -1 1 0 0 0 1 0 60\n';
+  // Sin que el juego diga qué recorta el hueco (no recorta nada: lo que solo pasa por él queda entero); cuando lo
+  // dice («x»); con el hueco apartado a un lado (se abre allí y se cierra en el centro) y oculto.
+  const pasos = ['', 'x muro hueco oculto\n', 't hueco 2.5 0 0 0 0 0 1.5 1.5 2\n', 'v hueco 0\n'];
+  const fotos = [];
+  let texto = '', salto = '';
+  const fin = new Promise((ok) => p.on('exit', ok));
+  // El color (r, g, b) de un punto de la imagen, en fracciones de su ancho y su alto.
+  const punto = (px, fx, fy) => { const o = 4 * (Math.floor(fy * H) * W + Math.floor(fx * W)); return [px[o], px[o + 1], px[o + 2]]; };
+  const pedir = () => { const orden = pasos.shift(); if (orden === undefined) p.stdin.end('q\n'); else p.stdin.write(orden + camara + 'f\n' + 'f\n' + 'f\n'); };
+  let pendientes = 0;
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', (d) => {
+    texto += d;
+    for (let i; (i = texto.indexOf('\n')) >= 0;) {
+      const linea = texto.slice(0, i).trim();
+      texto = texto.slice(i + 1);
+      if (/vkCreateDevice|vkCreateInstance|ray_query/.test(linea)) salto = 'esta gráfica no tiene trazado de rayos por hardware';
+      if (linea.startsWith('LISTO')) { pendientes = 3; pedir(); }
+      const m = /^ARCHIVO (\d+) (\d+) (\d+) (\d+) (\d+)$/.exec(linea);
+      if (!m) continue;
+      // De cada paso, el tercer fotograma (los dos primeros dejan asentarse lo acumulado).
+      if (--pendientes > 0) continue;
+      const px = Buffer.alloc(+m[4]), fd = openSync(archivo, 'r');
+      readSync(fd, px, 0, px.length, +m[5]); closeSync(fd);
+      fotos.push(px);
+      pendientes = 3;
+      pedir();
+    }
+  });
+  const codigo = await fin;
+  rmSync(tmp, { recursive: true, force: true });
+  if (salto) return t.skip(salto);
+  assert.equal(codigo, 0, 'sale bien al recibir «q»');
+  assert.equal(fotos.length, 4);
+  const [sinPareja] = fotos.splice(0, 1);
+  assert.ok(!(punto(sinPareja, 0.5, 0.5)[0] > 150 && punto(sinPareja, 0.5, 0.5)[1] < 80), 'un hueco no recorta lo que el juego no le ha dado: ' + punto(sinPareja, 0.5, 0.5));
+  const rojo = ([r, g, b]) => r > 150 && g < 80 && b < 80, gris = ([r, g, b]) => r > 40 && Math.abs(r - g) < 25 && Math.abs(g - b) < 25;
+  // El centro del muro, el punto donde queda el hueco al apartarlo (x = 2,5 m) y una esquina.
+  const centro = fotos.map(f => punto(f, 0.5, 0.5)), lado = fotos.map(f => punto(f, 0.7, 0.5)), esquina = fotos.map(f => punto(f, 0.2, 0.2));
+  assert.ok(rojo(centro[0]), 'por el hueco se ve la pantalla de detrás: ' + centro[0]);
+  assert.ok(gris(lado[0]) && gris(esquina[0]), `el resto del muro sigue ahí (y el hueco oculto no recorta): ${lado[0]} · ${esquina[0]}`);
+  assert.ok(gris(centro[1]) && rojo(lado[1]), `al apartar el hueco, se cierra donde estaba y se abre donde está: ${centro[1]} · ${lado[1]}`);
+  assert.ok(gris(centro[2]) && gris(lado[2]), `oculto, deja de recortar: ${centro[2]} · ${lado[2]}`);
+});
+
+test('falcon-rayos.exe --enlace: un modelo que manda el juego se recorta por la transparencia de su textura', { skip: motivoSalto, timeout: 60000 }, async (t) => {
+  // Una pantalla roja que brilla y, delante, un plano que manda el juego (orden «M») con una textura de dos píxeles:
+  // el de la izquierda, verde; el de la derecha, transparente. Primero recortado por su textura y luego sin recortar.
+  const tmp = mkdtempSync(join(tmpdir(), 'falcon-recorte-')), archivo = join(tmp, 'f.bin');
+  const nodo = (id, tipo, props, hijos = []) => ({ id, nombre: id, tipo, props, hijos, visible: true });
+  mkdirSync(join(tmp, 'escenas'));
+  writeFileSync(join(tmp, 'proyecto.falcon'), JSON.stringify({ formato: 'falcon-proyecto', nombre: 'Recorte', escena_principal: 'escenas/e.fscn' }));
+  writeFileSync(join(tmp, 'escenas', 'e.fscn'), JSON.stringify({ formato: 'falcon-escena', version: 1, tipo: '3D', raiz: nodo('raiz', 'Nodo3D', { posicion: [0, 0, 0], rotacion: [0, 0, 0], escala: [1, 1, 1] }, [
+    nodo('entorno', 'Entorno', { cielo: '#000000', horizonte: '#000000', ambiente: 0.2, exposicion_automatica: false, resplandor: false }),
+    nodo('pantalla', 'Malla3D', { posicion: [0, 0, -3], rotacion: [0, 0, 0], escala: [8, 8, 0.2], malla: 'cubo', color: '#FF0000', emision: '#FF0000', intensidad_emision: 3 }),
+  ]) }));
+  const attr = (a, n) => ({ count: a.length / n, getX: (i) => a[i * n], getY: (i) => a[i * n + 1], getZ: (i) => a[i * n + 2], getComponent: (i, c) => a[i * n + c] });
+  // Un cuadrado de 4 m mirando a la cámara (+z), con la u de izquierda a derecha.
+  const plano = (alphaTest) => ({
+    geometry: { index: null, attributes: { position: attr([-2, -2, 0, 2, -2, 0, 2, 2, 0, -2, -2, 0, 2, 2, 0, -2, 2, 0], 3), normal: attr([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3), uv: attr([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2) } },
+    material: { color: { r: 1, g: 1, b: 1 }, roughness: 0.9, metalness: 0, alphaTest, map: { flipY: false } },
+  });
+  const textura = { ancho: 2, alto: 1, datos: new Uint8Array([0, 255, 0, 255, 0, 255, 0, 0]) };
+  writeFileSync(join(tmp, 'recortada.bin'), Buffer.from(archivoMalla(plano(0.5), textura)));
+  writeFileSync(join(tmp, 'entera.bin'), Buffer.from(archivoMalla(plano(0), textura)));
+  // Los huesos: una malla sin huesos lleva uno, su matriz (aquí, la identidad: 3 filas de 4).
+  writeFileSync(join(tmp, 'huesos.bin'), Buffer.from(new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]).buffer));
+  const W = 320, H = 180;
+  const p = spawn(trazador, [tmp, '--enlace', `--tamano=${W}x${H}`, '--fotogramas=' + archivo], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const camara = 'c 0 0 6 0 0 -1 1 0 0 0 1 0 60\n';
+  const pasos = [
+    `H ${join(tmp, 'huesos.bin')}\nM g1 ${join(tmp, 'recortada.bin')}\nM g2 ${join(tmp, 'entera.bin')}\ni m1 g1\nh m1 1 0\nv m1 1\n`,
+    'v m1 0\ni m2 g2\nh m2 1 0\nv m2 1\n',
+  ];
+  const fotos = [], avisos = [];
+  let texto = '', salto = '', pendientes = 0;
+  const fin = new Promise((ok) => p.on('exit', ok));
+  const punto = (px, fx, fy) => { const o = 4 * (Math.floor(fy * H) * W + Math.floor(fx * W)); return [px[o], px[o + 1], px[o + 2]]; };
+  const pedir = () => { const orden = pasos.shift(); if (orden === undefined) p.stdin.end('q\n'); else p.stdin.write(orden + camara + 'f\n' + 'f\n' + 'f\n' + 'f\n'); };
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', (d) => {
+    texto += d;
+    for (let i; (i = texto.indexOf('\n')) >= 0;) {
+      const linea = texto.slice(0, i).trim();
+      texto = texto.slice(i + 1);
+      if (/vkCreateDevice|vkCreateInstance|ray_query/.test(linea)) salto = 'esta gráfica no tiene trazado de rayos por hardware';
+      if (/^malla /.test(linea)) avisos.push(linea);
+      if (linea.startsWith('LISTO')) { pendientes = 4; pedir(); }
+      const m = /^ARCHIVO (\d+) (\d+) (\d+) (\d+) (\d+)$/.exec(linea);
+      if (!m || --pendientes > 0) continue;
+      const px = Buffer.alloc(+m[4]), fd = openSync(archivo, 'r');
+      readSync(fd, px, 0, px.length, +m[5]); closeSync(fd);
+      fotos.push(px);
+      pendientes = 4;
+      pedir();
+    }
+  });
+  const codigo = await fin;
+  rmSync(tmp, { recursive: true, force: true });
+  if (salto) return t.skip(salto);
+  assert.equal(codigo, 0, 'sale bien al recibir «q»');
+  assert.deepEqual(avisos, []);
+  assert.equal(fotos.length, 2);
+  const rojo = ([r, g, b]) => r > 150 && g < 80 && b < 80;
+  // El plano ocupa el centro: su mitad izquierda (el píxel verde) y su mitad derecha (el transparente).
+  const izquierda = fotos.map(f => punto(f, 0.42, 0.5)), derecha = fotos.map(f => punto(f, 0.58, 0.5)), fuera = fotos.map(f => punto(f, 0.5, 0.15));
+  assert.ok(rojo(fuera[0]) && rojo(fuera[1]), 'por encima del plano se ve la pantalla: ' + fuera);
+  assert.ok(!rojo(izquierda[0]) && izquierda[0][1] > izquierda[0][0], 'lo opaco de la textura tapa (y es verde): ' + izquierda[0]);
+  assert.ok(rojo(derecha[0]), 'por lo transparente se ve la pantalla de detrás: ' + derecha[0]);
+  assert.ok(!rojo(izquierda[1]) && !rojo(derecha[1]), `sin recortar, el plano entero tapa: ${izquierda[1]} · ${derecha[1]}`);
+});
+
+test('ordenesHuecos: le dice al trazador qué huecos recortan cada malla, solo cuando cambia', () => {
+  const muro = { id: 'muro', tipo: 'Malla3D', props: {} }, puerta = { id: 'puerta', tipo: 'Malla3D', props: { modo: 'hueco' } }, silla = { id: 'silla', tipo: 'Malla3D', props: {} };
+  const malla = (huecosNodos) => ({ userData: { malla: { userData: { huecosNodos } } } });
+  const escena = { nodos: new Map([['muro', muro], ['puerta', puerta], ['silla', silla]]), objetos: new Map([['muro', malla([puerta])], ['puerta', malla(undefined)], ['silla', malla([])]]) };
+  const previo = new Map();
+  assert.deepEqual(ordenesHuecos(escena, previo), ['x muro puerta']);
+  assert.deepEqual(ordenesHuecos(escena, previo), [], 'sin cambios no se manda nada');
+  // El hueco se oculta: la escena deja de contarlo y el muro se cierra.
+  escena.objetos.set('muro', malla([]));
+  // Y el hueco, que ya no tiene nada que restar, deja de trazarse (su forma no es «opaca»: costaba cada rayo que la cruzaba).
+  assert.deepEqual(ordenesHuecos(escena, previo), ['x muro', 'v puerta 0']);
+  assert.deepEqual(ordenesHuecos(escena, previo), []);
+  // Si el juego dice en ese fotograma que el hueco se ve, se le vuelve a quitar; y cuando vuelve a recortar algo, vuelve.
+  assert.deepEqual(ordenesHuecos(escena, previo, ['v puerta 1']), ['v puerta 0']);
+  escena.objetos.set('muro', malla([puerta]));
+  assert.deepEqual(ordenesHuecos(escena, previo), ['x muro puerta', 'v puerta 1']);
+  // Cuando el trazador ya tiene la malla recortada (la manda el juego como triángulos opacos), no hay nada que restarle.
+  escena.objetos.get('muro').userData.malla.userData.rtxViva = true;
+  assert.deepEqual(ordenesHuecos(escena, previo), ['x muro', 'v puerta 0']);
+});
+
+test('ordenesRTX: un nodo quieto no rehace sus órdenes, y si se vacía lo enviado se manda todo otra vez', () => {
+  const a = { idOrigen: 'a', props: { posicion: [1, 2, 3], rotacion: [0, 0, 0], escala: [1, 1, 1], color: '#ffffff' }, visible: true };
+  const b = { idOrigen: 'b', props: { posicion: [0, 0, 0] }, visible: true };
+  const nodos = new Map([[1, a], [2, b]]), previo = new Map();
+  const todo = ordenesRTX(nodos, previo);
+  assert.equal(todo.length, 5, 't y v de cada uno, y el color de a');
+  assert.deepEqual(ordenesRTX(nodos, previo), []);
+  // Cambiar el vector entero o uno de sus números se nota igual.
+  a.props.posicion[1] = 5;
+  assert.deepEqual(ordenesRTX(nodos, previo), ['t a 1 5 3 0 0 0 1 1 1']);
+  b.props.posicion = [0, 0, 7];
+  assert.deepEqual(ordenesRTX(nodos, previo), ['t b 0 0 7 0 0 0 1 1 1']);
+  // Un nodo que deja la escena y otro que entra, en el mismo fotograma.
+  const c = { idOrigen: 'c', props: { posicion: [9, 0, 0] }, visible: true };
+  nodos.delete(2); nodos.set(3, c);
+  assert.deepEqual(ordenesRTX(nodos, previo), ['t c 9 0 0 0 0 0 1 1 1', 'v c 1', 'v b 0']);
+  assert.deepEqual(ordenesRTX(nodos, previo), []);
+  // El trazador arranca de nuevo (EnlaceRTX.iniciar vacía `previo`): no sabe nada.
+  previo.clear();
+  assert.equal(ordenesRTX(nodos, previo).length, 5);
 });
 
 // ---- Un script de Rau de verdad gobierna el trazado de rayos, el reescalado, la sombra y la luz propia ----
@@ -252,6 +468,11 @@ test('mallas dinámicas: el archivo de una malla y las matrices de sus huesos (l
   // La v de una textura volteada (flipY) se da la vuelta: en el trazador la v = 0 es la primera fila.
   assert.deepEqual([uv[0], uv[1], uv[5]], [0, 1, 0]);
   assert.deepEqual([...new Uint8Array(buf, 64 + 216)], [10, 20, 30, 255]);
+  // Detrás del material: si la textura recorta la malla (alphaTest, el «MASK» de glTF) y si no da sombra.
+  assert.deepEqual([cab.getFloat32(48, true), cab.getFloat32(52, true)], [0, 0]);
+  const recortada = new DataView(archivoMalla({ ...malla, castShadow: false, material: { ...malla.material, alphaTest: 0.5 } }, { ancho: 1, alto: 1, datos: new Uint8Array(4) }));
+  assert.deepEqual([recortada.getFloat32(48, true), recortada.getFloat32(52, true)], [1, 1]);
+  assert.equal(new DataView(archivoMalla({ ...malla, material: { ...malla.material, alphaTest: 0.5 } })).getFloat32(48, true), 0, 'sin textura no hay nada que recortar');
   const h = new Float32Array(12);
   assert.equal(huesosMalla(malla, h), 1);
   assert.deepEqual([...h], [1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7]);

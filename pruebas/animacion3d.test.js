@@ -1,4 +1,3 @@
-import { nucleoRau } from '../src/motor/nucleo-rau.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -96,51 +95,4 @@ test('rig: dos disparos consecutivos reinician el clip de disparar', () => {
   const r = rig(), clip = new THREE.AnimationClip('fire', 0.2, [new THREE.NumberKeyframeTrack('RightArm.rotation[z]', [0, 0.2], [0, 0.2])]), a = new Animador3D(r.root, { fire: clip });
   const n = { _tactico: { animacion: 'fire', hasta: 1, evento: 1 } }; a.actualizar(n, 0, 0.05); a.actualizar(n, 0.05, 0.05); const t = a.actual.time;
   n._tactico.evento = 2; a.actualizar(n, 0.1, 0.01); assert.ok(a.actual.time < t); a.destruir();
-});
-
-const visual = (await nucleoRau()).visual3d;
-
-test('la envolvente de Rau contiene la piel deformada y permite descartar por cámara', async () => {
-  const r = normalizarRig(clonarRig(await rigReal('operador')), 1.78);
-  const clip = THREE.AnimationClip.parse(JSON.parse(fs.readFileSync(new URL('../recursos/cqb/modelos/animaciones/operador-aim.json', import.meta.url))));
-  const a = new Animador3D(r, { aim: clip });
-  assert.ok(a.limites.length > 0);
-  const camara = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
-  const frustum = new THREE.Frustum().setFromProjectionMatrix(camara.projectionMatrix);
-  const v = new THREE.Vector3();
-  for (const x of [0, 100, 0]) {
-    r.position.set(x, 0, -6);
-    a.actualizar({}, 0, 0.04, visual);
-    a.actualizarLimites(visual);
-    for (const { malla } of a.limites) {
-      assert.equal(malla.frustumCulled, true);
-      assert.equal(frustum.intersectsObject(malla), x === 0);
-      for (let i = 0; i < malla.geometry.attributes.position.count; i++) {
-        assert.ok(malla.boundingSphere.containsPoint(malla.getVertexPosition(i, v)));
-      }
-    }
-  }
-  a.actualizarLimites(null);
-  assert.ok(a.limites.every(d => !d.malla.frustumCulled));
-  a.destruir();
-});
-
-test('mezcla en Rau mantiene el peso y la fase al interrumpir caminar y correr', () => {
-  const clips = Object.fromEntries(['aim', 'walk', 'run'].map(k => [k, new THREE.AnimationClip(k, k === 'run' ? 0.5 : 1, [])]));
-  const a = new Animador3D(new THREE.Group(), clips);
-  a.actualizar({}, 0, 0.05, visual);
-  a.actualizar({ vx: 1.6 }, 0, 0.03, visual);
-  assert.equal(a.actual.getEffectiveWeight(), 0.15625);
-  const fase = a.actual.time;
-  a.actualizar({ vx: 3.6, _correr: true }, 0, 0, visual);
-  assert.equal(a.actual.time, fase * 0.5);
-  for (let i = 0; i < 5; i++) {
-    a.actualizar({ vx: 3.6, _correr: true }, 0, 0.04, visual);
-    const suma = [...a.acciones.values()].filter(c => c.isScheduled()).reduce((s, c) => s + c.getEffectiveWeight(), 0);
-    assert.ok(Math.abs(suma - 1) < 1e-10);
-  }
-  assert.equal(a.actual.getEffectiveWeight(), 1);
-  assert.equal(a.acciones.get('walk').isScheduled(), false);
-  assert.equal(visual.margenMs(60, 60), 0);
-  a.destruir();
 });

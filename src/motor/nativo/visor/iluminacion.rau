@@ -1,0 +1,80 @@
+importar nativo.bufer
+externa "opengl32.dll" func wglGetProcAddress(n:entero) -> entero
+externa "rau:indirecta" func crear_programa_gl(fn:entero) -> u32
+externa "rau:indirecta" func crear_shader_gl(fn:entero,t:u32) -> u32
+externa "rau:indirecta" func fuente_gl(fn:entero,s:u32,n:i32,p:entero,l:entero)
+externa "rau:indirecta" func ejecutar_gl(fn:entero,i:u32)
+externa "rau:indirecta" func comprobar_gl(fn:entero,s:u32,k:u32,p:entero)
+externa "rau:indirecta" func vincular_gl(fn:entero,p:u32,s:u32)
+externa "rau:indirecta" func ubicar_gl(fn:entero,p:u32,s:entero) -> i32
+externa "rau:indirecta" func uniforme_gl(fn:entero,i:i32,v:i32)
+externa "rau:indirecta" func escalar_gl(fn:entero,i:i32,v:f32)
+externa "rau:indirecta" func matriz_gl(fn:entero,i:i32,n:i32,invertir:u32,p:entero)
+externa "opengl32.dll" func glGetFloatv(k:u32,p:entero)
+externa "opengl32.dll" func glCopyTexSubImage2D(t:u32,n:i32,x:i32,yy:i32,a:i32,b:i32,w:i32,h:i32)
+externa "glu32.dll" func gluLookAt(x:decimal,yy:decimal,z:decimal,cx:decimal,cy:decimal,cz:decimal,ax:decimal,ay:decimal,az:decimal)
+externa "glu32.dll" func gluBuild2DMipmaps(t:u32,c:i32,w:i32,h:i32,f:u32,k:u32,p:entero) -> i32
+
+global programa_gl = 0
+global usar_gl = 0
+global unidad_gl = 0
+global dato_gl = 0
+global luz_gl = 0
+global mapa_gl = 0
+global recibe_gl = 0
+global paso_gl = 0
+global luz_matriz_gl = 0
+global a_luz = bufer(64)
+global sombra_v = falso
+global tam_sombra = 0
+
+func rutina_gl(s:texto) -> entero:
+    b = bufer(128)
+    poner_texto(b,0,s)
+    f = wglGetProcAddress(b.dir)
+    soltar_bufer(b)
+    si f<=3:
+        fallar("El controlador de OpenGL no admite "+s)
+    devolver f
+
+func ubicar(nombre:texto) -> entero:
+    b = bufer(128)
+    poner_texto(b,0,nombre)
+    i = ubicar_gl(rutina_gl("glGetUniformLocation"),programa_gl,b.dir)
+    soltar_bufer(b)
+    devolver i
+
+func enlazar_shader(tipo:entero,codigo:texto):
+    b = bufer(largo(bytes(codigo))+24)
+    poner_texto(b,16,codigo)
+    poner_i64(b,0,direccion(b,16))
+    shader = crear_shader_gl(rutina_gl("glCreateShader"),tipo)
+    fuente_gl(rutina_gl("glShaderSource"),shader,1,b.dir,0)
+    ejecutar_gl(rutina_gl("glCompileShader"),shader)
+    comprobar_gl(rutina_gl("glGetShaderiv"),shader,35713,b.dir)
+    si leer_i32(b,0)!=1:
+        fallar("No se pudo compilar el sombreado del visor")
+    vincular_gl(rutina_gl("glAttachShader"),programa_gl,shader)
+    ejecutar_gl(rutina_gl("glDeleteShader"),shader)
+    soltar_bufer(b)
+
+func preparar_programa():
+    programa_gl = crear_programa_gl(rutina_gl("glCreateProgram"))
+    enlazar_shader(35633,"#version 120\nvarying vec3 vista;\nvarying vec3 normalV;\nvarying vec4 tinte;\nvarying vec2 uv;\nvarying vec4 sombra;\nuniform mat4 aLuz;\nvoid main(){{\n  vec4 v=gl_ModelViewMatrix*gl_Vertex;\n  vista=v.xyz;\n  normalV=normalize(gl_NormalMatrix*gl_Normal);\n  uv=(gl_TextureMatrix[0]*gl_MultiTexCoord0).xy;\n  tinte=gl_Color;\n  sombra=aLuz*gl_Vertex;\n  gl_Position=gl_ProjectionMatrix*v;\n}}")
+    enlazar_shader(35632,"#version 120\nvarying vec3 vista;\nvarying vec3 normalV;\nvarying vec4 tinte;\nvarying vec2 uv;\nvarying vec4 sombra;\nuniform int luces;\nuniform int mapa;\nuniform int recibe;\nuniform float paso;\nuniform sampler2D profundidad;\nuniform sampler2D base;\nfloat visibilidad(vec3 p,float dif){{\n  vec3 q=p*.5+.5;\n  if(recibe==0||q.z<0.0||q.z>1.0||any(lessThan(q.xy,vec2(.002)))||any(greaterThan(q.xy,vec2(.998))))return 1.0;\n  float t=0.0;\n  float z=q.z-max(.0004,.0016*(1.-dif));\n  for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){{\n    t+=step(z,texture2D(profundidad,q.xy+vec2(float(x),float(y))*paso).r);\n  }}\n  return .2+.8*t/9.;\n}}\nvoid main(){{\n  vec4 albedo=tinte;\n  if(mapa!=0)albedo*=texture2D(base,uv);\n  vec3 n=normalize(normalV);\n  if(!gl_FrontFacing)n=-n;\n  vec3 luz=gl_LightModel.ambient.rgb*(.62+.26*n.y);\n  vec3 brillo=vec3(0.);\n  for(int i=0;i<8;i++){{\n    if(i>=luces)break;\n    vec4 p=gl_LightSource[i].position;\n    vec3 dir=p.xyz-vista*p.w;\n    float d2=max(dot(dir,dir),.001);\n    vec3 l=dir*inversesqrt(d2);\n    float ndl=max(dot(n,l),0.);\n    float k=p.w==0.?1.:1./(.85+d2*.78);\n    if(i==0 && p.w==0.)k*=visibilidad(sombra.xyz,ndl);\n    vec3 energia=k*gl_LightSource[i].diffuse.rgb;\n    luz+=ndl*energia;\n    brillo+=pow(max(dot(n,normalize(l-normalize(vista))),0.),44.)*.065*energia;\n  }}\n  vec3 rgb=albedo.rgb*luz+brillo+gl_FrontMaterial.emission.rgb;\n  gl_FragColor=vec4(rgb/(1.+max(rgb-.73,0.)*.65),albedo.a);\n}}")
+    ejecutar_gl(rutina_gl("glLinkProgram"),programa_gl)
+    comprobar_gl(rutina_gl("glGetProgramiv"),programa_gl,35714,a_luz.dir)
+    si leer_i32(a_luz,0)!=1:
+        fallar("No se pudo enlazar el programa de iluminación")
+    usar_gl = rutina_gl("glUseProgram")
+    unidad_gl = rutina_gl("glActiveTexture")
+    dato_gl = rutina_gl("glUniform1i")
+    luz_gl = ubicar("luces")
+    mapa_gl = ubicar("mapa")
+    recibe_gl = ubicar("recibe")
+    paso_gl = ubicar("paso")
+    luz_matriz_gl = ubicar("aLuz")
+    ejecutar_gl(usar_gl,programa_gl)
+    uniforme_gl(dato_gl,ubicar("base"),0)
+    uniforme_gl(dato_gl,ubicar("profundidad"),1)
+    ejecutar_gl(usar_gl,0)

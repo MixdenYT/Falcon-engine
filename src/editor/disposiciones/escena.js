@@ -26,7 +26,6 @@ export async function crearDisposicionEscena(contenedor, dim) {
   contenedor.append(cuerpo);
   const [izq, centro, der] = cuerpo.children;
   const partes = [];
-  let visor3D;
   partes.push(crearArbol(izq));
   partes.push(crearArchivos(izq, { modo: dim === '3D' ? 'cuadricula' : 'lista' }));
   partes.push(crearPestanas(centro, { alNuevo: menuNuevo }));
@@ -34,15 +33,14 @@ export async function crearDisposicionEscena(contenedor, dim) {
   if (doc && doc.tipo === 'escena') {
     if (dim === '3D') {
       const { crearVisor3D } = await import('../visores/visor3d.js');
-      visor3D = await crearVisor3D(centro);
-      partes.push(visor3D);
+      partes.push(await crearVisor3D(centro));
     } else partes.push(crearVisor2D(centro));
   } else {
     const v = el(`<section class="panel visor"><div class="vacio-visor"><div><b>No hay ninguna escena ${dim} abierta</b>Abre una desde Archivos o crea una nueva.<br><button class="btn principal">${icono('mas', '', 16)}Nueva escena ${dim}</button></div></div></section>`);
     v.querySelector('button').onclick = () => nuevaEscena(dim);
     centro.append(v);
   }
-  partes.push(crearInferior(centro, { visor3D, pestanas: dim === '3D' && doc && doc.tipo === 'escena' ? ['salida', 'depurador', 'rendimiento', 'aguila', 'animacion', 'audio'] : undefined, plegado: dim === '3D' ? est._inferiorPlegado3d ?? true : est._inferiorPlegado2d ?? false, alPlegar: (s) => { if (dim === '3D') est._inferiorPlegado3d = s; else est._inferiorPlegado2d = s; } }));
+  partes.push(crearInferior(centro, { pestanas: dim === '3D' && doc && doc.tipo === 'escena' ? ['salida', 'depurador', 'rendimiento', 'aguila', 'animacion', 'audio'] : undefined, plegado: dim === '3D' ? est._inferiorPlegado3d ?? true : est._inferiorPlegado2d ?? false, alPlegar: (s) => { if (dim === '3D') est._inferiorPlegado3d = s; else est._inferiorPlegado2d = s; } }));
   partes.push(crearInspector(der));
   return { destruir: () => partes.forEach(p => p && p.destruir && p.destruir()) };
 }

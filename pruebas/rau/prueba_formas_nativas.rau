@@ -1,0 +1,69 @@
+# Pruebas de examples/native-rtx/formas.rau (las ejecuta pruebas/nativo-rtx.test.js, con el módulo copiado al lado).
+# Todas las caras de las formas básicas tienen que girar en sentido antihorario vistas desde fuera, como las de
+# three.js: (b − a) × (c − a) es la normal hacia fuera. El trazador descarta las caras de atrás con esa regla y
+# orienta las texturas con esa normal; con una cara al revés, esa cara no se ve desde fuera y su textura sale en espejo.
+importar formas
+
+global fallos = 0
+
+func comprobar(que: texto, bien: booleano):
+    si bien:
+        imprimir("ok", que)
+    sino:
+        fallos += 1
+        imprimir("MAL", que)
+
+# Cuántos triángulos de una malla cerrada alrededor del origen miran hacia dentro (su normal, contra su centro).
+func hacia_dentro(v: lista[decimal]) -> entero:
+    malos = 0
+    para t en rango(largo(v) // 9):
+        k = 9 * t
+        ux = v[k + 3] - v[k]
+        uy = v[k + 4] - v[k + 1]
+        uz = v[k + 5] - v[k + 2]
+        wx = v[k + 6] - v[k]
+        wy = v[k + 7] - v[k + 1]
+        wz = v[k + 8] - v[k + 2]
+        nx = uy * wz - uz * wy
+        ny = uz * wx - ux * wz
+        nz = ux * wy - uy * wx
+        cx = (v[k] + v[k + 3] + v[k + 6]) / 3
+        cy = (v[k + 1] + v[k + 4] + v[k + 7]) / 3
+        cz = (v[k + 2] + v[k + 5] + v[k + 8]) / 3
+        # Un triángulo sin área (los del polo de una esfera) no mira a ningún lado.
+        si nx * nx + ny * ny + nz * nz > 0.0000000001 y nx * cx + ny * cy + nz * cz <= 0.0:
+            malos += 1
+    devolver malos
+
+nombres = ["cubo", "esfera", "cilindro", "plano", "cono", "cápsula"]
+para forma en [F_CUBO, F_ESFERA, F_CILINDRO, F_CONO, F_CAPSULA]:
+    v = malla_de(forma, 0.32, 0.18)
+    comprobar("{nombres[forma]}: sus {largo(v) // 9} triángulos miran hacia fuera ({hacia_dentro(v)} al revés)", largo(v) > 0 y hacia_dentro(v) == 0)
+
+# El plano se ve desde arriba: su normal es +y.
+v = malla_de(F_PLANO, 0.0, 0.0)
+arriba = verdadero
+para t en rango(largo(v) // 9):
+    k = 9 * t
+    ny = (v[k + 5] - v[k + 2]) * (v[k + 6] - v[k]) - (v[k + 3] - v[k]) * (v[k + 8] - v[k + 2])
+    si ny <= 0.0:
+        arriba = falso
+comprobar("plano: mira hacia arriba", largo(v) == 18 y arriba)
+
+# El cilindro tiene sus dos tapas (la de abajo era la que giraba al revés: las ruedas de un coche enseñaban el interior).
+v = malla_de(F_CILINDRO, 0.0, 0.0)
+tapas_abajo = 0
+tapas_arriba = 0
+para t en rango(largo(v) // 9):
+    k = 9 * t
+    si v[k + 1] == -0.5 y v[k + 4] == -0.5 y v[k + 7] == -0.5:
+        tapas_abajo += 1
+    si v[k + 1] == 0.5 y v[k + 4] == 0.5 y v[k + 7] == 0.5:
+        tapas_arriba += 1
+comprobar("cilindro: {tapas_abajo} triángulos en la tapa de abajo y {tapas_arriba} en la de arriba", tapas_abajo == GAJOS y tapas_arriba == GAJOS)
+
+si fallos == 0:
+    imprimir("todo bien")
+sino:
+    imprimir("{fallos} comprobaciones mal")
+    salir(1)

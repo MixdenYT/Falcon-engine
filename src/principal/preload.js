@@ -9,6 +9,13 @@ const escuchar = (canal) => (fn) => {
 
 contextBridge.exposeInMainWorld('falcon', {
   plataforma: process.platform,
+  visor: {
+    ampliar: (rel,contenido) => ipcRenderer.invoke('visor:ampliar',rel,contenido),
+    optimizar: (rel,contenido) => ipcRenderer.invoke('visor:optimizar',rel,contenido),
+    abrir: () => ipcRenderer.invoke('visor:abrir'),
+    cuadro: (token, datos) => ipcRenderer.invoke('visor:cuadro', token, datos),
+    cerrar: token => ipcRenderer.send('visor:cerrar', token),
+  },
   ventana: {
     minimizar: () => ipcRenderer.send('ventana:minimizar'),
     maximizar: () => ipcRenderer.send('ventana:maximizar'),

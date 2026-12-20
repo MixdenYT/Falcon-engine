@@ -1,7 +1,6 @@
 // Huecos: una Malla3D en modo «hueco» resta su forma a las mallas sólidas que toca (puertas,
 // ventanas, pasos). La geometría se recorta con CSG (three-bvh-csg) y la colisión se parte en cajas.
 import * as THREE from 'three';
-import { nucleoRau } from './nucleo-rau.js';
 
 // Formas cerradas que se pueden recortar (el plano y el terreno no tienen interior).
 export const RECORTABLES = ['cubo', 'esfera', 'cilindro', 'capsula', 'cono'];
@@ -59,19 +58,33 @@ export function recortar(base, matrizSolido, huecos) {
   return r;
 }
 
-// El recorte de colisiones se comparte con el editor. Three.js recibe
-// solamente las cajas finales para construir la escena y los objetos físicos.
-const { recorte } = await nucleoRau();
-
 export function solapan(a, b, eps = EPS) {
-  return !!recorte.solapan(a.min.x, a.min.y, a.min.z, a.max.x, a.max.y, a.max.z,
-    b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z, eps);
+  return a.min.x < b.max.x - eps && a.max.x > b.min.x + eps
+    && a.min.y < b.max.y - eps && a.max.y > b.min.y + eps
+    && a.min.z < b.max.z - eps && a.max.z > b.min.z + eps;
 }
 
+/** Caja menos huecos (cajas alineadas a los ejes) → trozos de caja que quedan, para la colisión. */
 export function restarCajas(caja, huecos) {
-  recorte.iniciar(caja.min.x, caja.min.y, caja.min.z, caja.max.x, caja.max.y, caja.max.z);
-  for (const h of huecos) recorte.descontar(h.min.x, h.min.y, h.min.z, h.max.x, h.max.y, h.max.z);
-  const c = recorte.coordenada;
-  return Array.from({ length: recorte.cantidad() }, (_, i) => new THREE.Box3(
-    new THREE.Vector3(c(i, 0), c(i, 1), c(i, 2)), new THREE.Vector3(c(i, 3), c(i, 4), c(i, 5))));
+  let trozos = [caja];
+  for (const h of huecos) {
+    const sig = [];
+    for (const t of trozos) {
+      if (!solapan(t, h)) { sig.push(t); continue; }
+      const i = t.clone().intersect(h);
+      const r = t.clone();
+      const anadir = (x0, y0, z0, x1, y1, z1) => { if (x1 - x0 > EPS && y1 - y0 > EPS && z1 - z0 > EPS) sig.push(new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1))); };
+      // Se rebana alrededor de la intersección: primero en X, luego en Y y por último en Z.
+      anadir(r.min.x, r.min.y, r.min.z, i.min.x, r.max.y, r.max.z);
+      anadir(i.max.x, r.min.y, r.min.z, r.max.x, r.max.y, r.max.z);
+      r.min.x = i.min.x; r.max.x = i.max.x;
+      anadir(r.min.x, r.min.y, r.min.z, r.max.x, i.min.y, r.max.z);
+      anadir(r.min.x, i.max.y, r.min.z, r.max.x, r.max.y, r.max.z);
+      r.min.y = i.min.y; r.max.y = i.max.y;
+      anadir(r.min.x, r.min.y, r.min.z, r.max.x, r.max.y, i.min.z);
+      anadir(r.min.x, r.min.y, i.max.z, r.max.x, r.max.y, r.max.z);
+    }
+    trozos = sig;
+  }
+  return trozos;
 }

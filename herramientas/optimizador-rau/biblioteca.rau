@@ -1,0 +1,270 @@
+# Selección múltiple e importación local. Estos archivos nunca se ejecutan como programas.
+importar activos
+importar gestor
+importar panel
+importar documento
+importar json
+importar windows
+importar identidad
+importar nativo.bufer
+
+global resultado_importar = ""
+global repetido_activo = falso
+global error_recursos = ""
+
+func elegir_archivos(v:entero) -> lista[texto]:
+    entradas_elegidas: lista[texto] = []
+    b = bufer(152)
+    f = bufer(512)
+    rutas = bufer(131072)
+    k = poner_texto_ancho(f,0,"Recursos y scripts Rau")
+    poner_texto_ancho(f,k,"*.*")
+    poner_i32(b,0,152)
+    poner_i64(b,8,v)
+    poner_i64(b,24,f.dir)
+    poner_i64(b,48,rutas.dir)
+    poner_i32(b,56,65536)
+    poner_i32(b,96,530952)
+    si GetOpenFileNameW(b.dir):
+        pos = 0
+        base = ""
+        mientras pos<131070 y leer_u16(rutas,pos)!=0:
+            s = de_windows(Bufer(direccion(rutas,pos),131072-pos))
+            mientras pos<131070 y leer_u16(rutas,pos)!=0:
+                pos += 2
+            pos += 2
+            si base=="" y pos<131070 y leer_u16(rutas,pos)!=0:
+                base = s+"\\"
+            sino:
+                agregar(entradas_elegidas,base+s)
+    soltar_bufer(b)
+    soltar_bufer(f)
+    soltar_bufer(rutas)
+    devolver entradas_elegidas
+
+func copiar_exclusivo(src:texto,dst:texto) -> booleano:
+    a = ancho(src)
+    b = ancho(dst)
+    ok = CopyFileW(a.dir,b.dir,verdadero)
+    soltar_bufer(a)
+    soltar_bufer(b)
+    devolver ok
+
+func importar_activo(base:texto,origen:texto,categoria:texto) -> texto:
+    repetido_activo = falso
+    resultado_importar = ""
+    dir = directorio_activo(origen)
+    si dir == "":
+        resultado_importar = "Formato no admitido. El único lenguaje de programación es Rau (.rau)."
+        devolver ""
+    si base == "" o entrada_activo(base+"proyecto.falcon")!=0:
+        resultado_importar = "Abre un proyecto antes de importar."
+        devolver ""
+    si no cabecera_activo(origen):
+        resultado_importar = "Revisa el formato, los enlaces y los permisos del archivo."
+        devolver ""
+    si (categoria=="personajes" o categoria=="animaciones") y (dir=="modelos" o dir=="animaciones"):
+        dir = categoria
+    si categoria=="sprites" y dir=="texturas":
+        dir = categoria
+    si categoria=="musica" y dir=="sonidos":
+        dir = categoria
+        si entrada_activo(base+"música")==1:
+            dir = "música"
+    dst = base+dir
+    si entrada_activo(dst)!=1 y no mkdir_g(dst):
+        resultado_importar = "No se puede crear la carpeta de destino."
+        devolver ""
+    si entrada_activo(dst)!=1:
+        devolver ""
+    nombre = hoja_activo(origen)
+    ext = extension_activo(nombre)
+    corto = subtexto(nombre,0,largo(nombre)-largo(ext)-1)
+    para i en rango(1000):
+        suf = ""
+        si i > 0:
+            suf = "_"+texto(i+1)
+        rel = dir+"/"+corto+suf+"."+ext
+        si existe_archivo(base+rel):
+            si iguales_activo(origen,base+rel):
+                repetido_activo = verdadero
+                resultado_importar = "Sin cambios. Se conserva "+rel
+                devolver rel
+            continuar
+        si copiar_exclusivo(origen,base+rel):
+            resultado_importar = "Importado en "+rel
+            devolver rel
+        romper
+    resultado_importar = "No se pudo copiar. Se conservan los archivos existentes."
+    devolver ""
+
+func revisar_relativa(base:texto,rel:texto) -> booleano:
+    si no relativa_valida(rel):
+        devolver falso
+    ruta_ensayo = base
+    segmentos = dividir(reemplazar(rel,"\\","/"),"/")
+    para i en rango(largo(segmentos)):
+        clave = segmentos[i]
+        si clave == "" o clave=="." o termina_con(clave,".") o termina_con(clave," "):
+            devolver falso
+        ruta_ensayo += clave
+        si i+1 < largo(segmentos):
+            si entrada_activo(ruta_ensayo) != 1:
+                devolver falso
+            ruta_ensayo += "/"
+    devolver entrada_activo(ruta_ensayo)==0
+
+func asegurar_subdirectorios(base:texto,rel:texto) -> booleano:
+    dir = base
+    partes = dividir(rel,"/")
+    para i en rango(largo(partes)-1):
+        dir += partes[i]
+        si entrada_activo(dir)!=1 y no mkdir_g(dir):
+            devolver falso
+        si entrada_activo(dir)!=1:
+            devolver falso
+        dir += "/"
+    devolver verdadero
+
+func recolectar_activos(base:texto,ruta_rel:texto,salida:lista[texto],nivel:entero) -> booleano:
+    si nivel>32 o largo(salida)>50000:
+        devolver falso
+    patron = ancho(reemplazar(base+ruta_rel+"*","/","\\"))
+    datos = bufer(592)
+    h = FindFirstFileW(patron.dir,datos.dir)
+    soltar_bufer(patron)
+    si h == -1 o h == 0:
+        soltar_bufer(datos)
+        devolver falso
+    ok = verdadero
+    sigue = verdadero
+    mientras sigue y ok:
+        f = de_windows(Bufer(direccion(datos,44),520))
+        atr = leer_i32(datos,0)
+        si f != "." y f != ".." y atr//1024%2 == 0:
+            si atr//16%2 != 0:
+                si (no empieza_con(f,".") o f==".falcon") y no contiene(["node_modules","target"],f):
+                    ok = recolectar_activos(base,ruta_rel+f+"/",salida,nivel+1)
+            sino si directorio_activo(f)!="" o (ruta_rel=="" y f=="proyecto.falcon"):
+                agregar(salida,ruta_rel+f)
+        sigue = FindNextFileW(h,datos.dir)
+    FindClose(h)
+    soltar_bufer(datos)
+    devolver ok
+
+# El paquete parte de la escena principal. Se preservan las dependencias explícitas, incluidas rutas dinámicas.
+func lista_publicacion(base:texto) -> lista[texto]:
+    error_recursos = ""
+    seleccionados: lista[texto] = []
+    conocidos: diccionario[texto,booleano] = {}
+    agregar(seleccionados,"proyecto.falcon")
+    conocidos["proyecto.falcon"] = verdadero
+    si existe_archivo(base+".falcon/importacion.json"):
+        agregar(seleccionados,".falcon/importacion.json")
+        conocidos[".falcon/importacion.json"] = verdadero
+    pos = 0
+    mientras pos<largo(seleccionados):
+        rel = seleccionados[pos]
+        pos += 1
+        si no revisar_relativa(base,rel) o no cabecera_activo(base+rel):
+            error_recursos = "Archivo ausente o incompatible   /   "+rel
+            devolver []
+        ext = extension_activo(rel)
+        si no contiene(["falcon","fscn","mat","bp","malla","json","gltf","tmj","tsj","ldtk"],ext):
+            continuar
+        d = Documento(leer_archivo(base+rel))
+        si no analizar(d):
+            error_recursos = "Revisa "+rel
+            devolver []
+        si ext=="falcon" y texto_en(d.j,0,"escena_principal","")=="":
+            error_recursos = "Falta la escena principal."
+            devolver []
+        requeridos: lista[texto] = []
+        si ext == "falcon":
+            agregar(requeridos,texto_en(d.j,0,"escena_principal",""))
+            para extra en hijos(d.j,campo(d.j,campo(d.j,0,"exportacion"),"incluir")):
+                si d.j.tipo[extra]!=J_TEXTO:
+                    error_recursos = "Usa una lista de rutas en exportacion.incluir."
+                    devolver []
+                agregar(requeridos,d.j.txt[extra])
+        si ext=="bp":
+            generado = "generado/"+subtexto(rel,0,largo(rel)-3)+".rau"
+            si existe_archivo(base+generado):
+                agregar(requeridos,generado)
+        para n en rango(largo(d.j.tipo)):
+            si d.j.tipo[n]!=J_TEXTO o (ext=="falcon" y no contiene(["icono","imagen","fuente","sonido","script"],d.j.clave[n])):
+                continuar
+            s = reemplazar(d.j.txt[n],"\\","/")
+            si s=="" o largo(s)>1000 o no contiene(s,"."):
+                continuar
+            categoria = directorio_activo(s)
+            si categoria!="" y relativa_valida(s) y no contiene(s,"/") y no existe_archivo(base+s):
+                para carpeta en [categoria,"sonidos","musica","música","texturas","sprites","modelos","personajes"]:
+                    si existe_archivo(base+carpeta+"/"+s):
+                        s = carpeta+"/"+s
+                        romper
+            si categoria!="" y relativa_valida(s) y (existe_archivo(base+s) o contiene(["script","blueprint","material","malla","lod_modelo","imagen","sonido","albedo","normal","altura","rugosidad","metalico","oclusion","emision","orm","escena","fuente","animaciones_3d","modelo"],d.j.clave[n])):
+                agregar(requeridos,s)
+        para original en requeridos:
+            ruta_dep = reemplazar(original,"\\","/")
+            si no relativa_valida(ruta_dep) o directorio_activo(ruta_dep)=="":
+                error_recursos = "Recurso no admitido en el paquete   /   "+ruta_dep
+                devolver []
+            si no tiene(conocidos,minusculas(ruta_dep)):
+                conocidos[minusculas(ruta_dep)] = verdadero
+                agregar(seleccionados,ruta_dep)
+    devolver seleccionados
+
+func publicar_datos(base:texto,dir:texto,archivos:lista[texto]) -> booleano:
+    si largo(archivos)==0 o existe_archivo(dir) o no mkdir_g(dir):
+        devolver falso
+    # Crear el manifiesto al final. Una copia interrumpida no se anuncia como proyecto completo.
+    orden_copia: lista[texto] = []
+    para f en archivos:
+        si f!="proyecto.falcon":
+            agregar(orden_copia,f)
+    agregar(orden_copia,"proyecto.falcon")
+    para rel en orden_copia:
+        si (rel!="proyecto.falcon" y directorio_activo(rel)=="") o no revisar_relativa(base,rel) o no asegurar_subdirectorios(dir+"/",rel) o no copiar_exclusivo(base+rel,dir+"/"+rel) o no iguales_activo(base+rel,dir+"/"+rel):
+            error_recursos = "Paquete incompleto. Revisa "+rel
+            devolver falso
+    devolver verdadero
+
+
+global secuencia_revision = 0
+
+# Reemplazo explícito. Las revisiones viven fuera del catálogo y de las dependencias del paquete.
+func revisar_modelo(base:texto,rel:texto,origen:texto) -> texto:
+    si no revisar_relativa(base,rel) o extension_activo(rel)!="glb" o directorio_activo(rel)!="modelos" o empieza_con(rel,".falcon/"):
+        devolver ""
+    si extension_activo(origen)!="glb" o directorio_activo(origen)!="modelos" o no cabecera_activo(origen):
+        devolver ""
+    carpeta = ".falcon/revisiones/"+rel+"/"
+    secuencia_revision += 1
+    marca = "{GetTickCount64()}-{GetCurrentProcessId()}-{secuencia_revision}"
+    copia = carpeta+marca+".glb"
+    temporal = carpeta+marca+"-nuevo.glb"
+    si no asegurar_subdirectorios(base,copia) o existe_archivo(base+copia) o no copiar_exclusivo(origen,base+temporal):
+        devolver ""
+    si no iguales_activo(origen,base+temporal):
+        devolver ""
+    dst = ancho(base+rel)
+    tmp = ancho(base+temporal)
+    bak = ancho(base+copia)
+    ok = ReplaceFileW(dst.dir,tmp.dir,bak.dir,0,0,0)
+    soltar_bufer(dst)
+    soltar_bufer(tmp)
+    soltar_bufer(bak)
+    si ok:
+        devolver copia
+    devolver ""
+
+func usuarios_modelo(d:Documento,rel:texto) -> entero:
+    total = 0
+    para nodo en d.nodos:
+        p = campo(d.j,nodo,"props")
+        para k en ["malla","lod_modelo"]:
+            si minusculas(reemplazar(texto_en(d.j,p,k,""),"\\","/"))==minusculas(rel):
+                total += 1
+                romper
+    devolver total

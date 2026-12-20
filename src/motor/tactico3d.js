@@ -6,8 +6,6 @@ import { objetivoMano } from './agarre3d.js';
 
 const RAD = Math.PI / 180;
 const numero = (v, defecto) => v === null || v === undefined ? defecto : Number(v);
-export const radioPersonaje = n => n.props.tactico ? 0.42 : 0.38;
-export const alturaPersonaje = n => n._alturaColision || n.props.altura || 1.8;
 export const EQUIPO_CQB = [
   { nombre: 'Kestrel C9', modelo: 'modelos/armas/kestrel.glb', capacidad: 24, reserva: 96, intervalo: 0.16, recarga: 2.25, dano: 40, alcance: 65 },
   { nombre: 'Lynx P8', modelo: 'modelos/armas/lynx.glb', capacidad: 12, reserva: 48, intervalo: 0.23, recarga: 1.75, dano: 34, alcance: 40 },
@@ -114,7 +112,7 @@ export class Tactico3D {
     arma.position.set((libre ? 0.19 : 0.04) * (1 - ads), (e.arma ? -0.16 : -0.24) * (1 - ads) - miraY * ads - baja, (libre ? -0.35 : -0.05) + recoil * 0.025);
     if (libre && recargando) arma.position.set(0.12, 0.02, -0.50);
     arma.rotation.set((!libre ? -1.05 : recargando ? 0.13 : 0) + recoil * 0.018, recargando ? 0.32 : 0, recargando ? -0.35 : 0);
-    if (this.animadorBrazos) { this.animadorBrazos.actualizar(jugador, d.m.tiempo, d.m.pausado ? 0 : dt, d.m.nucleo?.visual3d); this.agarrar(this.animadorBrazos, arma, this.vista, recargando); }
+    if (this.animadorBrazos) { this.animadorBrazos.actualizar(jugador, d.m.tiempo, d.m.pausado ? 0 : dt); this.agarrar(this.animadorBrazos, arma, this.vista, recargando); }
     this.vista.updateWorldMatrix(true, true);
   }
   recargaVisual(n, arma) {
@@ -182,11 +180,9 @@ export class Tactico3D {
   }
   detectar(n, objetivo, alcance = 18, angulo = 105) {
     if (!objetivo || objetivo._muerto || n._muerto || !this.d3.lineaVision(n, objetivo, numero(alcance, 18))) return false;
-    const a = this.ojos(n), b = this.ojos(objetivo), d = b.sub(a).setY(0);
+    const a = this.ojos(n), b = this.ojos(objetivo), d = b.sub(a).setY(0).normalize();
     const yaw = this.d3.obj(n)?.userData.visual?.rotation.y ?? (n.props.rotacion[1] || 0) * RAD;
-    const espacio = this.d3.m.nucleo?.espacio3d;
-    if (espacio) return !!espacio.enCono(d.x, d.z, yaw, numero(angulo, 105));
-    return d.normalize().dot(new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw))) >= Math.cos(numero(angulo, 105) * RAD / 2);
+    return d.dot(new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw))) >= Math.cos(numero(angulo, 105) * RAD / 2);
   }
   oir(n, objetivo, alcance = 12) {
     const t = this.disparos.get(objetivo?.id);
@@ -271,15 +267,14 @@ export class Tactico3D {
     const [x0, z0, x1, z1] = limites, ancho = Math.round((x1 - x0) / celda) + 1, alto = Math.round((z1 - z0) / celda) + 1;
     const coord = p => [Math.max(0, Math.min(ancho - 1, Math.round((p[0] - x0) / celda))), Math.max(0, Math.min(alto - 1, Math.round((p[2] - z0) / celda)))];
     const inicio = coord(d.posicionGlobal(n)), fin = coord(destino), clave = (x, z) => z * ancho + x;
-    const radio = radioPersonaje(n), altura = alturaPersonaje(n);
     const F = d.espacioRau();
     if (F && [...inicio, ...fin].every(Number.isInteger)) { // el mismo A* en Rau (src/motor/rau/espacio3d.rau)
-      const largo = F.ruta(ancho, alto, x0, z0, celda, ...inicio, ...fin, altura, radio);
+      const largo = F.ruta(ancho, alto, x0, z0, celda, ...inicio, ...fin, n._alturaColision || 1.8);
       if (!d.errorRau()) return Array.from({ length: largo }, (_, i) => { const k = F.celda(i); return [x0 + k % ancho * celda, 0, z0 + Math.floor(k / ancho) * celda]; });
     }
     const desde = clave(...inicio), hasta = clave(...fin), prev = new Map(), coste = new Map([[desde, 0]]), abiertos = new Set([desde]), cerrados = new Set();
-    const bloqueos = d.solidos.filter(s => s.b.max.y > 0.36 && s.b.min.y < altura);
-    const libre = (x, z) => x >= 0 && z >= 0 && x < ancho && z < alto && !bloqueos.some(s => s.b.max.x > x0 + x * celda - radio && s.b.min.x < x0 + x * celda + radio && s.b.max.z > z0 + z * celda - radio && s.b.min.z < z0 + z * celda + radio);
+    const bloqueos = d.solidos.filter(s => s.b.max.y > 0.36 && s.b.min.y < (n._alturaColision || 1.8));
+    const libre = (x, z) => x >= 0 && z >= 0 && x < ancho && z < alto && !bloqueos.some(s => s.b.max.x > x0 + x * celda - 0.4 && s.b.min.x < x0 + x * celda + 0.4 && s.b.max.z > z0 + z * celda - 0.4 && s.b.min.z < z0 + z * celda + 0.4);
     if (!libre(...fin)) return [];
     for (let intentos = 0; abiertos.size && intentos < 4000; intentos++) {
       let actual = null, mejor = Infinity;
@@ -297,7 +292,7 @@ export class Tactico3D {
   }
   ir(n, destino, velocidad = 1.4) {
     if (!destino || n._muerto) return null;
-    const e = this.estado(n), pos = this.d3.posicionGlobal(n), clave = [destino.map(v => Number(v).toFixed(1)), radioPersonaje(n), alturaPersonaje(n)].join(',');
+    const e = this.estado(n), pos = this.d3.posicionGlobal(n), clave = destino.map(v => Number(v).toFixed(1)).join(',');
     if (e.destino !== clave || this.d3.m.tiempo >= (e.recalcular || 0)) { e.ruta = this.calcularRuta(n, destino); e.destino = clave; e.recalcular = this.d3.m.tiempo + 0.65; }
     while (e.ruta?.length && Math.hypot(e.ruta[0][0] - pos[0], e.ruta[0][2] - pos[2]) < 0.14) e.ruta.shift();
     const siguiente = e.ruta?.[0]; if (!siguiente) return null;

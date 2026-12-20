@@ -1,5 +1,5 @@
-import { visor as calculo } from '../editor-rau.js';
 // Visor de escenas 3D del editor.
+import { conectarVisor } from './transporte-rau.js';
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { est, bus, anotarEvento } from '../estado.js';
@@ -15,7 +15,16 @@ import { el, esc, $, $$, menuBajo, menu, avisar } from '../../ui/componentes.js'
 import { menuTipos } from '../paneles/arbol.js';
 import { importarSoltados } from '../soltar.js';
 
+const RAD = Math.PI / 180;
 
+// Cuándo se usó el editor por última vez (ratón, rueda o teclado de verdad en su ventana; no los que simula un guion):
+// con una prueba del juego abierta, el visor 3D solo baja el ritmo si lleva un rato sin usarse (ver `bucle`).
+let ultimoUso = -1e9;
+const DESCANSO_SIN_USO = 1500;
+if (typeof window !== 'undefined') {
+  const usado = (e) => { if (e.isTrusted) ultimoUso = performance.now(); };
+  for (const tipo of ['pointermove', 'pointerdown', 'wheel', 'keydown']) window.addEventListener(tipo, usado, { capture: true, passive: true });
+}
 
 export async function crearVisor3D(contenedor, op = {}) {
   const raiz = el(`<section class="panel visor visor-3d">
@@ -39,13 +48,17 @@ export async function crearVisor3D(contenedor, op = {}) {
   const capaIconos = $('.iconos-3d', raiz);
   const ejesCanvas = $('.ejes-3d', raiz);
   const ejesCtx = ejesCanvas.getContext('2d');
-  const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true, preserveDrawingBuffer: true });
-  // Mantiene acumuladas las estadísticas de todas las pasadas de Lumbre en un fotograma.
-  if (renderer.info) renderer.info.autoReset = false;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const nativo = window.falcon.plataforma === 'win32' && !est._visorClasico ? await conectarVisor() : null;
+  let renderer = null, previaRau = null;
+  if (!nativo) {
+    renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true, preserveDrawingBuffer: true });
+    // Mantiene acumuladas las estadísticas de todas las pasadas de Lumbre en un fotograma.
+    if (renderer.info) renderer.info.autoReset = false;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+  }
   let sucio = true;
   let vivo = true;
   const escena = new Escena3D(est.proyecto, { editor: true, alCambiar: () => { sucio = true; } });
@@ -82,14 +95,7 @@ export async function crearVisor3D(contenedor, op = {}) {
   const estadoCam = () => {
     const d = doc();
     if (!d) return { pos: [8, 6, 10], yaw: 0.68, pitch: -0.35 };
-    if (!d.vista.cam3d) {
-      const cam = est.proyecto.datos.editor?.camaras?.[d.rel];
-      const valida = Array.isArray(cam?.pos) && cam.pos.length === 3 &&
-        [...cam.pos, cam.yaw, cam.pitch].every(Number.isFinite);
-      d.vista.cam3d = valida ? { pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch }
-        : { pos: [8, 6.5, 10], yaw: 0.68, pitch: -0.38 };
-    }
-    return d.vista.cam3d;
+    return d.vista.cam3d ||= { pos: [8, 6.5, 10], yaw: 0.68, pitch: -0.38 };
   };
 
   function aplicarCamara() {
@@ -112,9 +118,9 @@ export async function crearVisor3D(contenedor, op = {}) {
     const d = doc();
     if (!d) return;
     await escena.construir(d.datos.raiz);
-    aplicarReflejos(renderer, escena.scene, 0.35);
-    if (typeof lumbre !== 'undefined') {
-      lumbre.marcarCambio(); configurarLumbre();
+    if (!nativo) aplicarReflejos(renderer, escena.scene, 0.35);
+    if (lumbre) {
+      lumbre?.marcarCambio(); configurarLumbre();
       // Vista final: los shaders se compilan al abrir la escena, en paralelo si la GPU lo permite, en vez de
       // congelar los primeros fotogramas (Lumbre.precompilar, como en el juego).
       if (sombreado === 'final') {
@@ -184,13 +190,14 @@ export async function crearVisor3D(contenedor, op = {}) {
     const o = controles.object;
     if (!d || !o) return;
     const id = o.userData.nodoId;
-    const ajustar = herramienta === 'mover' && est._ajustar3d;
-    const r = v => calculo.transformar3(v, ajustar, herramienta === 'rotar');
+    const r = (v) => Math.round(v * 1000) / 1000;
+    const ajustar = est._ajustar3d;
+    const snap = (v, paso) => ajustar ? Math.round(v / paso) * paso : v;
     d.cambiar((e) => {
       const n = buscarNodo(e.raiz, id);
       if (!n) return;
-      if (herramienta === 'mover') n.props.posicion = [r(o.position.x), r(o.position.y), r(o.position.z)];
-      if (herramienta === 'rotar') n.props.rotacion = [r(o.rotation.x), r(o.rotation.y), r(o.rotation.z)];
+      if (herramienta === 'mover') n.props.posicion = [r(snap(o.position.x, 0.5)), r(snap(o.position.y, 0.5)), r(snap(o.position.z, 0.5))];
+      if (herramienta === 'rotar') n.props.rotacion = [r(o.rotation.x / RAD), r(o.rotation.y / RAD), r(o.rotation.z / RAD)];
       if (herramienta === 'escalar') n.props.escala = [r(o.scale.x), r(o.scale.y), r(o.scale.z)];
     }, { fusionar: controles._clave, prop: herramienta === 'mover' ? 'posicion' : herramienta === 'rotar' ? 'rotacion' : 'escala', id, desde3d: true });
     actualizarCaja();
@@ -219,11 +226,11 @@ export async function crearVisor3D(contenedor, op = {}) {
     const c = estadoCam();
     const dx = e.movementX ?? (e.clientX - arrastre.x), dy = e.movementY ?? (e.clientY - arrastre.y);
     if (arrastre.tipo === 'mirar') {
-      c.yaw = calculo.mirar(c.yaw, dx, false); c.pitch = calculo.mirar(c.pitch, dy, true);
+      c.yaw -= dx * 0.0035; c.pitch = Math.max(-1.55, Math.min(1.55, c.pitch - dy * 0.0035));
       if (Math.abs(dx) + Math.abs(dy) > 2) arrastre.movido = true;
       anotarEvento('vista_movida');
     } else if (arrastre.tipo === 'pan') {
-      const vel = calculo.velocidad_pan(...c.pos);
+      const vel = 0.012 * Math.max(1, Math.hypot(...c.pos) / 10);
       const der = new THREE.Vector3(1, 0, 0).applyQuaternion(camPersp.quaternion), arr = new THREE.Vector3(0, 1, 0).applyQuaternion(camPersp.quaternion);
       c.pos = c.pos.map((v, i) => v - der.getComponent(i) * dx * vel + arr.getComponent(i) * dy * vel);
       anotarEvento('vista_movida');
@@ -275,10 +282,10 @@ export async function crearVisor3D(contenedor, op = {}) {
   lienzo.addEventListener('wheel', (e) => {
     e.preventDefault();
     const c = estadoCam();
-    if (ortografica) { c.ortoTam = calculo.ortografica(c.ortoTam || 12, e.deltaY > 0); }
+    if (ortografica) { c.ortoTam = Math.max(1, (c.ortoTam || 12) * (e.deltaY > 0 ? 1.12 : 1 / 1.12)); }
     else {
       const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camPersp.quaternion);
-      const paso = calculo.paso3(...c.pos, e.deltaY > 0);
+      const paso = Math.max(0.4, Math.hypot(...c.pos) * 0.08) * (e.deltaY > 0 ? -1 : 1);
       c.pos = c.pos.map((v, i) => v + dir.getComponent(i) * paso);
     }
     anotarEvento('zoom');
@@ -355,7 +362,7 @@ export async function crearVisor3D(contenedor, op = {}) {
     raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p);
     const rels = rel ? [rel] : await importarSoltados(e.dataTransfer);
     // Varios modelos a la vez: en fila, a un metro y medio uno de otro.
-    rels.forEach((x, i) => colocar(d, x, [calculo.encajar(p.x + i * 1.5, 0.5), 0, calculo.encajar(p.z, 0.5)], sx, sy));
+    rels.forEach((x, i) => colocar(d, x, [Math.round((p.x + i * 1.5) * 2) / 2, 0, Math.round(p.z * 2) / 2], sx, sy));
   });
 
   function colocar(d, rel, pos, sx, sy) {
@@ -437,33 +444,28 @@ export async function crearVisor3D(contenedor, op = {}) {
   // ---------- Vista previa de la cámara del juego ----------
   function pintarPrevia() {
     let caja2 = raiz.querySelector('.vista-camara');
-    if (!previa) { caja2?.remove(); renderPrevia?.dispose(); renderPrevia = null; return; }
+    previaRau=null;
+    if (!previa) { if (caja2) caja2.remove(); return; }
     if (!caja2) {
       caja2 = el('<div class="vista-camara"><canvas></canvas><span class="etq">Cámara del juego</span></div>');
       $('.lienzo-visor', raiz).append(caja2);
+      if (!nativo) {
       renderPrevia = new THREE.WebGLRenderer({ canvas: caja2.querySelector('canvas'), antialias: true });
       renderPrevia.shadowMap.enabled = true;
       renderPrevia.toneMapping = THREE.ACESFilmicToneMapping;
       renderPrevia.outputColorSpace = THREE.SRGBColorSpace;
+      }
     }
     const act = escena.camaraActiva();
-    const cv = caja2.querySelector('canvas');
-    caja2.querySelector('.etq').textContent = act ? act.nodo.nombre || 'Cámara del juego' : 'Activa una Cámara 3D para ver la escena';
-    cv.style.visibility = act ? 'visible' : 'hidden';
     if (!act) return;
-    const { aspect } = act.camara;
-    const visibles = [ayudantes.visible, gizmo.visible];
-    try {
-      renderPrevia.setSize(cv.clientWidth, cv.clientHeight, false);
-      act.camara.aspect = cv.clientWidth / Math.max(1, cv.clientHeight);
-      act.camara.updateProjectionMatrix();
-      ayudantes.visible = false; gizmo.visible = false;
-      renderPrevia.render(escena.scene, act.camara);
-    } finally {
-      [ayudantes.visible, gizmo.visible] = visibles;
-      act.camara.aspect = aspect;
-      act.camara.updateProjectionMatrix();
-    }
+    const cv = caja2.querySelector('canvas');
+    if (!nativo) renderPrevia.setSize(cv.clientWidth, cv.clientHeight, false);
+    act.camara.aspect = cv.clientWidth / Math.max(1, cv.clientHeight);
+    act.camara.updateProjectionMatrix();
+    if(nativo){previaRau={cv,camara:act.camara};return;}
+    ayudantes.visible = false; gizmo.visible = false;
+    renderPrevia.render(escena.scene, act.camara);
+    ayudantes.visible = true; gizmo.visible = true;
   }
 
   // ---------- Barra ----------
@@ -494,7 +496,12 @@ export async function crearVisor3D(contenedor, op = {}) {
   const materialAlambre = new THREE.MeshBasicMaterial({ color: 0x9AA59F, wireframe: true });
   const NOMBRE_SOMBREADO = { iluminado: 'Iluminado', final: 'Final · Lumbre', sin_luz: 'Sin luz', alambre: 'Alambre' };
   const bSombreado = $('[data-a=sombreado]', raiz);
+  function elegirMotor(clasico, tipo) {
+    est._visorClasico = clasico; est._sombreado3d = tipo;
+    bus.emit('visor:reiniciar');
+  }
   function fijarSombreado(s) {
+    if (nativo && s==='final') return elegirMotor(true,'final');
     sombreado = s;
     est._sombreado3d = s;
     bSombreado.innerHTML = `${NOMBRE_SOMBREADO[s]} ${icono('flechaAbajo', '', 13)}`;
@@ -505,28 +512,43 @@ export async function crearVisor3D(contenedor, op = {}) {
     if (s === 'final') { const r = lienzo.getBoundingClientRect(); aplicarCamara(); void lumbre.precompilar(camara, r.width || 1280, r.height || 720); }
     sucio = true;
   }
+  async function ampliarVisor() {
+    const d = doc();
+    if (!d) return;
+    try {
+      const id = await window.falcon.visor.ampliar(d.rel, d.instantanea());
+      if (id && vivo && d === doc() && buscarNodo(d.datos.raiz,id)) seleccionar([id],d);
+    } catch (e) {
+      avisar('Visor ampliado. '+e.message,'error');
+    }
+  }
   bSombreado.onclick = (e) => {
     menuBajo(bSombreado, [
       { texto: 'Iluminado', marcado: sombreado === 'iluminado', accion: () => fijarSombreado('iluminado') },
       { texto: 'Final · iluminación global (Lumbre)', marcado: sombreado === 'final', accion: () => fijarSombreado('final') },
       { texto: 'Sin luz', marcado: sombreado === 'sin_luz', accion: () => fijarSombreado('sin_luz') },
       { texto: 'Alambre', marcado: sombreado === 'alambre', accion: () => fijarSombreado('alambre') },
-      { cabecera: 'Calidad de la vista final' },
+      '-',
+      { texto: 'Visor nativo · Rau', marcado: !!nativo, accion: () => elegirMotor(false,'iluminado') },
+      ...(window.falcon.plataforma==='win32' ? [{ texto:'Ampliar en Rau…', accion:ampliarVisor }] : []),
+      { texto: 'Visor original · 1.7.3', marcado: !nativo, accion: () => elegirMotor(true,'iluminado') },
+      { cabecera: nativo ? 'Resolución y texturas' : 'Calidad de la vista final' },
       ...['automatica', 'baja', 'media', 'alta', 'ultra'].map(k => ({
-        texto: k === 'automatica' ? `Automática (${CALIDADES[resolverCalidad('automatica', renderer)].nombre})` : `${NOMBRES_OPCION[k]} · ${CALIDADES[k].descripcion}`,
+        texto: k === 'automatica' ? nativo ? 'Automática' : `Automática (${CALIDADES[resolverCalidad('automatica', renderer)].nombre})` : `${NOMBRES_OPCION[k]} · ${CALIDADES[k].descripcion}`,
         marcado: calidadVista === k,
-        accion: () => { calidadVista = k; est._calidadVista = k; if (sombreado !== 'final') fijarSombreado('final'); else { configurarLumbre(); sucio = true; } },
+        accion: () => { calidadVista = k; est._calidadVista = k; if (nativo) sucio=true; else if (sombreado !== 'final') fijarSombreado('final'); else { configurarLumbre(); sucio = true; } },
       })),
     ]);
   };
 
   // Lumbre en el editor: la vista «Final» muestra la iluminación tal como saldrá en el juego.
-  const lumbre = new Lumbre(renderer, escena, { ocultar: () => [ayudantes, gizmo] });
-  lumbre.pases.activo = true;   // el panel de rendimiento muestra el coste de cada pase
-  escena.alCambiarGeometria = (o) => lumbre.geometriaCambiada(o);
+  const lumbre = nativo ? null : new Lumbre(renderer, escena, { ocultar: () => [ayudantes, gizmo] });
+  if (lumbre) lumbre.pases.activo = true;   // el panel de rendimiento muestra el coste de cada pase
+  escena.alCambiarGeometria = (o) => lumbre?.geometriaCambiada(o);
   let calidadVista = est._calidadVista || est.proyecto.datos.calidad_grafica || 'automatica';
   escena.alCambiarEntorno = () => { configurarLumbre(); sucio = true; };
   function configurarLumbre() {
+    if (!lumbre) return;
     const nivel = sombreado === 'final' ? resolverCalidad(calidadVista, renderer) : 'baja';
     lumbre.activada = est.proyecto.datos.lumbre !== false;
     lumbre.configurar(nivel, escena.entornoProps);
@@ -542,7 +564,7 @@ export async function crearVisor3D(contenedor, op = {}) {
   bPrevia.onclick = () => { previa = !previa; bPrevia.classList.toggle('contorno', previa); bPrevia.classList.toggle('secundario', !previa); pintarPrevia(); sucio = true; };
 
   // ---------- Bucle ----------
-  let ultimo = performance.now();
+  let ultimo = performance.now(), ultimaPintura = -Infinity;
   let inicioMuestra = ultimo;
   let ultimoInforme = ultimo;
   let cuadrosMuestra = 0;
@@ -551,9 +573,11 @@ export async function crearVisor3D(contenedor, op = {}) {
   ro.observe(lienzo);
   function bucle(t) {
     if (!vivo) return;
-    // Mientras se juega, el visor dibuja ~4 veces por segundo: la ventana del juego usa la misma GPU
-    // (con SwiftShader, la misma CPU) y con iluminación global el editor le quitaba casi todo el tiempo.
-    if (est.juego.activo && t - ultimo < 250) { requestAnimationFrame(bucle); return; }
+    // Mientras se juega y nadie toca el editor, el visor dibuja ~4 veces por segundo: la ventana del juego usa la
+    // misma GPU (con SwiftShader, la misma CPU) y con iluminación global el editor le quitaba casi todo el tiempo.
+    // En cuanto se usa el editor (ratón, rueda o teclado en su ventana, o la cámara volando) vuelve a su ritmo: se
+    // puede seguir editando con la prueba abierta.
+    if (est.juego.activo && !volando && t - ultimo < 250 && performance.now() - ultimoUso > DESCANSO_SIN_USO) { requestAnimationFrame(bucle); return; }
     const dt = Math.min(0.05, (t - ultimo) / 1000);
     ultimo = t;
     cuadrosMuestra++;
@@ -567,16 +591,24 @@ export async function crearVisor3D(contenedor, op = {}) {
     if (escena.revisarHuecos()) sucio = true;
     // En la vista final se dibuja siempre: las sondas se van actualizando.
     const final = sombreado === 'final';
-    if (sucio || volando || final) {
+    const ajustes = doc()?.datos || {};
+    const perfil = est.proyecto.datos;
+    const fps = Math.max(15,Math.min(240,Number(ajustes.opt_fps || perfil.opt_fps) || 60));
+    const aTiempo = !ajustes.opt_limitar || t - ultimaPintura >= 1000/fps - 0.6;
+    if ((sucio || volando || final) && !nativo?.ocupado && aTiempo) {
+      ultimaPintura = t;
       sucio = false;
       // Una instantánea por fotograma, incluyendo capturas de sondas y render final.
-      renderer.info?.reset?.();
+      renderer?.info?.reset?.();
       const r = lienzo.getBoundingClientRect();
-      renderer.setPixelRatio(final ? lumbre.pixelRatio() : (window.devicePixelRatio || 1));
-      renderer.setSize(r.width, r.height, false);
+      renderer?.setPixelRatio(final ? lumbre.pixelRatio() : (window.devicePixelRatio || 1));
+      renderer?.setSize(r.width, r.height, false);
       aplicarCamara();
       gizmo.visible = !!controles.object;
-      if (final) {
+      if (nativo) {
+        if (previa) pintarPrevia();
+        void nativo.pintar(lienzo,escena,camara,sombreado,calidadVista,previaRau,ayudantes,gizmo,ajustes.opt_texturas || perfil.opt_texturas,ajustes.opt_luces);
+      } else if (final) {
         lumbre.actualizar(camara, dt, r.width, r.height);
         lumbre.renderizar(camara, r.width, r.height);
         if ((t | 0) % 500 < 20) pintarEstadoLumbre();
@@ -592,12 +624,17 @@ export async function crearVisor3D(contenedor, op = {}) {
       }
       pintarIconos();
       pintarEjes();
-      if (previa) pintarPrevia();
+      if (previa && !nativo) pintarPrevia();
     }
     if (t - ultimoInforme >= 250) {
       ultimoInforme = t;
       // Fuera del sombreado final Lumbre no dibuja: sus pases serían los del último fotograma final.
-      bus.emit('grafico:diagnostico', { ...lumbre.diagnostico(), fpsVisor, ...(final ? {} : { pases: null }) });
+      if (nativo) {
+        const d=nativo.datos;
+        if(d.w)bus.emit('grafico:diagnostico',{fpsVisor:performance.now()-d.ultimo>800 ? 0 : d.fps,
+          calidad:calidadVista,estado:'Rau · '+d.w+' × '+d.h+' · '+d.recortes+' descartes · '+d.ms.toFixed(1)+' ms por entrega',
+          pixelRatio:d.k,llamadasDibujo:d.envios,triangulos:d.triangulos,geometrias:d.geometrias,texturas:d.texturas});
+      } else bus.emit('grafico:diagnostico', { ...lumbre.diagnostico(), fpsVisor, ...(final ? {} : { pases: null }) });
     }
     requestAnimationFrame(bucle);
   }
@@ -605,14 +642,14 @@ export async function crearVisor3D(contenedor, op = {}) {
   await construir();
   fijarHerramienta(herramienta);
   // Si la escena usa iluminación global, se abre directamente en la vista final.
-  fijarSombreado(est._sombreado3d || (escena.entornoProps && escena.entornoProps.iluminacion_global ? 'final' : 'iluminado'));
+  fijarSombreado(est._sombreado3d || (!nativo && escena.entornoProps && escena.entornoProps.iluminacion_global ? 'final' : 'iluminado'));
   requestAnimationFrame(bucle);
 
   const reconstruir = debounceAsync(construir);
   const quitar = [
     bus.on('doc:cambio', async ({ doc: d, op: o }) => {
       if (d !== doc()) return;
-      lumbre.marcarCambio();
+      lumbre?.marcarCambio();
       if (o && o.desde3d) {
         // Al escalar con el gizmo, las texturas se reajustan en vivo para no estirarse.
         if (o.prop === 'escala') { const n = buscarNodo(d.datos.raiz, o.id), obj = escena.objetos.get(o.id); if (n && obj) escena.ajustarRepeticion(n, obj.userData.malla); }
@@ -638,7 +675,6 @@ export async function crearVisor3D(contenedor, op = {}) {
 
   return {
     el: raiz,
-    animador: () => objetoSel()?.userData.animador,
     redibujar: () => { sucio = true; },
     destruir() {
       vivo = false;
@@ -649,9 +685,10 @@ export async function crearVisor3D(contenedor, op = {}) {
       window.removeEventListener('keydown', teclaAbajo, true);
       window.removeEventListener('keyup', teclaArriba, true);
       controles.dispose();
-      lumbre.destruir();
+      nativo?.cerrar();
+      lumbre?.destruir();
       void escena.destruir();
-      renderer.dispose();
+      renderer?.dispose();
       if (renderPrevia) renderPrevia.dispose();
     },
   };

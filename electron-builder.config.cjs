@@ -22,6 +22,9 @@ module.exports = {
     artifactName: `Falcon-Engine-\${version}-windows-${winArm64 ? 'arm64' : 'x86_64'}.\${ext}`,
     publish: [{ provider: 'github', ...destino, releaseType: 'release', ...(winArm64 ? { channel: 'latest-arm64' } : {}) }],
   },
-  nsis: { oneClick: false, allowToChangeInstallationDirectory: true, perMachine: false, deleteAppDataOnUninstall: false },
+  nsis: {
+    include: 'herramientas/comprobar-falcon.nsh',
+    guid: '16a11410-a03d-5ad0-9101-ce1ae7aa5cb7',
+    oneClick: false, allowToChangeInstallationDirectory: true, perMachine: false, deleteAppDataOnUninstall: false },
   linux: { target: ['AppImage'], icon: 'recursos/icono.png', category: 'Development', executableName: 'falcon-engine' },
 };

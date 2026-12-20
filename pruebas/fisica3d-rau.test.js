@@ -308,26 +308,3 @@ test('Rau empuja cuerpos móviles y bloquea el empuje si no hay espacio', () => 
   assert.equal(F.empujados(), 0, 'no se mueve el cuerpo contra una pared');
   assert.ok(Math.abs(F.x() - 0.019) < 1e-12);
 });
-
-test('franjas 3D conservan contactos y orden en límites negativos, empujables y radios grandes', () => {
-  const r = azar(0xBEFA);
-  const solidos = Array.from({ length: 1024 }, (_, i) => {
-    const x = r() * 128 - 64, z = r() * 128 - 64;
-    return caja(x, 0, z, x + 1, 2, z + 1, i);
-  });
-  solidos.push(caja(-80, -1, -80, 80, 0, 80, 1024), caja(-4, 0, -4, -3, 3, 2, 1025));
-  const p = { x: -4.5, y: 0, z: -4, radio: 0.42, altura: 1.8, vx: 3, vz: 2, gravedad: true, g: 18, dt: 0.1 };
-  comparar(solidos, p, 'frontera');
-  assert.ok(F.candidatas() < solidos.length * 3 / 5);
-  comparar(solidos, { ...p, radio: 1.2 }, 'radio grande');
-  assert.equal(F.candidatas(), solidos.length * 3);
-  for (let i = 0; i < 80; i++) comparar(solidos, { ...p, x: r() * 100 - 50, z: r() * 100 - 50 }, 'mapa ' + i);
-  preparar(solidos);
-  for (let i = 0; i < 2; i++) {
-    F.empezarPersonaje();
-    if (!i) F.caja(0.1, 0, -1, 0.5, 2, 1, 2000, true, false);
-    F.mover(0, 0, 0, 0.38, 1.8, 1.8, 1, 0, 0, 0, 1, 0, true, 18, 1, 0.1);
-    assert.equal(Array.from({ length: F.contactos() }, (_, k) => F.contacto(k)).includes(2000), !i);
-  }
-  assert.equal(nucleo.error(), null);
-});

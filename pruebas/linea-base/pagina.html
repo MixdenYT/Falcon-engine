@@ -145,15 +145,6 @@
       const fuente = def.plantilla ? await cargarPlantilla(def.plantilla) : await proyectoEscena(def);
       const escena = new Escena3D(fuente.proyecto);
       const raiz = structuredClone(fuente.raiz);
-      if (q.get('efectos')) {
-        r.efectos = q.get('efectos').split(',');
-        const entorno = raiz.hijos.find(n => n.tipo === 'Entorno').props;
-        for (const k of ['ssr_suelo', 'sombras_contacto', 'luz_volumetrica']) {
-          if (r.efectos.includes(k)) entorno[k] = 0.85;
-        }
-        if (r.efectos.includes('humedad')) raiz.hijos.find(n => n.id === 'suelo').props.humedad = 0.9;
-        if (r.efectos.includes('sin_instancias')) entorno.instancias = false;
-      }
       if (q.get('alterar')) raiz.hijos.find(n => n.tipo === 'Malla3D' && n.props.malla !== 'plano').props.color = '#2E86DE';
       const t0 = performance.now();
       await escena.construir(raiz);
@@ -190,9 +181,7 @@
       // Como Mundo3D.construir: Lumbre precompila los shaders durante la carga (compileAsync).
       const tc = performance.now();
       // ?sinPrecompilar=1: como antes de F2-04, para comparar el arranque con y sin precompilar (A/B).
-      const prepararSondas = !q.get('sinPrepararSondas');
-      if (!q.get('sinPrecompilar')) await lumbre.precompilar(cam, ancho, alto, { prepararSondas });
-      r.preparacionSondasSolicitada = prepararSondas && !q.get('sinPrecompilar');
+      if (!q.get('sinPrecompilar')) await lumbre.precompilar(cam, ancho, alto);
       r.precompilado = !q.get('sinPrecompilar');
       r.compilacionShadersMs = +(performance.now() - tc).toFixed(3);
 
@@ -276,7 +265,7 @@
         if (pases && c && c.n === pases) sumas.push(c.ms); else perdidos++;
       }
       r.gpuMs = ext && sumas.length ? { ...resumen(sumas), perdidos, fuente: 'suma de pases' } : NO;
-      let instancias = [...lumbre.instancias.lotes.values()].reduce((s, lote) => s + lote.count, 0);
+      let instancias = 0;
       escena.scene.traverse(o => { if (o.isInstancedMesh) instancias += o.count; });
       r.render = {
         // Último fotograma y máximo de los medidos: Lumbre redibuja sombras, reflejos y espejos a intervalos.

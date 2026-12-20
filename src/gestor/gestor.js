@@ -3,7 +3,7 @@ import { icono, logo } from '../ui/iconos.js';
 import { el, esc, $, $$, dialogo, confirmar, avisar, menu, controlesVentana, barraArrastrable, activarGlobos, hace, urlArchivo, interruptor } from '../ui/componentes.js';
 import { PLANTILLAS, crearProyecto } from '../motor/plantillas.js';
 import { GUIAS } from '../ui/guias.js';
-import { LECCIONES } from '../editor/editor-rau.js';
+import { LECCIONES } from '../editor/lecciones.js';
 import { tarjetaApoyo, botonApoyo, iniciarComunidad } from './comunidad.js';
 import { aplicarAccesibilidad, atajosTamano, TAMANOS, NOMBRES_TAMANO } from '../ui/accesibilidad.js';
 
@@ -149,7 +149,7 @@ function pintarRecientes(cont) {
       <div class="miniatura">${mini}<span class="dim ${t === '2D' ? 'd2' : ''}">${t}</span></div>
       <button class="btn-icono peq mas" aria-label="Más opciones">${icono('puntos', '', 16)}</button>
       <div class="info">
-        <div class="nombre">${esc(r.nombre)}</div>
+        <div class="nombre" title="${esc(r.nombre)}">${esc(r.nombre)}</div>
         <div class="ruta" title="${esc(r.ruta)}">${esc(rutaCorta(r.ruta))}</div>
         <div class="pie"><span>${esc(hace(r.abierto))}</span><span class="motor ${r.talon ? 'talon' : ''}">${esc(motor)}</span></div>
       </div>
@@ -346,7 +346,7 @@ const ILUSTRACION_PLANTILLA = {
 const NIVEL_PLANTILLA = {
   curso: 'empezar', vacio2d: 'empezar', vacio3d: 'empezar', plataformas: 'empezar', recolector: 'empezar', academia_blueprints: 'empezar', topdown: 'empezar',
   puzzle: 'intermedio', mazmorra: 'intermedio',
-  patio_lluvia: 'avanzado', pruebas_luz: 'avanzado', shooter_tercera: 'avanzado', shooter_primera: 'avanzado',
+  pruebas_luz: 'avanzado', shooter_tercera: 'avanzado', shooter_primera: 'avanzado',
 };
 const NIVELES = { empezar: 'Para empezar', intermedio: 'Intermedio', avanzado: 'Avanzado' };
 const nivelDe = (p) => NIVEL_PLANTILLA[p.id] || 'intermedio';

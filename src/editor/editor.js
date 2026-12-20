@@ -1,6 +1,5 @@
-import { documentos, instanciaEditor } from './editor-rau.js';
 // Editor de Falcon Engine: barra superior, modos, disposiciones y atajos.
-import { est, bus, abrirDocumento, cargarDocumento, activarDocumento, documento, refrescarArchivos, log, cerrarDocumento } from './estado.js';
+import { est, bus, abrirDocumento, activarDocumento, documento, refrescarArchivos, log, cerrarDocumento } from './estado.js';
 import * as A from './acciones.js';
 import { cerrar as cerrarDoc } from './paneles/documentos.js';
 import { duplicarNodos, copiarNodos, pegarNodos, eliminarNodos } from './operaciones.js';
@@ -10,9 +9,10 @@ import { cargarCompiladorBlueprints, compilarBlueprint } from '../motor/blueprin
 import { icono, logo } from '../ui/iconos.js';
 import { abrirPaleta } from './paleta.js';
 import { activarSoltarGlobal } from './soltar.js';
-import { crearBarraEstado, hojaAtajos, mostrarRecorrido } from './ayuda-rapida.js';
+import { crearBarraEstado, hojaAtajos } from './ayuda-rapida.js';
+import { mostrarRecorrido } from './recorrido.js';
 import { aplicarAccesibilidad, atajosTamano, TAMANOS, NOMBRES_TAMANO } from '../ui/accesibilidad.js';
-import { el, esc, $, $$, menuBajo, controlesVentana, barraArrastrable, activarGlobos, confirmar, avisar, pedirTexto, dialogo } from '../ui/componentes.js';
+import { el, esc, $, $$, menuBajo, controlesVentana, barraArrastrable, activarGlobos, confirmar, avisar, dialogo } from '../ui/componentes.js';
 
 const falcon = window.falcon;
 // Las vistas del editor. La ayuda dice, en una frase, para qué sirve cada una (se ve al pasar el ratón).
@@ -61,8 +61,6 @@ async function iniciar() {
   // Documentos de la última sesión (un .ara de antes puede haber pasado a .rau).
   let sesion = null;
   try { sesion = JSON.parse(await est.proyecto.leer('.falcon/editor.json')); } catch {}
-  if (Array.isArray(sesion?.espacios)) est.espacios = sesion.espacios.filter(e =>
-    typeof e?.nombre === 'string' && Array.isArray(e.abiertas) && e.abiertas.every(r => typeof r === 'string'));
   const abiertas = (sesion && sesion.abiertas) || (est.proyecto.datos.editor && est.proyecto.datos.editor.abiertas) || [est.proyecto.datos.escena_principal].filter(Boolean);
   const existe = (rel) => est.archivos.some(a => a.rel === rel);
   const actual = (rel) => (rel && !existe(rel) && /\.ara$/i.test(rel) ? rel.replace(/\.ara$/i, '.rau') : rel);
@@ -90,76 +88,18 @@ async function iniciar() {
 }
 
 function modoDeDoc(d) {
-  documentos.modo(d.tipo, d.dim || '');
-  return documentos.texto();
+  if (d.tipo === 'escena') return d.dim === '3D' ? '3D' : '2D';
+  if (d.tipo === 'blueprint') return 'blueprints';
+  if (d.tipo === 'script') return 'aguila';
+  return '3D';
 }
 
-const sesionActual = () => ({ abiertas: est.docs.map(d => d.rel), activo: est.activo?.rel || null, modo: est.modo });
-let escritura = Promise.resolve();
-function persistirSesion() {
-  clearTimeout(guardarSesion.t);
-  const contenido = JSON.stringify({ ...sesionActual(), espacios: est.espacios }, null, 2);
-  escritura = escritura.catch(() => {}).then(() => est.proyecto.escribir('.falcon/editor.json', contenido));
-  return escritura;
-}
 function guardarSesion() {
   clearTimeout(guardarSesion.t);
-  guardarSesion.t = setTimeout(() => persistirSesion().catch(e => log(e.message, 'error')), 400);
+  guardarSesion.t = setTimeout(() => {
+    est.proyecto.escribir('.falcon/editor.json', JSON.stringify({ abiertas: est.docs.map(d => d.rel), activo: est.activo?.rel || null, modo: est.modo }, null, 2)).catch(() => {});
+  }, 400);
 }
-
-async function guardarEspacio() {
-  const nombre = await pedirTexto({ titulo: 'Guardar espacio de trabajo', etiqueta: 'Nombre del grupo de pestañas', aceptar: 'Guardar' });
-  if (!nombre) return;
-  const previo = est.espacios.find(e => e.nombre === nombre);
-  if (previo && !await confirmar({ titulo: 'Reemplazar espacio', mensaje: nombre, aceptar: 'Reemplazar' })) return;
-  const anteriores = est.espacios;
-  est.espacios = [...anteriores.filter(e => e !== previo), { nombre, ...sesionActual() }];
-  try {
-    await persistirSesion();
-    avisar('Espacio guardado · ' + nombre, 'ok');
-  } catch (e) { est.espacios = anteriores; avisar(e.message, 'error'); }
-}
-
-async function quitarEspacio() {
-  const selector = el('<select class="campo" aria-label="Espacio de trabajo"></select>');
-  est.espacios.forEach((g, i) => selector.add(new Option(g.nombre, String(i))));
-  const ok = await dialogo({
-    titulo: 'Eliminar espacio de trabajo', sub: 'Los archivos y las pestañas abiertas se conservarán.', contenido: selector,
-    botones: [{ texto: 'Cancelar', valor: false }, { texto: 'Eliminar', tipo: 'peligro', valor: true }],
-  });
-  if (!ok) return;
-  const anteriores = est.espacios;
-  est.espacios = anteriores.filter((_, i) => i !== selector.selectedIndex);
-  try { await persistirSesion(); }
-  catch (e) { est.espacios = anteriores; avisar(e.message, 'error'); }
-}
-
-async function abrirEspacio(grupo) {
-  const orden = instanciaEditor('Espacios');
-  orden.iniciar(grupo.activo || '');
-  const cargados = new Map(), faltan = [];
-  for (const rel of new Set(grupo.abiertas)) {
-    if (!est.archivos.some(a => !a.carpeta && a.rel === rel)) { faltan.push(rel); continue; }
-    try {
-      const d = documento(rel) || await cargarDocumento(rel);
-      if (!d) { faltan.push(rel); continue; }
-      cargados.set(rel, d);
-      orden.incluir(rel, true, false);
-    } catch { faltan.push(rel); }
-  }
-  if (faltan.length) { avisar('No se pudo restaurar el grupo · ' + faltan.join(', '), 'error'); return; }
-  for (const d of est.docs) {
-    orden.incluir(d.rel, false, d.sucio || !!d.escribiendo);
-    cargados.set(d.rel, d);
-  }
-  const docs = Array.from({ length: orden.cantidad() }, (_, i) => { orden.ruta(i); return cargados.get(orden.texto()); });
-  orden.seleccionar();
-  est.docs.splice(0, est.docs.length, ...docs);
-  bus.emit('docs:lista');
-  activarDocumento(documento(orden.texto()));
-  if (grupo.modo === 'recursos') await irAModo('recursos');
-}
-
 
 // ---------- Barra superior ----------
 function pintarBarra() {
@@ -180,14 +120,7 @@ function pintarBarra() {
     barra.append(menus);
   }
   const centro = el('<div class="centro"><div class="segmentado modos"></div></div>');
-  const laterales = el('<div class="laterales"><button class="btn peq" data-lado="izq" aria-expanded="false">Izquierda</button><button class="btn peq" data-lado="der" aria-expanded="false">Derecha</button></div>');
-  const mostrarLado = lado => {
-    $('#app').dataset.lado = lado;
-    for (const b of $$('[data-lado]', laterales)) b.setAttribute('aria-expanded', String(b.dataset.lado === lado));
-  };
-  mostrarLado('');
-  for (const b of $$('button', laterales)) b.onclick = () => mostrarLado($('#app').dataset.lado === b.dataset.lado ? '' : b.dataset.lado);
-  barra.append(centro, laterales);
+  barra.append(centro);
   barra.append(el('<div class="zona-probar" style="margin-left:auto;display:flex"></div>'));
   barra.append(controlesVentana());
   pintarModos();
@@ -201,23 +134,7 @@ function pintarModos() {
   cont.setAttribute('role', 'tablist');
   cont.setAttribute('aria-label', 'Vistas del editor');
   cont.innerHTML = MODOS.map(m => `<button data-modo="${m.id}" role="tab" aria-selected="${est.modo === m.id}" data-ayuda="${m.ayuda}" class="${est.modo === m.id ? 'activo' : ''}">${sencillo ? '' : icono(m.icono, '', 16)}${m.texto}</button>`).join('');
-  const botones = [...$$('button', cont)];
-  botones.forEach((b, i) => {
-    b.tabIndex = b.dataset.modo === est.modo ? 0 : -1;
-    b.onclick = () => {
-      const abierto = $('.laterales [aria-expanded=true]');
-      if (abierto) abierto.click();
-      irAModo(b.dataset.modo);
-    };
-    b.onkeydown = e => {
-      const destino = documentos.navegar(i, botones.length, e.key);
-      if (destino < 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      botones[destino].click();
-      $('button[aria-selected=true]', cont)?.focus();
-    };
-  });
+  $$('button', cont).forEach(b => b.onclick = () => irAModo(b.dataset.modo));
 }
 
 function pintarProbar() {
@@ -296,10 +213,19 @@ export async function irAModo(modo) {
 }
 
 function nombreDeDisposicion() {
+  if (est.modoEditor === 'sencillo') {
+    const d = est.activo;
+    if (est.modo === 'recursos') return 'recursos';
+    if ((!d && (est.modo === '2D' || est.modo === '3D')) || (d && d.tipo === 'escena')) return 'sencillo';
+  }
+  if (est.modo === 'recursos') return 'recursos';
   const d = est.activo;
-  documentos.disposicion(est.modoEditor === 'sencillo', est.modo, d?.tipo || '', d?.dim || '');
-  return documentos.texto();
+  if (!d) return est.modo === 'blueprints' ? 'blueprints' : est.modo === 'aguila' ? 'aguila' : 'escena' + est.modo;
+  if (d.tipo === 'escena') return 'escena' + d.dim;
+  return { blueprint: 'blueprints', script: 'aguila', material: 'material', malla: 'malla' }[d.tipo];
 }
+
+bus.on('visor:reiniciar', () => { nombreDisposicion = ''; void relayout(); });
 
 async function relayout() {
   cambiandoDisposicion = cambiandoDisposicion.then(async () => {
@@ -391,6 +317,7 @@ function menus() {
       { texto: 'Cerrar pestaña', atajo: 'Ctrl W', accion: () => d && cerrarDoc(d), desactivado: !d },
     ],
     Proyecto: [
+      { texto: 'Optimización…', icono: 'ajustes', desactivado: !esEscena || window.falcon.plataforma!=='win32', accion: optimizarEscena },
       { texto: 'Ajustes del proyecto…', icono: 'ajustes', accion: () => A.dialogoAjustesProyecto() },
       { texto: 'Exportar juego…', icono: 'exportar', accion: () => A.dialogoExportar() },
       '-',
@@ -408,22 +335,18 @@ function menus() {
       { texto: 'Detener', icono: 'stop', atajo: 'F8', desactivado: !est.juego.activo, accion: () => A.detener() },
       '-',
       { texto: 'Ver colisiones en el juego', marcado: !!est._colisiones, accion: () => { est._colisiones = !est._colisiones; A.enviarAlJuego({ tipo: 'colisiones', valor: est._colisiones }); } },
-      { texto: 'Comprobar todos los scripts', icono: 'check', accion: () => A.comprobarScripts() },
+      { texto: 'Comprobar todos los scripts', icono: 'check', accion: comprobarScripts },
       { texto: 'Compilar todos los Blueprints', icono: 'blueprint', accion: compilarTodos },
       { texto: 'Convertir los scripts de Águila a Rau…', icono: 'codigo', desactivado: !necesitaConversion(est.archivos.map(a => a.rel)), accion: () => ofrecerConversion(true) },
     ],
     Editor: [
-      { texto: 'Deshacer', icono: 'deshacer', atajo: 'Ctrl Z', desactivado: !d || !d.historial.anteriores(), accion: () => d.deshacer() },
-      { texto: 'Rehacer', icono: 'rehacer', atajo: 'Ctrl Y', desactivado: !d || !d.historial.siguientes(), accion: () => d.rehacer() },
+      { texto: 'Deshacer', icono: 'deshacer', atajo: 'Ctrl Z', desactivado: !d || !d.historial.length, accion: () => d.deshacer() },
+      { texto: 'Rehacer', icono: 'rehacer', atajo: 'Ctrl Y', desactivado: !d || !d.futuro.length, accion: () => d.rehacer() },
       '-',
       { texto: 'Duplicar', atajo: 'Ctrl D', desactivado: !esEscena || !d.seleccion.length, accion: () => duplicarNodos(d) },
       { texto: 'Copiar', atajo: 'Ctrl C', desactivado: !esEscena || !d.seleccion.length, accion: () => copiarNodos(d) },
       { texto: 'Pegar', atajo: 'Ctrl V', desactivado: !esEscena || !est.portapapeles, accion: () => pegarNodos(d) },
       { texto: 'Eliminar', atajo: 'Supr', desactivado: !esEscena || !d.seleccion.length, accion: () => eliminarNodos(d) },
-      '-',
-      { texto: 'Guardar espacio de trabajo…', desactivado: !est.docs.length, accion: guardarEspacio },
-      est.espacios.length ? { texto: 'Eliminar espacio de trabajo…', accion: quitarEspacio } : null,
-      ...est.espacios.map(e => ({ texto: 'Abrir espacio · ' + e.nombre, accion: () => abrirEspacio(e) })),
       '-',
       { texto: 'Modo Sencillo', marcado: est.modoEditor === 'sencillo', accion: () => cambiarModoEditor('sencillo') },
       { texto: 'Ajustes de Falcon engine…', icono: 'ajustes', accion: () => { avisar('Los ajustes generales están en el gestor de proyectos › Ajustes.', 'aviso'); } },
@@ -536,6 +459,26 @@ async function ofrecerConversion(pedida) {
   if (est.activo) await relayout();
 }
 
+async function comprobarScripts() {
+  const { analizarCodigo } = await import('../aguila/index.js');
+  let total = 0;
+  for (const a of est.archivos.filter(x => x.rel.endsWith('.agl'))) {
+    const d = documento(a.rel);
+    const texto = d ? d.datos : await est.proyecto.leer(a.rel);
+    const r = analizarCodigo(texto, { archivo: a.rel });
+    for (const e of [...r.errores, ...r.avisos.filter(x => x.tipo === 'error')]) { total++; log(`${a.rel} · línea ${e.linea}: ${e.mensajeCorto}`, 'error', { archivo: a.rel, linea: e.linea }); }
+  }
+  // Los de Rau se compilan todos juntos.
+  const raus = est.archivos.filter(x => /\.(rau|ara)$/i.test(x.rel) && !x.rel.startsWith('generado/'));
+  if (raus.length) {
+    const { comprobarRau } = await import('../rau/puente.js');
+    const textos = new Map();
+    for (const a of raus) { const d = documento(a.rel); textos.set(a.rel, d ? d.datos : await est.proyecto.leer(a.rel)); }
+    for (const e of await comprobarRau(textos)) { total++; log(`${e.archivo} · línea ${e.linea}: ${e.mensaje}`, 'error', { archivo: e.archivo, linea: e.linea }); }
+  }
+  log(total ? `${total} problema(s) en los scripts` : 'Todos los scripts están bien escritos', total ? 'aviso' : 'ok');
+}
+
 async function compilarTodos() {
   const { generadoDe } = await import('../motor/blueprints.js');
   for (const a of est.archivos.filter(x => x.rel.endsWith('.bp'))) {
@@ -558,7 +501,7 @@ async function preguntarSinGuardar() {
   if (!A.haySinGuardar()) return true;
   const r = await confirmar({ titulo: 'Hay cambios sin guardar', mensaje: 'Algunos archivos tienen cambios. ¿Quieres guardarlos antes de salir?', aceptar: 'Guardar y salir', cancelar: 'Cancelar', tercero: 'Salir sin guardar' });
   if (r === false) return false;
-  if (r === true) return A.guardarTodo();
+  if (r === true) await A.guardarTodo();
   return true;
 }
 
@@ -569,27 +512,31 @@ async function alCerrar(e) {
 }
 
 // ---------- Atajos ----------
-const teclado = instanciaEditor('Atajos');
-const accionesTeclado = {
-  nativo: A.probarNativo, probar: A.probar, escena: probarEscenaActual, ayuda: hojaAtajos,
-  pausar: () => { if (est.juego.activo) A.pausarJuego(); },
-  detener: () => { if (est.juego.activo) A.detener(); },
-  guardar: A.guardar, guardar_todo: A.guardarTodo,
-  paleta: () => abrirPaleta(menus()), buscar: () => abrirPaleta(menus(), '# '),
-  cerrar: () => { if (est.activo) cerrarDoc(est.activo); },
-  deshacer: () => est.activo.deshacer(), rehacer: () => est.activo.rehacer(),
-  duplicar: () => duplicarNodos(est.activo), copiar: () => copiarNodos(est.activo),
-  pegar: () => pegarNodos(est.activo), eliminar: () => eliminarNodos(est.activo),
-  ...Object.fromEntries(MODOS.map(m => [m.id, () => irAModo(m.id)])),
-};
-
 function atajos(e) {
+  const enTexto = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (e.key === 'F5' && e.shiftKey) { e.preventDefault(); A.probarNativo(); return; }
+  if (e.key === 'F5') { e.preventDefault(); A.probar(); return; }
+  if (e.key === 'F6') { e.preventDefault(); probarEscenaActual(); return; }
+  if (e.key === 'F7') { e.preventDefault(); if (est.juego.activo) A.pausarJuego(); return; }
+  if (e.key === 'F8') { e.preventDefault(); if (est.juego.activo) A.detener(); return; }
+  if (ctrl && e.code === 'KeyS') { e.preventDefault(); e.shiftKey ? A.guardarTodo() : A.guardar(); return; }
+  if (e.key === 'F1') { e.preventDefault(); hojaAtajos(); return; }
+  // Paleta de comandos: Ctrl+P (acciones, archivos y nodos) y Ctrl+Mayús+F (texto en todos los scripts).
+  if (ctrl && e.code === 'KeyP') { e.preventDefault(); abrirPaleta(menus()); return; }
+  if (ctrl && e.shiftKey && e.code === 'KeyF') { e.preventDefault(); abrirPaleta(menus(), '# '); return; }
+  if (ctrl && e.code === 'KeyW') { e.preventDefault(); if (est.activo) cerrarDoc(est.activo); return; }
+  if (ctrl && /^Digit[1-5]$/.test(e.code) && est.modoEditor === 'avanzado') { e.preventDefault(); irAModo(MODOS[Number(e.code.slice(5)) - 1].id); return; }
+  if (enTexto) return;
   const d = est.activo;
-  const consumir = teclado.resolver(e.key, e.code, e.ctrlKey || e.metaKey, e.shiftKey,
-    !!e.target.closest?.('input, textarea, select, [contenteditable]'), est.modoEditor === 'avanzado',
-    d?.tipo || '', !!d?.seleccion.length, !!e.target.closest?.('canvas'));
-  if (consumir) e.preventDefault();
-  accionesTeclado[teclado.texto()]?.();
+  if (!d) return;
+  if (ctrl && e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); d.deshacer(); return; }
+  if (ctrl && (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey))) { e.preventDefault(); d.rehacer(); return; }
+  if (d.tipo !== 'escena') return;
+  if (ctrl && e.code === 'KeyD') { e.preventDefault(); duplicarNodos(d); return; }
+  if (ctrl && e.code === 'KeyC') { copiarNodos(d); return; }
+  if (ctrl && e.code === 'KeyV') { e.preventDefault(); pegarNodos(d); return; }
+  if ((e.key === 'Delete') && d.seleccion.length && !e.target.closest('canvas')) { eliminarNodos(d); }
 }
 
 // El recorrido por las zonas del editor, en la vista de escena (es donde están todas). Se recuerda que ya se vio.
@@ -627,3 +574,28 @@ function iniciarAutoguardado() {
 
 window.__falconEditor = { est, bus, irAModo, A, abrirDocumento, cambiarModoEditor };
 iniciar();
+
+async function optimizarEscena() {
+  const d=est.activo, p=est.proyecto;
+  if (!d || d.tipo!=='escena') return;
+  const anterior=d.instantanea();
+  try {
+    const resultado=await window.falcon.visor.optimizar(d.rel,anterior);
+    if (p!==est.proyecto) return;
+    const archivo=await p.leerJSON('proyecto.falcon').catch(()=>null);
+    if (archivo) {
+      for (const k of ['opt_version','opt_fps','opt_escala','opt_rayos','opt_texturas'])
+        if (Object.hasOwn(archivo,k)) p.datos[k]=archivo[k];
+      bus.emit('proyecto:ajustes');
+    }
+    if (!resultado || resultado===anterior) return;
+    if (d!==est.activo || d.instantanea()!==anterior) {
+      avisar('La escena cambió durante la optimización. Se mantienen tus cambios. Vuelve a abrir Optimización.','aviso');
+      return;
+    }
+    const nuevo=JSON.parse(resultado);
+    if (nuevo.tipo!==d.datos.tipo || nuevo.raiz?.id!==d.datos.raiz.id) throw Error('La escena devuelta es distinta.');
+    d.cambiar(()=>d.restaurar(resultado),{optimizacion:true});
+    log('Optimización aplicada. Ctrl+Z deshace los cambios y Ctrl+S guarda la escena.','ok');
+  } catch(error) { avisar('No se pudo aplicar la optimización. '+error.message,'error'); }
+}

@@ -1,0 +1,178 @@
+# Rangos UTF-8. Solo se reemplaza el valor editado, incluidos en el historial
+# todos los datos que esta versión del editor aún no representa.
+importar json
+
+estructura Documento:
+    j: Json
+    inicio: lista[entero]
+    fin: lista[entero]
+    nodos: lista[entero]
+    padres: lista[entero]
+    niveles: lista[entero]
+
+    func crear(este, fuente: texto):
+        este.j = Json(fuente)
+
+func ver(j: Json) -> entero:
+    si j.p >= largo(j.b):
+        devolver -1
+    devolver j.b[j.p]
+
+func aceptar(j: Json, c: entero) -> booleano:
+    si ver(j) != c:
+        devolver falso
+    j.p += 1
+    devolver verdadero
+
+func digitos(j: Json) -> booleano:
+    a = j.p
+    mientras ver(j) >= 48 y ver(j) <= 57:
+        j.p += 1
+    devolver j.p > a
+
+func numerico(j: Json) -> booleano:
+    aceptar(j, 45)
+    si no aceptar(j, 48) y no digitos(j):
+        devolver falso
+    si aceptar(j, 46) y no digitos(j):
+        devolver falso
+    si aceptar(j, 69) o aceptar(j, 101):
+        si no aceptar(j, 43):
+            aceptar(j, 45)
+        devolver digitos(j)
+    devolver verdadero
+
+func cadena_valida(j: Json) -> booleano:
+    si no aceptar(j, 34):
+        devolver falso
+    mientras no aceptar(j, 34):
+        si ver(j) < 32:
+            devolver falso
+        si aceptar(j, 92):
+            si aceptar(j, 117):
+                para k en rango(4):
+                    c = ver(j)
+                    si no ((c >= 48 y c <= 57) o (c >= 65 y c <= 70) o (c >= 97 y c <= 102)):
+                        devolver falso
+                    j.p += 1
+            sino:
+                si no contiene([34,92,47,98,102,110,114,116], ver(j)):
+                    devolver falso
+                j.p += 1
+        sino:
+            j.p += 1
+    devolver verdadero
+
+func leer_valor(d: Documento, clave: texto, nivel: entero) -> entero:
+    j = d.j
+    blancos(j)
+    a = j.p
+    c = ver(j)
+    si c < 0 o nivel > 240:
+        devolver -1
+    n = nuevo(j, J_NADA, clave)
+    agregar(d.inicio, a)
+    agregar(d.fin, a)
+    si c == 123 o c == 91:
+        j.p += 1
+        cierre = 93
+        j.tipo[n] = J_LISTA
+        si c == 123:
+            cierre = 125
+            j.tipo[n] = J_OBJETO
+        ultimo = -1
+        blancos(j)
+        mientras no aceptar(j, cierre):
+            si ultimo >= 0:
+                si no aceptar(j, 44):
+                    devolver -1
+                blancos(j)
+            llave = ""
+            si c == 123:
+                antes = j.p
+                si no cadena_valida(j):
+                    devolver -1
+                j.p = antes
+                llave = cadena(j)
+                blancos(j)
+                si no aceptar(j, 58):
+                    devolver -1
+            h = leer_valor(d, llave, nivel + 1)
+            si h < 0:
+                devolver -1
+            si ultimo < 0:
+                j.hijo[n] = h
+            sino:
+                j.sig[ultimo] = h
+            ultimo = h
+            blancos(j)
+    sino si c == 34:
+        si no cadena_valida(j):
+            devolver -1
+        j.p = a
+        j.tipo[n] = J_TEXTO
+        j.txt[n] = cadena(j)
+    sino si c == 116 o c == 102 o c == 110:
+        literal = "null"
+        si c != 110:
+            literal = "false"
+            j.tipo[n] = J_BOOLEANO
+            si c == 116:
+                literal = "true"
+                j.num[n] = 1.0
+        para b en bytes(literal):
+            si no aceptar(j, b):
+                devolver -1
+    sino:
+        si no numerico(j):
+            devolver -1
+        j.tipo[n] = J_NUMERO
+        j.num[n] = decimal(texto_de_bytes(j.b, a, j.p))
+    d.fin[n] = j.p
+    devolver n
+
+func analizar(d: Documento) -> booleano:
+    si largo(d.j.b) >= 3 y d.j.b[0] == 239 y d.j.b[1] == 187 y d.j.b[2] == 191:
+        d.j.p = 3
+    si leer_valor(d, "", 0) < 0:
+        devolver falso
+    blancos(d.j)
+    devolver d.j.p == largo(d.j.b)
+
+func recorrer(d: Documento, n: entero, padre: entero, nivel: entero) -> booleano:
+    j = d.j
+    si n < 0 o campo(j,n,"tipo") < 0 o campo(j,n,"nombre") < 0:
+        devolver falso
+    i = largo(d.nodos)
+    agregar(d.nodos,n)
+    agregar(d.padres,padre)
+    agregar(d.niveles,nivel)
+    para h en hijos(j,campo(j,n,"hijos")):
+        si no recorrer(d,h,i,nivel+1):
+            devolver falso
+    devolver verdadero
+
+func escena_valida(d: Documento) -> booleano:
+    si no analizar(d):
+        devolver falso
+    devolver recorrer(d,campo(d.j,0,"raiz"),-1,0)
+
+func tramo(d: Documento, n: entero) -> texto:
+    devolver texto_de_bytes(d.j.b,d.inicio[n],d.fin[n])
+
+func sustituir(d: Documento, a: entero, b: entero, t: texto) -> texto:
+    devolver texto_de_bytes(d.j.b,0,a) + t + texto_de_bytes(d.j.b,b,largo(d.j.b))
+
+func comillas(t: texto) -> texto:
+    s = reemplazar(reemplazar(t, "\\", "\\\\"), "\"", "\\\"")
+    devolver "\"" + reemplazar(reemplazar(reemplazar(s,"\n","\\n"),"\r","\\r"),"\t","\\t") + "\""
+
+func padre_ruta(r: texto) -> texto:
+    b = bytes(r)
+    k = largo(b)
+    mientras k > 0 y b[k-1] != 92 y b[k-1] != 47:
+        k -= 1
+    devolver texto_de_bytes(b,0,k)
+
+func relativa_valida(r: texto) -> booleano:
+    devolver largo(r) > 0 y no contiene(r,"..") y no contiene(r,":") y no empieza_con(r,"/") y no empieza_con(r,"\\")

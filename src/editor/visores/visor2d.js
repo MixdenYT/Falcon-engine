@@ -1,4 +1,3 @@
-import { visor as calculo } from '../editor-rau.js';
 // Visor de escenas 2D del editor.
 import { est, bus, anotarEvento } from '../estado.js';
 import { seleccionar } from '../acciones.js';
@@ -62,10 +61,10 @@ export function crearVisor2D(contenedor, op = {}) {
   // ---------- Coordenadas ----------
   const dpr = () => window.devicePixelRatio || 1;
   const vista = () => ({ ancho: lienzo.width / dpr(), alto: lienzo.height / dpr(), escala: dpr() });
-  const aMundo = (px, py) => { const c = cam(), v = vista(); return [calculo.mundo(px, c.x, v.ancho, c.zoom), calculo.mundo(py, c.y, v.alto, c.zoom)]; };
-  const aPantalla = (x, y) => { const c = cam(), v = vista(); return [calculo.pantalla(x, c.x, v.ancho, c.zoom), calculo.pantalla(y, c.y, v.alto, c.zoom)]; };
+  const aMundo = (px, py) => { const c = cam(), v = vista(); return [c.x + (px - v.ancho / 2) / c.zoom, c.y + (py - v.alto / 2) / c.zoom]; };
+  const aPantalla = (x, y) => { const c = cam(), v = vista(); return [(x - c.x) * c.zoom + v.ancho / 2, (y - c.y) * c.zoom + v.alto / 2]; };
   const rejilla = () => est.ajustes.cuadricula || 32;
-  const encajar = (v) => calculo.encajar(v, ajustar ? rejilla() : 1);
+  const encajar = (v) => ajustar ? Math.round(v / rejilla()) * rejilla() : Math.round(v);
 
   // Cámara de la escena (para dibujar el área visible y colocar la interfaz).
   function camaraEscena(d) {
@@ -82,8 +81,9 @@ export function crearVisor2D(contenedor, op = {}) {
       const zc = n.props.zoom || 1;
       if (n.props.limitar) {
         const [l, t, rr, b] = n.props.limites;
-        cx = calculo.limitar(cx, W, zc, l, rr);
-        cy = calculo.limitar(cy, H, zc, t, b);
+        const mw = W / 2 / zc, mh = H / 2 / zc;
+        cx = rr - l < mw * 2 ? (l + rr) / 2 : Math.max(l + mw, Math.min(rr - mw, cx));
+        cy = b - t < mh * 2 ? (t + b) / 2 : Math.max(t + mh, Math.min(b - mh, cy));
       }
       r = { n, cx, cy, w: W / zc, h: H / zc, zoom: zc };
     });
@@ -95,9 +95,8 @@ export function crearVisor2D(contenedor, op = {}) {
     const t = n.tipo === 'Mosaicos' ? null : tamanoNodo(n);
     if (!t) return null;
     const [w, h] = t;
-    const dx = calculo.mitad_caja(m.a, m.c, w, h);
-    const dy = calculo.mitad_caja(m.b, m.d, w, h);
-    return [m.e - dx, m.f - dy, m.e + dx, m.f + dy];
+    const pts = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(([x, y]) => m.transformPoint(new DOMPoint(x, y)));
+    return [Math.min(...pts.map(p => p.x)), Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.x)), Math.max(...pts.map(p => p.y))];
   }
 
   function limitesMosaicos(n, m) {
@@ -221,30 +220,6 @@ export function crearVisor2D(contenedor, op = {}) {
       render.dibujarInterfaz(conBase(ctx, mUI), d.datos.raiz, { ancho: ce.w * ce.zoom, alto: ce.h * ce.zoom, escala: 1 }, { editor: true, mostrarOcultos: true });
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const actor = d.nodoSel;
-    if (ver.trayectoria && actor?.tipo === 'Personaje2D' && actor.props.usa_gravedad) {
-      const { velocidad, salto, gravedad } = actor.props;
-      const tiempo = calculo.vuelo(salto, gravedad);
-      const origen = geometria(d).get(actor.id);
-      if (origen && tiempo > 0) {
-        ctx.save();
-        ctx.setTransform(base(c, v));
-        ctx.translate(origen.m.e, origen.m.f);
-        ctx.strokeStyle = '#ffcb65';
-        ctx.lineWidth = 2 / c.zoom;
-        ctx.setLineDash([6 / c.zoom, 4 / c.zoom]);
-        ctx.beginPath();
-        for (const lado of [-1, 1]) {
-          ctx.moveTo(0, 0);
-          for (let i = 1; i <= 60; i++) {
-            const t = tiempo * i / 60;
-            ctx.lineTo(lado * velocidad * t, calculo.salto_y(salto, gravedad, t));
-          }
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
     if (ce && ver.camara) dibujarAreaCamara(ce, c);
     dibujarSeleccion(d, c);
     if (accion && accion.tipo === 'caja') {
@@ -433,11 +408,13 @@ export function crearVisor2D(contenedor, op = {}) {
           n.props.posicion = [encajar(ini.pos[0] + dx / k[0]), encajar(ini.pos[1] + dy / k[1])];
         } else if (accion.tipo === 'rotar') {
           const g = geometria(d).get(id);
-          n.props.rotacion = calculo.giro(ini.rot, accion.x0 - g.m.e, accion.y0 - g.m.f,
-            raton.wx - g.m.e, raton.wy - g.m.f, ajustar || e.shiftKey);
+          const a0 = Math.atan2(accion.y0 - g.m.f, accion.x0 - g.m.e), a1 = Math.atan2(raton.wy - g.m.f, raton.wx - g.m.e);
+          let r = ini.rot + (a1 - a0) * 180 / Math.PI;
+          if (ajustar || e.shiftKey) r = Math.round(r / 15) * 15;
+          n.props.rotacion = Math.round(r * 10) / 10;
         } else if (accion.tipo === 'escalar' && Array.isArray(n.props.escala)) {
-          n.props.escala = [calculo.escala(ini.esc[0], dx),
-            calculo.escala(ini.esc[1], accion.eje === 'x' ? 0 : accion.eje === 'y' ? -dy : dx)];
+          const fx = accion.eje === 'y' ? 1 : 1 + dx / 100, fy = accion.eje === 'x' ? 1 : (accion.eje === 'y' ? 1 - dy / 100 : 1 + dx / 100);
+          n.props.escala = [Math.max(0.05, Math.round(ini.esc[0] * fx * 100) / 100), Math.max(0.05, Math.round(ini.esc[1] * fy * 100) / 100)];
         }
       }
     }, { fusionar: accion.clave, prop: accion.tipo === 'mover' ? 'posicion' : accion.tipo === 'rotar' ? 'rotacion' : 'escala' });
@@ -486,15 +463,12 @@ export function crearVisor2D(contenedor, op = {}) {
     const n = d.nodoSel;
     const g = geometria(d).get(n.id);
     const T = n.props.tam_celda;
-    calculo.pincel(Math.floor((raton.wx - g.m.e) / T), Math.floor((raton.wy - g.m.f) / T), ver.radio || 0, !!ver.circular);
+    const k = `${Math.floor((raton.wx - g.m.e) / T)},${Math.floor((raton.wy - g.m.f) / T)}`;
     const borrar = accion.borrar || espacio;
-    const claves = calculo.texto().split(';').filter(k => k && (borrar ? k in n.props.celdas : n.props.celdas[k] !== (n.props.pincel ?? 0)));
-    if (!claves.length) return;
+    if (borrar ? !(k in n.props.celdas) : n.props.celdas[k] === n.props.pincel) return;
     d.cambiar((esc) => {
       const x = buscarNodo(esc.raiz, n.id);
-      for (const k of claves) {
-        if (borrar) delete x.props.celdas[k]; else x.props.celdas[k] = x.props.pincel ?? 0;
-      }
+      if (borrar) delete x.props.celdas[k]; else x.props.celdas[k] = x.props.pincel ?? 0;
     }, { fusionar: accion.clave, prop: 'celdas' });
     if (est.juego.activo) window.falcon.juego.enviar({ tipo: 'propiedad', id: n.id, clave: 'celdas', valor: buscarNodo(d.datos.raiz, n.id).props.celdas });
     sucio = true;
@@ -505,7 +479,8 @@ export function crearVisor2D(contenedor, op = {}) {
     const c = cam();
     actualizarCoords(e);
     const antes = [raton.wx, raton.wy];
-    c.zoom = calculo.acercar(c.zoom, e.deltaY < 0);
+    const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    c.zoom = Math.max(0.05, Math.min(16, c.zoom * f));
     const despues = aMundo(raton.px, raton.py);
     c.x += antes[0] - despues[0]; c.y += antes[1] - despues[1];
     anotarEvento('zoom');
@@ -618,7 +593,7 @@ export function crearVisor2D(contenedor, op = {}) {
     const caja = cajaCompleta(d, d.datos.raiz.id, geo) || [0, 0, 1280, 720];
     const v = vista(), c = cam();
     c.x = (caja[0] + caja[2]) / 2; c.y = (caja[1] + caja[3]) / 2;
-    c.zoom = calculo.encuadrar(v.ancho, v.alto, caja[2] - caja[0], caja[3] - caja[1]);
+    c.zoom = Math.max(0.05, Math.min(4, Math.min(v.ancho / (caja[2] - caja[0] + 80), v.alto / (caja[3] - caja[1] + 80))));
     pintarZoom();
     sucio = true;
   }
@@ -638,9 +613,6 @@ export function crearVisor2D(contenedor, op = {}) {
     pintarAj();
     $('[data-a=ver]', raiz).onclick = (e) => menuBajo(e.currentTarget, [
       { texto: 'Cuadrícula', marcado: ver.cuadricula, accion: () => { ver.cuadricula = !ver.cuadricula; sucio = true; } },
-      { texto: 'Salto previsto sin colisiones (Personaje2D)', marcado: ver.trayectoria, accion: () => { ver.trayectoria = !ver.trayectoria; sucio = true; } },
-      ...[0, 1, 2, 4].map(r => ({ texto: 'Pincel de ' + (2*r + 1) + ' celdas', marcado: (ver.radio || 0) === r, accion: () => { ver.radio = r; } })),
-      { texto: 'Pincel circular', marcado: ver.circular, accion: () => { ver.circular = !ver.circular; } },
       { texto: 'Formas de colisión', marcado: ver.colisiones, accion: () => { ver.colisiones = !ver.colisiones; sucio = true; } },
       { texto: 'Área de la cámara', marcado: ver.camara, accion: () => { ver.camara = !ver.camara; sucio = true; } },
       { texto: 'Nombre del seleccionado', marcado: ver.nombres, accion: () => { ver.nombres = !ver.nombres; sucio = true; } },

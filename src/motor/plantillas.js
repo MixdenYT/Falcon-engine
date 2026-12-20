@@ -19,10 +19,9 @@ export const PLANTILLAS = [
   { id: 'topdown', nombre: 'Aventura top-down', tipo: '2D', descripcion: 'Vista desde arriba: recoge gemas y huye de las babosas.', icono: 'estrella', etiqueta: 'Rau' },
   { id: 'puzzle', nombre: 'Puzle de cajas', tipo: '2D', descripcion: 'Empuja las cajas hasta las marcas, casilla a casilla.', icono: 'plantillas', etiqueta: 'Rau' },
   { id: 'recolector', nombre: 'Recolector 3D', tipo: '3D', descripcion: 'Recoge las cinco monedas antes de nada. Pequeño, en Rau y listo para exportar como .exe nativo.', icono: 'moneda', etiqueta: 'Rau · 100 % nativo' },
-  { id: 'circuito', nombre: 'Circuito y túnel de viento', tipo: '3D', descripcion: 'Conduce un coche con física de verdad por un óvalo peraltado y mide su aerodinámica en un túnel de viento.', icono: 'cubo', etiqueta: 'Física de coches' },
+  { id: 'circuito', nombre: 'Circuito y túnel de viento', tipo: '3D', descripcion: 'Tres coches con física de verdad y el sonido de su motor simulado, un óvalo peraltado con boxes para cambiar de coche, una grada con público y un túnel de viento que mide su aerodinámica.', icono: 'cubo', etiqueta: 'Física de coches' },
   { id: 'mazmorra', nombre: 'Mazmorra 3D', tipo: '3D', descripcion: 'Explora en tercera persona con antorchas y un cofre.', icono: 'cubo', etiqueta: 'Blueprints' },
   { id: 'pruebas_luz', nombre: 'Pruebas de iluminación', tipo: '3D', descripcion: 'Mapa para probar Lumbre: rebotes de color, ventana, espejos, neón, sombras y día/noche.', icono: 'sol', etiqueta: 'Lumbre' },
-  { id: 'patio_lluvia', nombre: 'Patio después de la lluvia', tipo: '3D', descripcion: 'Explora un santuario al anochecer con suelo húmedo, reflejos, sombras de contacto y luz volumétrica.', icono: 'sol', etiqueta: 'Lumbre' },
   { id: 'curso', nombre: 'Mi primer juego', tipo: '2D', descripcion: 'El proyecto del curso guiado, en modo Sencillo.', icono: 'libro', etiqueta: 'Curso' },
 ];
 
@@ -979,65 +978,7 @@ async function plantillaCurso(nombre) {
   return { datos, archivos, importacion, carpetas: CARPETAS_2D, abrir: ['escenas/nivel.fscn'] };
 }
 
-function patioLluvia(nombre) {
-  const nodos = [
-    N('Entorno', 'Atardecer', { cielo: '#091844', horizonte: '#B27989', ambiente: 0.28,
-      niebla: true, densidad: 0.018, iluminacion_global: true, exposicion_automatica: false,
-      intensidad_resplandor: 0.18, ssr_suelo: 0.72, sombras_contacto: 0.68, luz_volumetrica: 0.14 }),
-    N('Luz3D', 'Último sol', { tipo_luz: 'sol', rotacion: [-18, 152, 0], posicion: [8, 6, -12], color: '#FFD3A0', intensidad: 2, sombras: true }),
-    N('Personaje3D', 'Viajero', { controles: 'primera_persona', posicion: [0, 0.05, 12] }, [
-      N('Camara3D', 'Cámara', { posicion: [0, 1.65, 0], fov: 66, raton: true }),
-    ]),
-  ];
-  const pieza = (nombre, posicion, escala, color, op = {}) =>
-    nodos.push(N('Malla3D', nombre, { posicion, escala, color, colision: 'ninguna', ...op }));
-  const tinta = '#172032', rojo = '#B5331D', oro = '#E7AE59';
-  const brasa = { emision: '#FF801C', intensidad_emision: 2, sombras: false };
-  pieza('Base', [0,-0.17,0], [17,0.28,36], tinta, { colision: 'caja' });
-  for (let x = -5; x <= 5; x++) for (let z = -11; z <= 11; z++) {
-    pieza('Losa', [x*1.5,-0.045,z*1.5], [1.475,0.09,1.475], Math.abs(x) < 2 ? '#536179' : '#354459', { humedad: 0.84, sombras: false });
-  }
-  for (const z of [3,-4,-11]) {
-    for (const lado of [-1,1]) {
-      const x = lado*3;
-      pieza('Pilar', [x,2.65,z], [0.48,5.3,0.48], rojo, { malla: 'cilindro', colision: 'caja' });
-      pieza('Zócalo', [x,0.4,z], [0.62,0.8,0.62], tinta, { malla: 'cilindro' });
-      for (const y of [0.82,4.92]) pieza('Aro', [x,y,z], [0.55,0.12,0.55], oro, { malla: 'cilindro', metalico: 0.7 });
-      pieza('Alero', [lado*4.85,5.79,z], [1.8,0.3,1.1], tinta, { rotacion: [0,0,lado*13] });
-    }
-    pieza('Dintel', [0,4.25,z], [8,0.26,0.32], rojo);
-    pieza('Viga', [0,5.27,z], [8.6,0.38,0.62], rojo);
-    pieza('Cubierta', [0,5.59,z], [8.1,0.32,1.1], tinta);
-    pieza('Placa', [0,4.78,z+0.19], [0.68,0.98,0.19], oro, { metalico: 0.6 });
-  }
-  for (const lado of [-1,1]) {
-    const x = lado*4.65;
-    for (let z=-15;z<=15;z+=2) {
-      pieza('Poste', [x,0.57,z], [0.24,1.14,0.24], tinta, { colision: 'caja' });
-      pieza('Farol', [x,1.4,z], [0.38,0.56,0.38], oro, brasa);
-      pieza('Banda', [x,1.28,z], [0.395,0.035,0.395], tinta, { sombras:false });
-      pieza('Pie', [x,1.1,z], [0.48,0.08,0.48], tinta);
-      pieza('Tapa', [x,1.72,z], [0.55,0.1,0.55], tinta);
-      if ((z+15)%6 === 0) nodos.push(N('Luz3D','Llama',{ tipo_luz:'puntual', posicion:[x-lado*0.32,1.35,z], intensidad:3.8, alcance:6, color:'#FF853C', sombras:false }));
-    }
-    pieza('Baranda', [x,0.85,0], [0.2,0.19,32], rojo, { colision: 'caja' });
-    for (let j=0;j<20;j++) {
-      const h=5+((j*17)%9);
-      pieza('Ciprés', [lado*(7+j%4),h/2,13-j*1.7], [3.8,h,3.8], '#132B36', { malla:'cono' });
-    }
-  }
-  for (let i=-7;i<=7;i++) pieza('Cumbre', [i*6,1,-35-Math.abs(i%3)*3], [18,13+Math.abs(i*17%11),16], '#313651', { malla:'cono' });
-  pieza('Luna', [0,4.2,-28], [3.4,3.4,3.4], '#FFF0C1', { malla:'esfera', emision:'#FFE3AB', intensidad_emision:2, sombras:false });
-  for (const z of [-17,17]) pieza('Pretil', [0,0.45,z], [16,0.9,0.4], tinta, { colision:'caja' });
-  const datos = datosProyecto(nombre,'3D');
-  datos.calidad_grafica = 'media';
-  datos.escena_principal = 'escenas/patio.fscn';
-  return { datos, archivos: { [datos.escena_principal]: escenaVacia('3D',N('Nodo3D','Patio',{},nodos)) },
-    importacion: {}, carpetas: CARPETAS_3D, abrir: [datos.escena_principal] };
-}
-
 const CONSTRUCTORES = {
-  patio_lluvia: patioLluvia,
   academia_blueprints: plantillaAcademia,
   shooter_tercera: (nombre) => plantillaShooter(nombre, 'tercera_persona'),
   shooter_primera: plantillaCQB,

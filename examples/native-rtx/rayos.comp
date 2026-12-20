@@ -12,6 +12,9 @@ layout(binding = 2) readonly buffer Vertices { float v[]; };
 // extra.x: cuánto se ve (1 opaca; menos, «transparente», como el cristal) · extra.y: 1 si es «recortada» (huecos por el alfa)
 // extra.z: en una malla dinámica (la que manda el juego y deforma piel.comp: personajes con huesos, modelos con su
 // textura), dónde empiezan en `v` sus ocho números por vértice: dónde estaba antes (3), uv (2) y normal (3)
+// extra.w: los huecos (rayos.rau, rehacer_huecos): 1 si es un sólido al que algún hueco le quita un trozo, 2 si es la
+// forma de un hueco (de ella solo se ve la pared que excava en un sólido)
+// Detrás de las piezas, en este mismo búfer, van los huecos y los sólidos que tocan (ver «Los huecos» más abajo).
 struct Pieza { vec4 color; vec4 emision; vec4 forma; vec4 textura; vec4 extra; };
 layout(binding = 3) readonly buffer Piezas { Pieza piezas[]; };
 // pos.a: alcance (0: sin límite) · color.a: radio de lo que emite
@@ -75,14 +78,35 @@ uint texel_en(Pieza p, int x, int y) {
     return texel[int(p.textura.x) + y * w + x];
 }
 
-// La textura (sRGB y alfa) en un punto, con las coordenadas de uvPorCara (src/motor/escena3d.js): por la cara
-// dominante, a escala real, con `escala_textura` metros por repetición. Filtrado bilineal y repetición.
-// Po y No: el punto y la normal en las medidas de la forma; esc: su escala en el mundo.
+// Las coordenadas de textura de una forma redonda, las mismas que le da three.js (SphereGeometry, CylinderGeometry,
+// ConeGeometry y CapsuleGeometry): la textura da la vuelta a la forma. Po: el punto, en las medidas de la forma.
+vec2 uv_redonda(vec4 f, vec3 Po) {
+    int clase = int(f.x);
+    if (clase == 1) return vec2(atan(Po.z, -Po.x) / (2.0 * PI), 1.0 - acos(clamp(Po.y * 2.0, -1.0, 1.0)) / PI);
+    if (clase == 3) {
+        // La cápsula: alrededor, y de abajo arriba por lo que mide su perfil (casquete, tramo recto y casquete).
+        float r = f.y, h = f.z, casquete = 0.5 * PI * r, largo = Po.y + h + casquete;
+        if (Po.y < -h) largo = acos(clamp((-h - Po.y) / r, -1.0, 1.0)) * r;
+        else if (Po.y > h) largo = casquete + 2.0 * h + asin(clamp((Po.y - h) / r, -1.0, 1.0)) * r;
+        return vec2(atan(Po.z, -Po.x) / (2.0 * PI), largo / (2.0 * casquete + 2.0 * h));
+    }
+    // El cilindro y el cono: las tapas, de frente (la de abajo, en espejo); el lado, alrededor.
+    bool tapa = clase == 2 ? abs(Po.y) >= 0.4995 : Po.y <= -0.4995;
+    if (tapa) return vec2(Po.z + 0.5, (Po.y > 0.0 ? Po.x : -Po.x) + 0.5);
+    return vec2(atan(Po.x, Po.z) / (2.0 * PI), Po.y + 0.5);
+}
+
+// La textura (sRGB y alfa) en un punto, con las coordenadas que le da el motor (src/motor/escena3d.js). En las formas
+// de caras planas, las de uvPorCara: por la cara dominante, a escala real, con `escala_textura` metros por repetición.
+// En las redondas, las de three.js, repetidas un número entero de veces (ajustarRepeticion). Filtrado bilineal.
+// Po y No: el punto y la normal (hacia fuera) en las medidas de la forma; esc: su escala en el mundo.
 vec4 muestra_textura(Pieza p, vec3 Po, vec3 No, vec3 esc) {
     vec3 t = esc / max(p.textura.w, 0.01);
     vec3 q = Po + 0.5, a = abs(No);
     vec2 uv;
-    if (a.x >= a.y && a.x >= a.z) uv = vec2((No.x > 0.0 ? 1.0 - q.z : q.z) * t.z, q.y * t.y);
+    int clase = int(p.forma.x);
+    if (clase == 1 || clase == 2 || clase == 3 || clase == 5) uv = uv_redonda(p.forma, Po) * vec2(max(1.0, round(t.x)), max(1.0, round(max(t.y, t.z))));
+    else if (a.x >= a.y && a.x >= a.z) uv = vec2((No.x > 0.0 ? 1.0 - q.z : q.z) * t.z, q.y * t.y);
     else if (a.y >= a.z) uv = vec2(q.x * t.x, (No.y > 0.0 ? 1.0 - q.z : q.z) * t.z);
     else uv = vec2((No.z > 0.0 ? q.x : 1.0 - q.x) * t.x, q.y * t.y);
     // three.js pone la v = 0 abajo de la imagen; aquí la primera fila es la de arriba.
@@ -103,20 +127,80 @@ vec3 normal_objeto(vec4 f, vec3 p, int primitiva) {
     return cross(vertice(i + 1) - vertice(i), vertice(i + 2) - vertice(i));
 }
 
-// Si un candidato a impacto cae en un hueco de una pieza «recortada» (el alfa de su textura, por debajo de 0,5, como el
-// alphaTest de three.js). Lo demás es opaco y ni llega aquí.
+// ---------- Los huecos ----------
+// Una Malla3D en modo «hueco» resta su forma a los sólidos que toca. Los últimos 321 sitios del búfer de piezas son
+// suyos: una cabecera (color.x: cuántos huecos; color.y: cuántos sólidos tocados), 64 huecos y 256 sólidos. De cada uno:
+// las tres filas de la matriz que lleva del mundo a las medidas de su forma (color, emision y forma) y, en textura, su
+// clase (0 cubo, 1 esfera, 2 cilindro, 3 cápsula, 5 cono), su radio, su media altura y el número de su pieza.
+const int SITIO_HUECOS = 321, HUECOS_MAX = 64;
+
+// Un punto del mundo, en las medidas de la forma del sitio `k`.
+vec3 a_su_forma(int k, vec3 P) {
+    return vec3(dot(piezas[k].color.xyz, P) + piezas[k].color.w, dot(piezas[k].emision.xyz, P) + piezas[k].emision.w, dot(piezas[k].forma.xyz, P) + piezas[k].forma.w);
+}
+
+// Si un punto (en las medidas de la forma) está dentro de ella, con un margen (positivo: un poco más gorda).
+bool dentro_de(vec4 f, vec3 p, float margen) {
+    int clase = int(f.x);
+    float m = 0.5 + margen;
+    if (clase == 1) return dot(p, p) <= m * m;
+    if (clase == 2) return abs(p.y) <= m && dot(p.xz, p.xz) <= m * m;
+    if (clase == 3) { vec3 q = vec3(p.x, p.y - clamp(p.y, -f.z, f.z), p.z); float r = f.y + margen; return dot(q, q) <= r * r; }
+    if (clase == 5) { float r = 0.5 * (0.5 - p.y) + margen; return abs(p.y) <= m && r > 0.0 && dot(p.xz, p.xz) <= r * r; }
+    return all(lessThanEqual(abs(p), vec3(m)));
+}
+
+// Si el hueco número `h` recorta al sólido del sitio `k`: cada sólido lleva en `extra` la máscara de los suyos (tres
+// números de 22 bits). Un hueco no recorta todo lo que toca: solo lo de su capa que ya tocaba al empezar.
+bool recorta(int k, int h) {
+    float m = h < 22 ? piezas[k].extra.x : h < 44 ? piezas[k].extra.y : piezas[k].extra.z;
+    return ((int(m) >> (h % 22)) & 1) == 1;
+}
+
+// Si un punto del mundo cae dentro de alguno de los huecos que recortan al sólido del sitio `k` (sin contar el hueco
+// número `menos`). Con un pelo de margen: una cara del sólido que coincide con la del hueco queda abierta, no tapada.
+bool en_un_hueco(int k, vec3 P, int menos) {
+    int base = piezas.length() - SITIO_HUECOS, n = int(piezas[base].color.x);
+    for (int i = 0; i < n; i++) {
+        if (i != menos && recorta(k, i) && dentro_de(piezas[base + 1 + i].textura, a_su_forma(base + 1 + i, P), 0.0001)) return true;
+    }
+    return false;
+}
+
+// El sitio del sólido en el que el hueco número `h` deja pared en ese punto del mundo: uno de los que recorta, que
+// contiene el punto y al que ningún otro de sus huecos se lo quita. O −1.
+int solido_de_pared(vec3 P, int h) {
+    int base = piezas.length() - SITIO_HUECOS, n = int(piezas[base].color.y);
+    for (int i = 0; i < n; i++) {
+        int k = base + 1 + HUECOS_MAX + i;
+        if (recorta(k, h) && dentro_de(piezas[k].textura, a_su_forma(k, P), -0.0001) && !en_un_hueco(k, P, h)) return k;
+    }
+    return -1;
+}
+
+// El número que va detrás del 1 o del 2 en `extra.w`: el sitio de la pieza en su lista (en 1024 avos).
+int sitio_de(float marca) { return int(fract(marca) * 1024.0 + 0.5); }
+
+// Si un candidato a impacto no cuenta. En un sólido tocado por huecos: lo que cae dentro de uno ya no está. En la forma
+// de un hueco: solo está la pared que excava, es decir, lo que cae dentro de un sólido y fuera de los demás huecos. Y en
+// una pieza «recortada», los huecos de su textura (su alfa por debajo de 0,5, como el alphaTest de three.js). Lo demás
+// es opaco y ni llega aquí.
 vec4 textura_uv(Pieza p, vec2 uv);
-vec2 uvModelo(Pieza p, int prim, int j) {
-    int i=int(-p.extra.z)+6*prim+2*j;
-    return uintBitsToFloat(uvec2(texel[i],texel[i+1]));
-}
-vec2 uvHit(Pieza p, int prim, vec2 bc) {
-    return uvModelo(p,prim,0)*(1.0-bc.x-bc.y)+uvModelo(p,prim,1)*bc.x+uvModelo(p,prim,2)*bc.y;
-}
 bool hueco_en(int pieza, vec3 po, int primitiva, mat4x3 m, vec2 bc) {
+    // (Solo lo que hace falta de la pieza: esto corre por cada triángulo que roza cada rayo.)
+    vec2 marcas = piezas[pieza].extra.yw;
+    if (marcas.y > 0.5) {
+        vec3 P = m * vec4(po, 1.0);
+        if (marcas.y > 1.5) return solido_de_pared(P, sitio_de(marcas.y)) < 0;
+        if (en_un_hueco(piezas.length() - SITIO_HUECOS + 1 + HUECOS_MAX + sitio_de(marcas.y), P, -1)) return true;
+    }
+    if (marcas.x < 0.5 || piezas[pieza].textura.x < 0.0) return false;
     Pieza p = piezas[pieza];
-    if (p.extra.y < 0.5 || p.textura.x < 0.0) return false;
-    if (p.extra.z < 0.0) return textura_uv(p,uvHit(p,primitiva,bc)).a < 0.5;
+    if (int(p.forma.x) == 4) {
+        // Una malla dinámica (un modelo con su textura): la uv de ese punto, de sus tres vértices.
+        int k = int(p.extra.z) + 24 * primitiva;
+        return textura_uv(p, (1.0 - bc.x - bc.y) * vec2(v[k + 3], v[k + 4]) + bc.x * vec2(v[k + 11], v[k + 12]) + bc.y * vec2(v[k + 19], v[k + 20])).a < 0.5;
+    }
     vec3 no = normal_objeto(p.forma, po, primitiva);
     return muestra_textura(p, po, no, vec3(length(m[0]), length(m[1]), length(m[2]))).a < 0.5;
 }
@@ -126,31 +210,10 @@ bool hueco_en(int pieza, vec3 po, int primitiva, mat4x3 m, vec2 bc) {
     if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT) { \
         float tc = rayQueryGetIntersectionTEXT(q, false); \
         vec3 pc = rayQueryGetIntersectionObjectRayOriginEXT(q, false) + rayQueryGetIntersectionObjectRayDirectionEXT(q, false) * tc; \
-        if (!hueco_en(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), pc, rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionObjectToWorldEXT(q, false),rayQueryGetIntersectionBarycentricsEXT(q,false))) \
+        if (!hueco_en(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), pc, rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionObjectToWorldEXT(q, false), rayQueryGetIntersectionBarycentricsEXT(q, false))) \
             rayQueryConfirmIntersectionEXT(q); \
     } }
 
-vec4 mapa(Pieza p,Golpe g,int canal,vec4 defecto,vec2 delta) {
-    int i=int(p.extra.w)+3*canal;
-    if (texel[i]==0u) return defecto;
-    p.textura.xyz=vec3(texel[i],texel[i+1],texel[i+2]);
-    if (p.extra.z<0.0 || g.dinamica) return textura_uv(p,g.uv+delta);
-    vec3 a=abs(g.No), q=g.Po+0.5, t=g.esc/max(p.textura.w,0.01);
-    vec2 uv;
-    if(a.x>=a.y && a.x>=a.z) uv=vec2((g.No.x>0.0?1.0-q.z:q.z)*t.z,q.y*t.y);
-    else if(a.y>=a.z) uv=vec2(q.x*t.x,(g.No.y>0.0?1.0-q.z:q.z)*t.z);
-    else uv=vec2((g.No.z>0.0?q.x:1.0-q.x)*t.x,q.y*t.y);
-    return textura_uv(p,vec2(uv.x,-uv.y)+delta);
-}
-Pieza superficiePBR(Golpe g) {
-    Pieza p=piezas[g.pieza];
-    if(p.extra.w>0.0) {
-        p.color.a=mapa(p,g,1,vec4(p.color.a),vec2(0)).r;
-        p.emision.a=mapa(p,g,2,vec4(p.emision.a),vec2(0)).r;
-        p.emision.rgb+=pow(mapa(p,g,4,vec4(0),vec2(0)).rgb,vec3(2.2));
-    }
-    return p;
-}
 Golpe trazar(vec3 o, vec3 dir) {
     Golpe g;
     rayQueryEXT q;
@@ -188,59 +251,16 @@ Golpe trazar(vec3 o, vec3 dir) {
         vec3 ns = w.x * vec3(v[k + 5], v[k + 6], v[k + 7]) + w.y * vec3(v[k + 13], v[k + 14], v[k + 15]) + w.z * vec3(v[k + 21], v[k + 22], v[k + 23]);
         if (dot(ns, ns) > 1e-12) g.N = normalize(detras ? -ns : ns);
     }
-    Pieza mat=piezas[g.pieza];
-    int prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
-    if(mat.extra.z<0.0) g.uv=uvHit(mat,prim,rayQueryGetIntersectionBarycentricsEXT(q,true));
-    if(!g.dinamica && mat.extra.z!=0.0) {
-        int baseN=int(texel[int(abs(mat.extra.z))-1]);
-        if(baseN>0) {
-            vec2 bc=rayQueryGetIntersectionBarycentricsEXT(q,true);
-            vec3 pesos=vec3(1.-bc.x-bc.y,bc);
-            vec3 ns=vec3(0);
-            for(int j=0;j<3;j++) {
-                int i=baseN+prim*9+j*3;
-                ns+=pesos[j]*uintBitsToFloat(uvec3(texel[i],texel[i+1],texel[i+2]));
-            }
-            ns=ns*mat3(rayQueryGetIntersectionWorldToObjectEXT(q,true));
-            if(dot(ns,ns)>1e-10) {
-                ns=normalize(ns);
-                if(dot(ns,g.N)<0.) ns=-ns;
-                if(dot(ns,dir)<0.) g.N=ns;
-            }
-        }
-    }
-    if(mat.extra.w>0.0) {
-        vec3 a=abs(n);
-        vec3 T=vec3(1,0,0), B=vec3(0,1,0);
-        if(a.x>=a.y && a.x>=a.z) T=vec3(0,0,-sign(n.x));
-        else if(a.y>=a.z) B=vec3(0,0,-sign(n.y));
-        else T.x=sign(n.z);
-        if(mat.extra.z<0.0) {
-            int j=int(f.w)+3*prim;
-            vec3 u=vertice(j+1)-vertice(j), v0=vertice(j+2)-vertice(j);
-            vec2 s=uvModelo(mat,prim,1)-uvModelo(mat,prim,0);
-            vec2 t0=uvModelo(mat,prim,2)-uvModelo(mat,prim,0);
-            float det=s.x*t0.y-s.y*t0.x;
-            if(abs(det)>1e-8) {
-                T=(u*t0.y-v0*s.y)/det;
-                B=(u*t0.x-v0*s.x)/det;
-            }
-        }
-        T=mat3(m)*T; B=mat3(m)*B;
-        T-=g.N*dot(T,g.N);
-        if(dot(T,T)>1e-10) {
-            T=normalize(T);
-            B=cross(g.N,T)*sign(dot(cross(g.N,T),B));
-            vec3 detail=mapa(mat,g,0,vec4(.5,.5,1,1),vec2(0)).rgb*2.0-1.0;
-            int h0=int(mat.extra.w)+15;
-            if(texel[h0]!=0u) {
-                vec2 stepUV=1.0/vec2(texel[h0+1],texel[h0+2]);
-                float hc=mapa(mat,g,5,vec4(0),vec2(0)).r;
-                detail.x+=hc-mapa(mat,g,5,vec4(0),vec2(stepUV.x,0)).r;
-                detail.y+=mapa(mat,g,5,vec4(0),vec2(0,stepUV.y)).r-hc;
-            }
-            vec3 mapped=normalize(T*detail.x+B*detail.y+g.N*max(.01,detail.z));
-            if(dot(mapped,dir)<0.0) g.N=mapped;
+    if (piezas[g.pieza].extra.w > 1.5) {
+        // La pared de un hueco es del sólido en el que está excavada: su material y su textura, con el punto y la
+        // normal en las medidas de ese sólido (como la malla que recorta el motor, que hereda sus coordenadas).
+        int k = solido_de_pared(g.P, sitio_de(piezas[g.pieza].extra.w));
+        if (k >= 0) {
+            mat3 al_mundo = inverse(transpose(mat3(piezas[k].color.xyz, piezas[k].emision.xyz, piezas[k].forma.xyz)));
+            g.pieza = int(piezas[k].textura.w);
+            g.Po = a_su_forma(k, g.P);
+            g.No = transpose(al_mundo) * g.N;
+            g.esc = vec3(length(al_mundo[0]), length(al_mundo[1]), length(al_mundo[2]));
         }
     }
     return g;
@@ -263,7 +283,8 @@ vec3 transmite(vec3 o, vec3 dir, float hasta) {
     for (int capa = 0; capa < 3; capa++) {
         rayQueryEXT q;
         rayQueryInitializeEXT(q, escena, gl_RayFlagsCullBackFacingTrianglesEXT, 0x02, o, 0.001, dir, hasta);
-        while (rayQueryProceedEXT(q)) rayQueryConfirmIntersectionEXT(q);
+        // (Los huecos también cuentan aquí: sin esto, el muro «teñía» la luz que entra por su puerta.)
+        CANDIDATOS(q)
         if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) break;
         Pieza c = piezas[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
         float t = rayQueryGetIntersectionTEXT(q, true) + 0.003;
@@ -358,11 +379,11 @@ vec4 textura_uv(Pieza p, vec2 uv) {
 
 // El color de la textura (lineal) en el punto tocado.
 vec3 color_textura(Pieza p, Golpe g) {
-    return pow(((g.dinamica || p.extra.z<0.0) ? textura_uv(p, g.uv) : muestra_textura(p, g.Po, g.No, g.esc)).rgb, vec3(2.2));
+    return pow((g.dinamica ? textura_uv(p, g.uv) : muestra_textura(p, g.Po, g.No, g.esc)).rgb, vec3(2.2));
 }
 
 vec3 sombrear(Golpe g, bool con_oclusion) {
-    Pieza p = superficiePBR(g);
+    Pieza p = piezas[g.pieza];
     vec3 base = p.textura.x >= 0.0 ? p.color.rgb * color_textura(p, g) : p.color.rgb;
     return base * (1.0 - p.emision.a) / PI * luz_en(g.P, g.N, con_oclusion) + p.emision.rgb;
 }
@@ -611,7 +632,7 @@ vec3 segundo_rebote(Golpe h, inout uint s) {
     vec3 w = direccion_coseno(h.N, s);
     Golpe k = trazar(h.P + h.N * 0.003, w);
     if (!k.hay) return min(cielo_en(w), vec3(16.0));
-    Pieza q = superficiePBR(k);
+    Pieza q = piezas[k.pieza];
     vec3 bq = q.textura.x >= 0.0 ? q.color.rgb * color_textura(q, k) : q.color.rgb;
     vec3 Ek = 0.5 * cielo_en(k.N);
     float nl = dot(k.N, d.sol.xyz);
@@ -625,7 +646,7 @@ vec3 rebote(Golpe g, inout uint s, bool dos) {
     Golpe h = trazar(g.P + g.N * 0.003, w);
     vec3 L;
     if (h.hay) {
-        Pieza q = superficiePBR(h);
+        Pieza q = piezas[h.pieza];
         rebote_movil = max(rebote_movil, smoothstep(0.02, 0.1, distance(antes_de(h), h.P)));
         vec3 bq = q.textura.x >= 0.0 ? q.color.rgb * color_textura(q, h) : q.color.rgb;
         // Donde cae el rebote: el sol y una de las luces.
@@ -753,7 +774,7 @@ void main() {
     float pasa = 1.0;
     // Capas de cristal: 1 en bajo, 2 en medio, 3 en alto.
     for (int capa = 0; capa < max(nivel_rtx(), 1) && g.hay && piezas[g.pieza].extra.x < 0.999; capa++) {
-        Pieza c = superficiePBR(g);
+        Pieza c = piezas[g.pieza];
         vec3 base_c = c.textura.x >= 0.0 ? c.color.rgb * color_textura(c, g) : c.color.rgb;
         vec3 superficie = base_c * (1.0 - c.emision.a) / PI * luz_en(g.P, g.N, false) + c.emision.rgb;
         // El reflejo (Fresnel): en el cristal se ve aunque sea casi del todo transparente.
@@ -804,7 +825,7 @@ void main() {
         imageStore(historia_pos, px + ivec2((int(d.cielo.w) % 2) * mitad, 0), vec4(0.0));
         imageStore(historia_momentos, px + ivec2((int(d.cielo.w) % 2) * mitad, 0), vec4(0.0));
     } else {
-        Pieza p = superficiePBR(g);
+        Pieza p = piezas[g.pieza];
         movil_px = smoothstep(0.02, 0.1, distance(Pa, g.P));
         // La luz directa (sol y luces, con sus sombras) más la rebotada (que ya trae la del cielo, tapada por lo que haya).
         vec3 base = p.textura.x >= 0.0 ? p.color.rgb * color_textura(p, g) : p.color.rgb;
@@ -823,8 +844,7 @@ void main() {
         // El sol, con su sombra acumulada y teñido por el cristal que haya en medio; las bombillas, con la suya.
         if (nl_sol > 0.0 && sol > 0.0) Ed += d.sol_color.rgb * nl_sol * sol * (trazado ? transmite(o, d.sol.xyz, 500.0) : vec3(1.0));
         Ed += sin_sombra * Racc;
-        float ao = p.extra.w>0.0 ? mapa(p,g,3,vec4(1),vec2(0)).r : 1.0;
-        vec3 E = Ed + ao*indirecta(g, Pa, px, semilla, distancia);
+        vec3 E = Ed + indirecta(g, Pa, px, semilla, distancia);
         color = base * (1.0 - p.emision.a) / PI * E + p.emision.rgb;
         // Reflejo trazado: metales y superficies pulidas.
         float pulido = (1.0 - p.color.a) * (1.0 - p.color.a);
@@ -837,15 +857,6 @@ void main() {
             // En alto, lo reflejado también con la luz del cielo tapada por lo que tiene cerca.
             color += (h.hay ? sombrear(h, nivel_rtx() >= 3) : fondo(r)) * fresnel * pulido;
         }
-    }
-    // Extinción de Beer-Lambert con una capa de bruma más densa junto al suelo.
-    float niebla=uintBitsToFloat(texel[0]);
-    if(g.hay && niebla>0.0) {
-        float camino=distance(g.P,d.ojo.xyz);
-        float densidad=niebla*exp(-.105*max(0.0,.5*(g.P.y+d.ojo.y)));
-        float aire=1.0-exp(-densidad*max(0.0,camino-1.0));
-        vec3 ambiente=mix(d.horizonte.rgb,d.cielo.rgb,clamp(dir.y,0.,1.))*.33;
-        color=mix(color,ambiente,aire);
     }
     // Lo de detrás, por lo que deja pasar el cristal que haya delante.
     color = cristal + pasa * color;

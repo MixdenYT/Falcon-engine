@@ -1,0 +1,260 @@
+importar nativo.bufer
+externa "kernel32.dll" func GetModuleFileNameW(modulo:entero,s:entero,n:u32) -> u32
+externa "kernel32.dll" func FreeConsole() -> booleano
+externa "kernel32.dll" func DeleteFileW(nombre:entero) -> booleano
+externa "shell32.dll" func ShellExecuteW(v:entero,operacion:entero,exe:entero,args:entero,dir:entero,mostrar:i32) -> entero
+externa "kernel32.dll" func GetModuleHandleW(nombre: entero) -> entero
+externa "kernel32.dll" func GetTickCount64() -> entero
+externa "kernel32.dll" func GetCurrentProcessId() -> u32
+externa "kernel32.dll" func WideCharToMultiByte(cp:u32, flags:u32, s:entero, n:i32, b:entero, m:i32, defecto:entero, uso:entero) -> i32
+externa "kernel32.dll" func CreateFileW(r:entero, acceso:u32, comparte:u32, seguridad:entero, modo:u32, flags:u32, plantilla:entero) -> entero
+externa "kernel32.dll" func WriteFile(f:entero, b:entero, n:u32, cantidad:entero, op:entero) -> booleano
+externa "kernel32.dll" func FlushFileBuffers(f:entero) -> booleano
+externa "kernel32.dll" func CloseHandle(f:entero) -> booleano
+externa "kernel32.dll" func ReplaceFileW(r:entero, tmp:entero, copia:entero, flags:u32, a:entero, b:entero) -> booleano
+externa "kernel32.dll" func MoveFileW(r:entero, destino:entero) -> booleano
+externa "user32.dll" func SetProcessDPIAware() -> booleano
+externa "user32.dll" func LoadCursorW(instancia: entero, cursor: entero) -> entero
+externa "user32.dll" func RegisterClassExW(descripcion: entero) -> u32
+externa "user32.dll" func CreateWindowExW(ext:u32, clase_:entero, titulo:entero, estilo:u32, x:i32, y_:i32, ancho:i32, alto:i32, padre:entero, menu:entero, instancia:entero, datos:entero) -> entero
+externa "user32.dll" func DefWindowProcW(v:entero,m:u32,w:entero,l:entero) -> entero
+externa "user32.dll" func DestroyWindow(v:entero) -> booleano
+externa "user32.dll" func ShowWindow(v:entero,n:i32) -> booleano
+externa "user32.dll" func GetClientRect(v:entero,b:entero) -> booleano
+externa "user32.dll" func MoveWindow(v:entero,x:i32,y_:i32,w:i32,h:i32,r:booleano) -> booleano
+externa "user32.dll" func ValidateRect(v:entero,b:entero) -> booleano
+externa "user32.dll" func InvalidateRect(v:entero,b:entero,r:booleano) -> booleano
+externa "user32.dll" func GetMessageW(msg:entero,v:entero,a:u32,b:u32) -> i32
+externa "user32.dll" func TranslateMessage(msg:entero) -> booleano
+externa "user32.dll" func DispatchMessageW(msg:entero) -> entero
+externa "user32.dll" func SendMessageW(v:entero,m:u32,w:entero,l:entero) -> entero
+externa "user32.dll" func SetWindowTextW(v:entero,s:entero) -> booleano
+externa "user32.dll" func GetWindowTextW(v:entero,s:entero,n:i32) -> i32
+externa "user32.dll" func GetWindowTextLengthW(v:entero) -> i32
+externa "user32.dll" func MessageBoxW(v:entero,s:entero,t:entero,tipo:u32) -> i32
+externa "user32.dll" func GetDC(v:entero) -> entero
+externa "user32.dll" func ReleaseDC(v:entero,dc:entero) -> i32
+externa "user32.dll" func GetFocus() -> entero
+externa "user32.dll" func SetFocus(v:entero) -> entero
+externa "user32.dll" func GetKeyState(k:i32) -> i32
+externa "user32.dll" func SetCapture(v:entero) -> entero
+externa "user32.dll" func ReleaseCapture() -> booleano
+externa "user32.dll" func FillRect(dc:entero,r:entero,p:entero) -> i32
+externa "user32.dll" func DrawTextW(dc:entero,t:entero,n:i32,r:entero,f:u32) -> i32
+externa "user32.dll" func GetSystemMetrics(k:i32) -> i32
+externa "gdi32.dll" func CreateSolidBrush(c:u32) -> entero
+externa "gdi32.dll" func DeleteObject(h:entero) -> booleano
+externa "gdi32.dll" func SelectObject(dc:entero,h:entero) -> entero
+externa "gdi32.dll" func SetBkColor(dc:entero,c:u32) -> u32
+externa "gdi32.dll" func SetTextColor(dc:entero,c:u32) -> u32
+externa "gdi32.dll" func SetBkMode(dc:entero,m:i32) -> i32
+externa "gdi32.dll" func CreateFontW(h:i32,w:i32,a:i32,b:i32,peso:i32,i:u32,u:u32,t:u32,c:u32,o:u32,d:u32,q:u32,f:u32,n:entero) -> entero
+externa "comdlg32.dll" func GetOpenFileNameW(p:entero) -> booleano
+externa "comdlg32.dll" func GetSaveFileNameW(p:entero) -> booleano
+
+func ancho(s:texto) -> Bufer:
+    b = bufer(2*largo(bytes(s))+2)
+    poner_texto_ancho(b,0,s)
+    devolver b
+
+func de_windows(b:Bufer) -> texto:
+    n = WideCharToMultiByte(65001,0,b.dir,-1,0,0,0,0)
+    si n <= 1:
+        devolver ""
+    t = bufer(n)
+    WideCharToMultiByte(65001,0,b.dir,-1,t.dir,n,0,0)
+    bs: lista[entero] = []
+    para i en rango(n-1):
+        agregar(bs,leer_u8(t,i))
+    soltar_bufer(t)
+    devolver texto_de_bytes(bs,0,n-1)
+
+func poner(v:entero,s:texto):
+    b = ancho(s)
+    SetWindowTextW(v,b.dir)
+    soltar_bufer(b)
+
+func tomar(v:entero) -> texto:
+    n = GetWindowTextLengthW(v)+1
+    b = bufer(2*n)
+    GetWindowTextW(v,b.dir,n)
+    s = de_windows(b)
+    soltar_bufer(b)
+    devolver s
+
+func aviso(v:entero,s:texto,tipo:entero) -> entero:
+    b = ancho(s)
+    t = ancho("Falcon Engine  /  Rau")
+    k = MessageBoxW(v,b.dir,t.dir,tipo)
+    soltar_bufer(t)
+    soltar_bufer(b)
+    devolver k
+
+func elegir_ruta(v:entero,guardar: booleano) -> texto:
+    devolver dialogo_archivo(v,guardar,"*.falcon;*.fscn;*.rau;*.mat;*.bp;*.glb")
+
+func dialogo_archivo(v:entero,guardar:booleano,filtro:texto) -> texto:
+    devolver dialogo_carpeta(v,guardar,filtro,"")
+
+func dialogo_carpeta(v:entero,guardar:booleano,filtro:texto,carpeta_inicial:texto) -> texto:
+    b = bufer(152)
+    f = bufer(600)
+    buf_ruta = bufer(65536)
+    tipo_destino = "fscn"
+    si filtro == "*.rau":
+        tipo_destino = "rau"
+    si filtro == "*.json":
+        tipo_destino = "json"
+    ext = ancho(tipo_destino)
+    k = poner_texto_ancho(f,0,"Falcon Engine")
+    si guardar:
+        poner_texto_ancho(f,k,"*."+tipo_destino)
+        poner_i64(b,104,ext.dir)
+        poner_i32(b,96,526346)
+    sino:
+        poner_texto_ancho(f,k,filtro)
+        poner_i32(b,96,530440)
+    poner_i32(b,0,152)
+    poner_i64(b,8,v)
+    poner_i64(b,24,f.dir)
+    inicio_archivos = ancho(carpeta_inicial)
+    si carpeta_inicial != "":
+        poner_i64(b,80,inicio_archivos.dir)
+    poner_i64(b,48,buf_ruta.dir)
+    poner_i32(b,56,32768)
+    ok = falso
+    si guardar:
+        ok = GetSaveFileNameW(b.dir)
+    sino:
+        ok = GetOpenFileNameW(b.dir)
+    s = ""
+    si ok:
+        s = de_windows(buf_ruta)
+    soltar_bufer(b)
+    soltar_bufer(f)
+    soltar_bufer(ext)
+    soltar_bufer(inicio_archivos)
+    soltar_bufer(buf_ruta)
+    devolver s
+
+externa "user32.dll" func CreatePopupMenu() -> entero
+externa "user32.dll" func AppendMenuW(menu:entero,flags:u32,id:entero,s:entero) -> booleano
+externa "user32.dll" func TrackPopupMenu(menu:entero,flags:u32,x:i32,yy:i32,res:i32,v:entero,rect:entero) -> i32
+externa "user32.dll" func DestroyMenu(menu:entero) -> booleano
+externa "user32.dll" func GetCursorPos(p:entero) -> booleano
+
+func menu_opciones(v:entero,items:lista[texto]) -> entero:
+    menu = CreatePopupMenu()
+    para i en rango(largo(items)):
+        etiqueta_menu = ancho(reemplazar(items[i],"&","&&"))
+        AppendMenuW(menu,0,i+1,etiqueta_menu.dir)
+        soltar_bufer(etiqueta_menu)
+    punto = bufer(8)
+    GetCursorPos(punto.dir)
+    opcion_menu = TrackPopupMenu(menu,288,leer_i32(punto,0),leer_i32(punto,4),0,v,0)
+    DestroyMenu(menu)
+    soltar_bufer(punto)
+    devolver opcion_menu
+
+# No se trunca el original. ReplaceFile deja una copia única por operación.
+func escribir_seguro(r:texto,s:texto,previo:texto,nuevo_archivo:booleano) -> booleano:
+    si no nuevo_archivo y (no existe_archivo(r) o leer_archivo(r) != previo):
+        devolver falso
+    sufijo = ".falcon-{GetCurrentProcessId()}-{GetTickCount64()}"
+    tmp = ancho(r+sufijo+".tmp")
+    dst = ancho(r)
+    bak = ancho(r+sufijo+".bak")
+    f = CreateFileW(tmp.dir,1073741824,0,0,1,128,0)
+    ok = falso
+    si f != -1 y f != 0:
+        n = largo(bytes(s))
+        datos = bufer(n+1)
+        cuenta = bufer(4)
+        poner_texto(datos,0,s)
+        ok = WriteFile(f,datos.dir,n,cuenta.dir,0) y leer_i32(cuenta,0) == n y FlushFileBuffers(f)
+        CloseHandle(f)
+        soltar_bufer(datos)
+        soltar_bufer(cuenta)
+        si ok:
+            si nuevo_archivo:
+                ok = MoveFileW(tmp.dir,dst.dir)
+            sino:
+                ok = existe_archivo(r) y leer_archivo(r) == previo y ReplaceFileW(dst.dir,tmp.dir,bak.dir,0,0,0)
+        si no ok:
+            DeleteFileW(tmp.dir)
+    soltar_bufer(tmp)
+    soltar_bufer(dst)
+    soltar_bufer(bak)
+    devolver ok
+
+func ruta_programa() -> texto:
+    b = bufer(65538)
+    GetModuleFileNameW(0,b.dir,32768)
+    s = de_windows(b)
+    soltar_bufer(b)
+    devolver s
+
+externa "user32.dll" func SetPropW(v:entero,k:entero,n:entero) -> booleano
+externa "user32.dll" func GetPropW(v:entero,k:entero) -> entero
+externa "user32.dll" func SetTimer(v:entero,id:entero,ms:u32,cb:entero) -> entero
+externa "user32.dll" func KillTimer(v:entero,id:entero) -> booleano
+externa "kernel32.dll" func CreateFileMappingW(f:entero,sa:entero,flags:u32,hi:u32,lo:u32,nombre:entero) -> entero
+externa "kernel32.dll" func MapViewOfFile(f:entero,acceso:u32,hi:u32,lo:u32,n:entero) -> entero
+externa "kernel32.dll" func UnmapViewOfFile(p:entero) -> booleano
+externa "kernel32.dll" func GetLastError() -> u32
+
+func compartir_escena(panel_id:entero,sesion:entero,s:texto) -> entero:
+    n = largo(bytes(s))
+    si n <= 0 o n > 67108864:
+        devolver 0
+    nombre = ancho("Local\\Falcon-{panel_id}-{sesion}")
+    f = CreateFileMappingW(-1,0,4,0,n+5,nombre.dir)
+    repetido = GetLastError() == 183
+    soltar_bufer(nombre)
+    si f == 0:
+        devolver 0
+    si no repetido:
+        p = MapViewOfFile(f,2,0,0,n+5)
+        si p != 0:
+            bloque_vk = Bufer(p,n+5)
+            poner_i32(bloque_vk,0,n)
+            poner_texto(bloque_vk,4,s)
+            UnmapViewOfFile(p)
+            devolver f
+    CloseHandle(f)
+    devolver 0
+
+func lanzar_visor(v:entero,programa:texto,base:texto,rel:texto,panel_vk:entero,sesion:entero) -> booleano:
+    si no existe_archivo(programa) o contiene(base,"\"") o contiene(rel,"\""):
+        devolver falso
+    app = ancho(programa)
+    parametros = ancho("\""+base+"\" \""+rel+"\" --panel={panel_vk} --sesion={sesion}")
+    k = ShellExecuteW(v,0,app.dir,parametros.dir,0,0)
+    soltar_bufer(app)
+    soltar_bufer(parametros)
+    devolver k > 32
+
+func lanzar_blender(v:entero,app_dir:texto,archivo:texto,escena_rel:texto) -> booleano:
+    programa = "C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe"
+    puente = app_dir+"puente.py"
+    si no existe_archivo(programa) o no existe_archivo(puente) o no existe_archivo(archivo) o contiene(archivo,"\""):
+        devolver falso
+    app = ancho(programa)
+    args = ancho("--disable-autoexec \""+archivo+"\" --python \""+puente+"\" -- \""+escena_rel+"\"")
+    k = ShellExecuteW(v,0,app.dir,args.dir,0,1)
+    soltar_bufer(app)
+    soltar_bufer(args)
+    devolver k > 32
+
+externa "dwmapi.dll" func DwmSetWindowAttribute(v:entero,atributo:u32,dato:entero,tamano:u32) -> i32
+func tema_falcon(v:entero):
+    tema = bufer(4)
+    poner_i32(tema,0,1)
+    DwmSetWindowAttribute(v,20,tema.dir,4)
+    poner_i32(tema,0,1053198)
+    DwmSetWindowAttribute(v,35,tema.dir,4)
+    soltar_bufer(tema)
+
+externa "kernel32.dll" func FindFirstFileW(patron:entero,datos:entero) -> entero
+externa "kernel32.dll" func FindNextFileW(handle:entero,datos:entero) -> booleano
+externa "kernel32.dll" func FindClose(handle:entero) -> booleano

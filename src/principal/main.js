@@ -136,7 +136,7 @@ const preferenciasWeb = (preload = 'preload.js') => ({
 
 function crearVentana(opciones = {}) {
   const v = new BrowserWindow({
-    width: 1280, height: 720, minWidth: 1100, minHeight: 620,
+    width: 1440, height: 900, minWidth: 1100, minHeight: 680,
     frame: false, backgroundColor: '#050605', show: false, icon: ICONO,
     title: 'Falcon engine',
     webPreferences: preferenciasWeb(),
@@ -181,6 +181,17 @@ function abrirEditor(rutaProyecto) {
   ventanaPrincipal.loadURL(urlApp('src/editor/editor.html', { proyecto: rutaProyecto }));
 }
 
+require('./visor-rau.js').registrarVisor({ipcMain, raiz:RAIZ_APP,
+  autorizar: e => de(e,'editor') && !!permisos.get(e.sender.id)?.proyecto});
+
+require('./optimizacion.js').registrarOptimizacion({ipcMain,raiz:RAIZ_APP,autorizar(e,rel){
+  const proyecto=permisos.get(e.sender.id)?.proyecto;
+  if (!de(e,'editor') || !proyecto || typeof rel!=='string' || !rel.toLowerCase().endsWith('.fscn')) return null;
+  const ruta=path.resolve(proyecto,rel);
+  if (!ruta.startsWith(path.resolve(proyecto)+path.sep)) return null;
+  return rutaPermitida(e,ruta,true);
+}});
+
 // ---- IPC: ventana ----
 // Cada manejador comprueba qué página lo llama (de) antes de hacer nada.
 ipcMain.on('ventana:minimizar', (e) => { if (de(e, ...TODAS)) BrowserWindow.fromWebContents(e.sender)?.minimize(); });
@@ -210,8 +221,8 @@ ipcMain.on('ventana:tamano-contenido', (e, { ancho, alto } = {}) => {
 // shortcut: el instalador aún no lleva el compilador de Rau ni examples/, así que la opción solo sale en el código fuente; empaquetarlos para ofrecerla a todos.
 const NATIVO_RAU = (() => {
   if (!fs.existsSync(path.join(RAIZ_APP, 'herramientas', 'rtx-nativo.mjs')) || !fs.existsSync(path.join(RAIZ_APP, 'examples', 'native-rtx'))) return false;
-  return [process.env.RAU_DIR, path.resolve(RAIZ_APP, '../rau'), path.resolve(RAIZ_APP, '../ara'), path.resolve(RAIZ_APP, '../ara-etapa5/ara')].some((d) => d && fs.existsSync(path.join(d, 'compilador', 'rau.rau'))
-    && [process.env.RAU, path.join(d, 'target', 'rau-propio', 'rau.exe'), path.join(d, 'target', 'release', 'rau.exe'), path.join(d, 'target', 'x86_64-pc-windows-msvc', 'release', 'rau.exe')].some((x) => x && fs.existsSync(x)));
+  return [process.env.RAU_DIR, path.resolve(RAIZ_APP, '../ara'), path.resolve(RAIZ_APP, '../ara-etapa5/ara')].some((d) => d && fs.existsSync(path.join(d, 'compilador', 'rau.rau'))
+    && [process.env.RAU, path.join(d, 'target', 'release', 'rau.exe'), path.join(d, 'target', 'x86_64-pc-windows-msvc', 'release', 'rau.exe')].some((x) => x && fs.existsSync(x)));
 })();
 
 // ---- IPC: aplicación ----
@@ -584,12 +595,7 @@ app.whenReady().then(async () => {
   if (process.platform === 'win32') app.setAppUserModelId('com.falcon.engine');
   if (args.captura) return modoCaptura();
   const rutaArg = process.argv.slice(1).find(a => !a.startsWith('-') && a !== '.' && fs.existsSync(path.join(a, 'proyecto.falcon')));
-  const ejemplo = path.join(path.dirname(process.execPath), 'Ejemplo');
   if (rutaArg) abrirEditor(path.resolve(rutaArg));
-  else if (app.isPackaged && !args.gestor && fs.existsSync(path.join(ejemplo, 'proyecto.falcon'))) {
-    abrirEditor(ejemplo);
-    ventanaPrincipal.maximize();
-  }
   else abrirGestor();
 });
 

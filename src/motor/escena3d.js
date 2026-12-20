@@ -112,6 +112,10 @@ export const PRIMITIVAS = ['cubo', 'esfera', 'cilindro', 'plano', 'capsula', 'co
 // su tamaño en metros en todas las caras (una pared estirada en Z repite la textura a lo largo).
 const CARAS_PLANAS = ['cubo', 'escalera', 'plano', 'terreno'];
 export const TAMANO_TEXTURA = 2;   // metros por repetición si el nodo no dice otra cosa
+// Una parte de un modelo puede decir que ella no da sombra (el público de una grada, una llama): la propiedad
+// personalizada `sombras` del objeto en Blender, a 0 o desactivada, que el .glb trae en sus «extras».
+const daSombra = (o) => o.userData.sombras !== false && o.userData.sombras !== 0;
+
 // Geometría → malla dueña. No se marca en geometry.userData porque clone() lo comparte por referencia
 // con la original, y entonces todas las mallas acababan escribiendo en la geometría compartida.
 const duenoGeometria = new WeakMap();
@@ -202,7 +206,9 @@ export function aplicarHumedad(m, p) {
 export function aplicarTransformacion(obj, props) {
   const p = props.posicion || [0, 0, 0], r = props.rotacion || [0, 0, 0], e = props.escala || [1, 1, 1];
   obj.position.set(p[0] || 0, p[1] || 0, p[2] || 0);
-  obj.rotation.set((r[0] || 0) * RAD, (r[1] || 0) * RAD, (r[2] || 0) * RAD, 'YXZ');
+  // Se llama para todos los nodos en cada fotograma: el giro solo se toca si ha cambiado (ponerlo rehace el cuaternión).
+  const rx = (r[0] || 0) * RAD, ry = (r[1] || 0) * RAD, rz = (r[2] || 0) * RAD, giro = obj.rotation;
+  if (giro.x !== rx || giro.y !== ry || giro.z !== rz || giro.order !== 'YXZ') giro.set(rx, ry, rz, 'YXZ');
   obj.scale.set(e[0] ?? 1, e[1] ?? 1, e[2] ?? 1);
 }
 
@@ -465,7 +471,7 @@ export class Escena3D {
     const g = new THREE.Group();
     g.add(obj);
     g.userData.malla = obj;
-    obj.traverse(o => { if (o.isMesh) { o.castShadow = p.sombras !== false; o.receiveShadow = true; } });
+    obj.traverse(o => { if (o.isMesh) { o.castShadow = p.sombras !== false && daSombra(o); o.receiveShadow = true; } });
     this.ajustarRepeticion(n, obj);
     // Espejo pedido desde el nodo (formas básicas sin archivo de material).
     if (p.reflejo === 'plano' || p.reflejo === 'curvo') obj.traverse(o => { if (o.isMesh) o.userData.espejo = { tipo: p.reflejo, intensidad: 1, desenfoque: 1 }; });
@@ -496,27 +502,74 @@ export class Escena3D {
   // Recorta las mallas sólidas con los huecos que las tocan. Se llama en cada fotograma: solo rehace
   // la geometría si algo ha cambiado (firma). Devuelve true si cambió alguna malla.
   revisarHuecos() {
-    const huecos = [], solidos = [];
-    for (const [id, o] of this.objetos) {
-      const n = this.nodos.get(id), m = o.userData.malla;
-      if (!n || n.tipo !== 'Malla3D' || n.eliminado || !m || !m.isMesh) continue;
-      if (n.props.modo === 'hueco') { if (n.visible !== false) huecos.push({ n, m }); }
-      else if (RECORTABLES.includes(n.props.malla || 'cubo')) solidos.push({ n, m });
+    // Esto corre en cada fotograma. En el juego, un hueco solo recorta lo que ya tocaba al empezar: después de un repaso
+    // entero de la escena basta con mirar los huecos y las mallas que alguno recorta (unas pocas), no las cientos de
+    // mallas de la escena, mientras no aparezca ni desaparezca ningún objeto ni cambie ningún hueco.
+    const repaso = !this.op.editor && this._repaso?.cuantos === this.objetos.size ? this._repaso : null;
+    let huecos, solidos, todos = null;
+    if (repaso) {
+      huecos = repaso.huecos.filter(h => !h.n.eliminado && h.n.visible !== false && h.n.props.modo === 'hueco');
+      solidos = repaso.recortados;
+      if (!huecos.length && !this._hayRecortes) return false;
+      for (const h of huecos) h.m.updateWorldMatrix(true, false);
+      for (const s of solidos) s.m.updateWorldMatrix(true, false);
+    } else {
+      huecos = []; solidos = []; todos = [];
+      for (const [id, o] of this.objetos) {
+        const m = o.userData.malla;
+        if (!m || !m.isMesh) continue;
+        const n = this.nodos.get(id);
+        if (!n || n.tipo !== 'Malla3D' || n.eliminado) continue;
+        if (n.props.modo === 'hueco') { todos.push({ n, m }); if (n.visible !== false) huecos.push(todos[todos.length - 1]); }
+        else if (RECORTABLES.includes(n.props.malla || 'cubo')) solidos.push({ n, m });
+      }
+      if (!huecos.length && !this._hayRecortes) return false;
+      if (huecos.length && !csgListo()) { cargarCSG().then(() => this.alCambiar()); return false; }
+      this.scene.updateMatrixWorld();
     }
-    if (!huecos.length && !this._hayRecortes) return false;
-    if (huecos.length && !csgListo()) { cargarCSG().then(() => this.alCambiar()); return false; }
-    this.scene.updateMatrixWorld();
     const firma = (m) => m.matrixWorld.elements.map(v => v.toFixed(5)).join(',');
     for (const h of huecos) {
       h.caja = cajaBase(h.m);
       h.firma = h.n.id + ':' + (h.n.props.malla || 'cubo') + ':' + firma(h.m);
     }
+    // Esto corre en cada fotograma. Mientras los huecos sigan como estaban, una malla que no se ha movido tampoco tiene
+    // nada nuevo que mirar: se salta. (Antes se medían todas las mallas de la escena en cada fotograma: en un circuito
+    // de 600 piezas con un solo hueco, medio milisegundo y cientos de objetos de usar y tirar por fotograma.)
+    const estado = huecos.map(h => h.firma + ':' + (Number(h.n.props.capa_hueco) || 1)).join('|');
+    if (estado !== this._estadoHuecos) {
+      // Ha cambiado algún hueco (se ha movido, ocultado o mostrado): toca un repaso entero.
+      if (repaso) { this._repaso = null; return this.revisarHuecos(); }
+      this._estadoHuecos = estado; this._versionHuecos = (this._versionHuecos || 0) + 1;
+    }
+    const version = this._versionHuecos;
     let cambio = false, hayRecortes = false;
+    // A quién recorta cada hueco: a las mallas de su misma capa («Capa de huecos») que toca. En el editor, lo que toque
+    // en cada momento (se ve al mover el hueco). En el juego, solo lo que ya tocaba la primera vez que se vieron los
+    // dos (al empezar la escena, o al crearse uno de ellos): lo que entra después en un hueco —un coche que pasa por
+    // una puerta, una caja que se empuja— no se rompe.
+    const capa = (n) => Math.round(Number(n.props.capa_hueco) || 1);
+    const recorta = (h, s, caja) => {
+      if (capa(h.n) !== capa(s.n)) return false;
+      const toca = solapan(caja, h.caja);
+      if (this.op.editor) return toca;
+      const pares = (h.m.userData.paresHueco ||= new Map());
+      let par = pares.get(s.n.id);
+      if (par === undefined) pares.set(s.n.id, par = toca);
+      return par && toca;
+    };
     for (const s of solidos) {
+      if (s.n.eliminado) continue;
+      const p = s.n.props, visto = (s.m.userData.vistoHuecos ||= { version: -1, matriz: new Float64Array(16), malla: '', capa: 0, textura: 0 });
+      const e = s.m.matrixWorld.elements;
+      let igual = visto.version === version && visto.malla === p.malla && visto.capa === p.capa_hueco && visto.textura === p.escala_textura;
+      for (let i = 0; igual && i < 16; i++) igual = visto.matriz[i] === e[i];
+      if (igual) { if (s.m.userData.huecosNodos?.length) hayRecortes = true; continue; }
+      visto.version = version; visto.malla = p.malla; visto.capa = p.capa_hueco; visto.textura = p.escala_textura; visto.matriz.set(e);
       const caja = cajaBase(s.m);
-      const suyos = huecos.filter(h => solapan(caja, h.caja));
+      const suyos = huecos.filter(h => recorta(h, s, caja));
       if (suyos.length) hayRecortes = true;
-      const p = s.n.props;
+      // Los nodos de los huecos que la recortan: el trazado de rayos resta esos mismos (src/motor/rtx.js, orden «x»).
+      s.m.userData.huecosNodos = suyos.map(h => h.n);
       const f = suyos.length ? [firma(s.m), JSON.stringify(p.escala), p.escala_textura, ...suyos.map(h => h.firma)].join('|') : '';
       if ((s.m.userData.firmaHuecos || '') === f) continue;
       s.m.userData.firmaHuecos = f;
@@ -529,6 +582,7 @@ export class Escena3D {
       cambio = true;
     }
     this._hayRecortes = hayRecortes;
+    if (todos && !this.op.editor) this._repaso = { cuantos: this.objetos.size, huecos: todos, recortados: solidos.filter(s => todos.some(h => h.m.userData.paresHueco?.get(s.n.id))) };
     return cambio;
   }
 
@@ -682,7 +736,7 @@ export class Escena3D {
       if (['color', 'rugosidad', 'metalico', 'humedad'].includes(clave) && malla?.userData.forma && !p.material) {
         aplicarHumedad(materialPropio(malla), p);
       }
-      if (clave === 'sombras') obj.traverse(o => { if (o.isMesh) o.castShadow = !!p.sombras; });
+      if (clave === 'sombras') obj.traverse(o => { if (o.isMesh) o.castShadow = !!p.sombras && daSombra(o); });
     }
   }
 

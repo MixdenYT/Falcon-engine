@@ -1,0 +1,346 @@
+# Visor 3D del editor 1.8.1. Un contexto WGL por documento, sin leer rutas de proyecto.
+# Las órdenes y los fotogramas viajan por tuberías heredadas, sin servidor ni ficheros.
+importar windows
+importar contexto
+importar iluminacion
+importar nativo.bufer
+externa "kernel32.dll" func GetStdHandle(tipo:i32) -> entero
+externa "kernel32.dll" func ReadFile(f:entero,p:entero,n:u32,r:entero,extra:entero) -> booleano
+externa "kernel32.dll" func ExitProcess(c:u32)
+externa "opengl32.dll" func glLoadMatrixf(m:entero)
+externa "opengl32.dll" func glMultMatrixf(m:entero)
+externa "opengl32.dll" func glNewList(i:u32,t:u32)
+externa "opengl32.dll" func glEndList()
+externa "opengl32.dll" func glDeleteLists(i:u32,n:i32)
+externa "opengl32.dll" func glDrawArrays(t:u32,primero:i32,n:i32)
+externa "opengl32.dll" func glEnableClientState(t:u32)
+externa "opengl32.dll" func glDisableClientState(t:u32)
+externa "opengl32.dll" func glVertexPointer(n:i32,t:u32,paso:i32,p:entero)
+externa "opengl32.dll" func glNormalPointer(t:u32,paso:i32,p:entero)
+externa "opengl32.dll" func glTexCoordPointer(n:i32,t:u32,paso:i32,p:entero)
+externa "opengl32.dll" func glColorPointer(n:i32,t:u32,paso:i32,p:entero)
+externa "opengl32.dll" func glColor4fv(p:entero)
+externa "opengl32.dll" func glColor4f(r:f32,g:f32,b:f32,a:f32)
+externa "opengl32.dll" func glLightModelfv(k:u32,p:entero)
+externa "opengl32.dll" func glLightf(l:u32,k:u32,v:f32)
+externa "opengl32.dll" func glMaterialfv(c:u32,k:u32,p:entero)
+externa "opengl32.dll" func glDepthMask(b:u32)
+externa "opengl32.dll" func glBlendFunc(a:u32,b:u32)
+externa "opengl32.dll" func glAlphaFunc(m:u32,u:f32)
+externa "opengl32.dll" func glBindTexture(k:u32,i:u32)
+externa "opengl32.dll" func glDeleteTextures(n:i32,p:entero)
+externa "opengl32.dll" func glTexParameteri(k:u32,p:u32,v:i32)
+externa "opengl32.dll" func glTexImage2D(k:u32,l:i32,c:i32,w:i32,h:i32,m:i32,f:u32,t:u32,p:entero)
+
+global entrada_v = GetStdHandle(-10)
+global salida_v = GetStdHandle(-11)
+global cuenta_v = bufer(4)
+global ventana_v = 0
+global ancho_v = 0
+global alto_v = 0
+global envios = 0
+global recortes = 0
+global triangulos_v = 0
+global mallas_v = 0
+global mapas_v = 0
+
+func exigir(cond:booleano):
+    si no cond:
+        ExitProcess(32)
+
+func transferir(b:Bufer,n:entero,emitir:booleano):
+    pos = 0
+    mientras pos<n:
+        si emitir:
+            exigir(WriteFile(salida_v,direccion(b,pos),n-pos,cuenta_v.dir,0))
+        sino:
+            si no ReadFile(entrada_v,direccion(b,pos),n-pos,cuenta_v.dir,0):
+                ExitProcess(0)
+        leidos = leer_i32(cuenta_v,0)
+        si leidos<=0:
+            ExitProcess(0)
+        pos += leidos
+
+func real_v(b:Bufer,k:entero) -> decimal:
+    devolver leer_f32(b,4*k)
+
+func indice_v(b:Bufer,k:entero) -> entero:
+    v = real_v(b,k)
+    exigir(v>=-8388608.0 y v<=8388608.0)
+    devolver entero(v)
+
+func dentro_v(b:Bufer,k:entero) -> booleano:
+    # Esfera mundial transformada a vista. Se comprueban los seis planos.
+    r = real_v(b,k+27)
+    si r<=0.0:
+        devolver verdadero
+    x = real_v(b,k+24)
+    yy = real_v(b,k+25)
+    z = real_v(b,k+26)
+    cx = x*real_v(b,28)+yy*real_v(b,32)+z*real_v(b,36)+real_v(b,40)
+    cy = x*real_v(b,29)+yy*real_v(b,33)+z*real_v(b,37)+real_v(b,41)
+    cz = x*real_v(b,30)+yy*real_v(b,34)+z*real_v(b,38)+real_v(b,42)
+    tope = real_v(b,k+39)
+    si tope>0.0 y cx*cx+cy*cy+cz*cz>(tope+r)*(tope+r):
+        devolver falso
+    w = real_v(b,23)*cz+real_v(b,27)
+    sx = abs(real_v(b,12))
+    sy = abs(real_v(b,17))
+    sz = abs(real_v(b,22))
+    margen = abs(real_v(b,23))
+    devolver abs(cx*sx+real_v(b,24))<=w+r*(sx+margen) y abs(cy*sy+real_v(b,25))<=w+r*(sy+margen) y abs(cz*real_v(b,22)+real_v(b,26))<=w+r*(sz+margen)
+
+func preparar_v(b:Bufer) -> entero:
+    w = indice_v(b,0)
+    h = indice_v(b,1)
+    luces = indice_v(b,3)
+    exigir(w>0 y h>0 y w<=4096 y h<=4096 y w*h<=8388608 y luces>=0 y luces<=8)
+    si w!=ancho_v o h!=alto_v:
+        exigir(MoveWindow(ventana_v,0,0,w,h,falso))
+        ancho_v = w
+        alto_v = h
+    glViewport(0,0,w,h)
+    glDepthMask(1)
+    glClearColor(real_v(b,4),real_v(b,5),real_v(b,6),1)
+    glClear(16640)
+    glMatrixMode(5889)
+    glLoadMatrixf(direccion(b,48))
+    glMatrixMode(5888)
+    glLoadMatrixf(direccion(b,112))
+    glLightModelfv(2899,direccion(b,32))
+    k = 44
+    para i en rango(8):
+        l = 16384+i
+        si i>=luces:
+            glDisable(l)
+        sino:
+            glEnable(l)
+            glLightfv(l,4611,direccion(b,4*k))
+            glLightfv(l,4609,direccion(b,4*k+16))
+            glLightf(l,4619,real_v(b,k+8))
+            k += 12
+    devolver k
+func recurso_v(b:Bufer,k:entero,fin:entero) -> entero:
+    orden = indice_v(b,k)
+    id = indice_v(b,k+1)
+    a = indice_v(b,k+2)
+    n = indice_v(b,k+3)
+    exigir(id>=1 y id<=8388607)
+    k += 4
+    si orden == -1:
+        exigir(a>0 y a<=4096 y n>0 y n<=4096 y k+a*n<=fin)
+        glBindTexture(3553,id)
+        glTexParameteri(3553,10241,9987)
+        glTexParameteri(3553,10240,9729)
+        exigir(gluBuild2DMipmaps(3553,6408,a,n,6408,5121,direccion(b,4*k))==0)
+        mapas_v += 1
+        devolver k+a*n
+    si orden == -3:
+        glDeleteLists(id,1)
+        devolver k
+    si orden == -4:
+        poner_i32(cuenta_v,0,id)
+        glDeleteTextures(1,cuenta_v.dir)
+        devolver k
+    exigir(orden == -2 y n>0 y k+12*n<=fin y a>=0 y a<=12)
+    modo = a%8
+    exigir(modo<=4)
+    glEnableClientState(32884)
+    glEnableClientState(32885)
+    glEnableClientState(32888)
+    glVertexPointer(3,5126,48,direccion(b,4*k))
+    glNormalPointer(5126,48,direccion(b,4*k+12))
+    glTexCoordPointer(2,5126,48,direccion(b,4*k+24))
+    si a>=8:
+        glEnableClientState(32886)
+        glColorPointer(4,5126,48,direccion(b,4*k+32))
+    glNewList(id,4864)
+    glDrawArrays(modo,0,n)
+    glEndList()
+    glDisableClientState(32886)
+    glDisableClientState(32884)
+    glDisableClientState(32885)
+    glDisableClientState(32888)
+    mallas_v += 1
+    devolver k+12*n
+
+global matriz_uv = bufer(64)
+poner_f32(matriz_uv,40,1.0)
+poner_f32(matriz_uv,60,1.0)
+
+global espacio_sol = bufer(64)
+global enviar_matriz_v = 0
+
+func sombras_v(b:Bufer,indices:lista[entero]):
+    sombra_v = indice_v(b,2)<2 y indice_v(b,3)>0 y real_v(b,47)==0.0
+    si no sombra_v:
+        devolver
+    lado = minimo(1536,minimo(ancho_v,alto_v))
+    glViewport(0,0,lado,lado)
+    glMatrixMode(5889)
+    glPushMatrix()
+    glLoadIdentity()
+    glMatrixMode(5888)
+    glPushMatrix()
+    glLoadIdentity()
+    glOrtho(-13,13,-13,13,0.2,110)
+    dx = real_v(b,44)
+    dy = real_v(b,45)
+    dz = real_v(b,46)
+    # Estabilizar el centro de las sombras al desplazar la cámara.
+    x = redondear(-(real_v(b,28)*real_v(b,40)+real_v(b,29)*real_v(b,41)+real_v(b,30)*real_v(b,42))-10*real_v(b,30))
+    z = redondear(-(real_v(b,36)*real_v(b,40)+real_v(b,37)*real_v(b,41)+real_v(b,38)*real_v(b,42))-10*real_v(b,38))
+    gluLookAt(x+dx*45,dy*45,z+dz*45,x,0,z,0,0,1)
+    glGetFloatv(2982,espacio_sol.dir)
+    glDisable(3553)
+    glDisable(2896)
+    glDisable(3008)
+    glEnable(2929)
+    glPolygonMode(1032,6914)
+    para k en indices:
+        flags = indice_v(b,k+1)
+        si flags%2==0 y flags//8%2==0:
+            glPushMatrix()
+            glMultMatrixf(direccion(b,4*(k+8)))
+            glCallList(indice_v(b,k))
+            glPopMatrix()
+    ejecutar_gl(unidad_gl,33985)
+    glBindTexture(3553,9000000)
+    si tam_sombra!=lado:
+        tam_sombra = lado
+        glTexParameteri(3553,10241,9728)
+        glTexParameteri(3553,10240,9728)
+        glTexImage2D(3553,0,33190,lado,lado,0,6402,5126,0)
+    glCopyTexSubImage2D(3553,0,0,0,0,0,lado,lado)
+    ejecutar_gl(unidad_gl,33984)
+    glPopMatrix()
+    glMatrixMode(5889)
+    glPopMatrix()
+    glMatrixMode(5888)
+    glEnable(3008)
+    glViewport(0,0,ancho_v,alto_v)
+    glClear(16640)
+
+func pintar_v(b:Bufer,k:entero,modo:entero):
+    id = indice_v(b,k)
+    flags = indice_v(b,k+1)
+    mapa = indice_v(b,k+2)
+    si no dentro_v(b,k):
+        recortes += 1
+        devolver
+    envios += 1
+    triangulos_v += indice_v(b,k+3)
+    si sombra_v y flags%2==0:
+        glPushMatrix()
+        glLoadMatrixf(espacio_sol.dir)
+        glMultMatrixf(direccion(b,4*(k+8)))
+        glGetFloatv(2982,a_luz.dir)
+        glPopMatrix()
+    glPushMatrix()
+    glMultMatrixf(direccion(b,4*(k+8)))
+    si flags%2==1 o modo==2 o modo==3:
+        glDisable(2896)
+    sino:
+        glEnable(2896)
+        glMaterialfv(1032,5632,direccion(b,4*(k+34)))
+    si flags//2%2==1:
+        glDisable(2929)
+    sino:
+        glEnable(2929)
+    glDepthMask(1-flags//4%2)
+    glColor4fv(direccion(b,4*(k+4)))
+    si modo==3 y flags%2==0:
+        glPolygonMode(1032,6913)
+        glColor4f(0.65,0.72,0.70,1.0)
+    sino:
+        glPolygonMode(1032,6914)
+    si mapa>0 y modo!=3:
+        glEnable(3553)
+        glBindTexture(3553,mapa)
+        glMatrixMode(5890)
+        poner_f32(matriz_uv,0,real_v(b,k+28))
+        poner_f32(matriz_uv,4,real_v(b,k+29))
+        poner_f32(matriz_uv,16,real_v(b,k+30))
+        poner_f32(matriz_uv,20,real_v(b,k+31))
+        poner_f32(matriz_uv,48,real_v(b,k+32))
+        poner_f32(matriz_uv,52,real_v(b,k+33))
+        glLoadMatrixf(matriz_uv.dir)
+        glMatrixMode(5888)
+    sino:
+        glDisable(3553)
+    glAlphaFunc(516,real_v(b,k+38))
+    si flags%2==0 y modo<2:
+        ejecutar_gl(usar_gl,programa_gl)
+        uniforme_gl(dato_gl,mapa_gl,mapa)
+        uniforme_gl(dato_gl,recibe_gl,0)
+        si sombra_v y flags//16%2==0:
+            uniforme_gl(dato_gl,recibe_gl,1)
+            matriz_gl(enviar_matriz_v,luz_matriz_gl,1,0,a_luz.dir)
+    glCallList(id)
+    ejecutar_gl(usar_gl,0)
+    glPopMatrix()
+
+func cuadro_v(b:Bufer,fin:entero):
+    exigir(fin>=44)
+    exigir(fin>=44+12*indice_v(b,3))
+    k = preparar_v(b)
+    modo = indice_v(b,2)
+    envios = 0
+    recortes = 0
+    triangulos_v = 0
+    mallas_v = 0
+    mapas_v = 0
+    indices:lista[entero] = []
+    mientras k<fin:
+        exigir(k+4<=fin)
+        si indice_v(b,k)<0:
+            k = recurso_v(b,k,fin)
+        sino:
+            exigir(k+40<=fin)
+            agregar(indices,k)
+            k += 40
+    exigir(k==fin)
+    sombras_v(b,indices)
+    ejecutar_gl(usar_gl,programa_gl)
+    uniforme_gl(dato_gl,luz_gl,indice_v(b,3))
+    escalar_gl(rutina_gl("glUniform1f"),paso_gl,1.0/maximo(tam_sombra,1))
+    ejecutar_gl(usar_gl,0)
+    para ix en indices:
+        pintar_v(b,ix,modo)
+    n = ancho_v*alto_v*4
+    imagen = bufer(n+24)
+    poner_i32(imagen,0,n)
+    poner_i32(imagen,4,envios)
+    poner_i32(imagen,8,recortes)
+    poner_i32(imagen,12,triangulos_v)
+    poner_i32(imagen,16,mallas_v)
+    poner_i32(imagen,20,mapas_v)
+    glReadPixels(0,0,ancho_v,alto_v,6408,5121,direccion(imagen,24))
+    transferir(imagen,n+24,verdadero)
+    soltar_bufer(imagen)
+
+clase_v = ancho("STATIC")
+ventana_v = CreateWindowExW(0,clase_v.dir,0,2147483648,0,0,64,64,0,0,GetModuleHandleW(0),0)
+exigir(ventana_v!=0 y iniciar_gl(ventana_v))
+preparar_programa()
+enviar_matriz_v = rutina_gl("glUniformMatrix4fv")
+glEnable(2977)
+glEnable(2903)
+glEnable(3042)
+glBlendFunc(770,771)
+glEnable(3008)
+cabecera_v = bufer(4)
+mientras verdadero:
+    transferir(cabecera_v,4,falso)
+    tam_v = leer_i32(cabecera_v,0)
+    si tam_v == 0:
+        romper
+    exigir(tam_v>=176 y tam_v<=268435456 y tam_v%4==0)
+    ordenes_v = bufer(tam_v)
+    transferir(ordenes_v,tam_v,falso)
+    cuadro_v(ordenes_v,tam_v//4)
+    soltar_bufer(ordenes_v)
+wglMakeCurrent(0,0)
+wglDeleteContext(contexto)
+ReleaseDC(ventana_v,dcgl)
+DestroyWindow(ventana_v)

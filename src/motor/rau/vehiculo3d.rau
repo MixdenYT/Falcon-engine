@@ -180,9 +180,10 @@ estructura Vehiculo3D:
         medio /= maximo(1, motrices)
         relacion = este.marchas[este.marcha] * este.final
         este.rpm = maximo(900.0, abs(medio) * relacion * 60.0 / (2 * PI))
-        si este.rpm > 6200.0 y este.marcha < largo(este.marchas) - 1:
+        # Sube de marcha cerca del corte y baja cuando el motor se queda sin vueltas (a 6200 y 2200 con el corte a 7000).
+        si este.rpm > 0.886 * este.rpm_corte y este.marcha < largo(este.marchas) - 1:
             este.marcha += 1
-        sino si este.rpm < 2200.0 y este.marcha > 0:
+        sino si este.rpm < 0.314 * este.rpm_corte y este.marcha > 0:
             este.marcha -= 1
         relacion = este.marchas[este.marcha] * este.final
         par_rueda = este.acelerador * este.par_a(este.rpm) * relacion / maximo(1, motrices)
@@ -214,7 +215,17 @@ estructura Vehiculo3D:
             n = m.rayo_normal
             # Muelle y amortiguador: empujan al chasis a lo largo de la normal del suelo, nunca tiran.
             x = largo_total - t
-            carga = maximo(0.0, este.rigidez * x + este.amortiguacion * (x - este.compresion[i]) / dt)
+            # El amortiguador frena el muelle según lo deprisa que se mueve, pero solo hasta cierto punto: pasado medio
+            # metro por segundo cede (como los de verdad, que abren una válvula). Sin eso, un escalón de pocos
+            # centímetros pisado a 150 km/h (el muelle se encoge de golpe en un paso) daba un empujón de varias veces
+            # el peso del coche: un tirón en cada junta de la pista.
+            v_muelle = (x - este.compresion[i]) / dt
+            si abs(v_muelle) > 0.5:
+                cede = 0.5 + 0.12 * (abs(v_muelle) - 0.5)
+                si v_muelle < 0.0:
+                    cede = -cede
+                v_muelle = cede
+            carga = maximo(0.0, este.rigidez * x + este.amortiguacion * v_muelle)
             este.compresion[i] = x
             este.carga[i] = carga
             # El punto de apoyo y su velocidad.
@@ -283,10 +294,43 @@ estructura Vehiculo3D:
             este.girar_rueda(i, par, frena, dt)
         para e en rango(largo(empujones) // 6):
             m.empujar(c, empujones[6 * e], empujones[6 * e + 1], empujones[6 * e + 2], empujones[6 * e + 3], empujones[6 * e + 4], empujones[6 * e + 5])
+        este.caer_de_punta(m, dt, dx, ar, de)
         si este.sujeto:
             m.vx[c] = 0.0
             m.vz[c] = 0.0
             m.wy[c] = 0.0
+
+    # De punta: apoyado en el morro o en la cola (su eje de delante casi vertical), sin ninguna rueda en el suelo y casi
+    # parado. La caja del chasis se sostiene sobre su cara pequeña; un coche de verdad no, porque su morro y su cola son
+    # redondeados y se apoya en una arista. Aquí cae como caería: gira sobre su eje de lado a lado hacia donde ya se
+    # inclina (hacia sus ruedas si está derecho o dudoso; hacia el techo si ya mira al suelo).
+    # shortcut: es un giro añadido, no una forma de choque redondeada; si rigidos3d.rau llega a tener cápsulas o
+    # formas compuestas, el chasis debería ser una de ellas y esto sobraría.
+    func caer_de_punta(este, m: Rigidos3D, dt: decimal, dx: lista[decimal], ar: lista[decimal], de: lista[decimal]):
+        c = este.chasis
+        si abs(de[1]) < 0.5:
+            devolver
+        para toca en este.en_suelo:
+            si toca:
+                devolver
+        v2 = m.vx[c] * m.vx[c] + m.vy[c] * m.vy[c] + m.vz[c] * m.vz[c]
+        w2 = m.wx[c] * m.wx[c] + m.wy[c] * m.wy[c] + m.wz[c] * m.wz[c]
+        si v2 > 9.0 o w2 > 4.0:
+            devolver
+        # El giro que lleva el techo hacia arriba es techo × arriba = (−ar.z, 0, ar.x); de él, lo que cae sobre el eje
+        # de lado a lado. Con el techo ya hacia el suelo, al revés: acaba volcado, que es como caería.
+        sentido = -ar[2] * dx[0] + ar[0] * dx[2]
+        si ar[1] < -0.15:
+            sentido = -sentido
+        si abs(sentido) < 0.05:
+            devolver
+        # 2,5 rad/s²: unas cinco veces lo que la gravedad sujeta a la caja sobre su cara pequeña (g · 0,3 m / 5,45 m²).
+        empuje = 2.5 * dt
+        si sentido < 0.0:
+            empuje = -empuje
+        m.wx[c] += dx[0] * empuje
+        m.wy[c] += dx[1] * empuje
+        m.wz[c] += dx[2] * empuje
 
     func girar_rueda(este, i: entero, par: decimal, frena: decimal, dt: decimal):
         w = este.giro[i] + par / este.inercia_rueda * dt

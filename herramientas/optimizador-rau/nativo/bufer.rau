@@ -1,0 +1,153 @@
+# Un búfer de bytes en la memoria de la máquina (no en la de Rau), para pasar estructuras, números y textos a las
+# funciones de DLL (`externa "user32.dll" func ...`, ver `docs/NATIVO.md`). Solo en los ejecutables de Windows x64.
+#
+#     importar nativo.bufer
+#     b = bufer(16)                  # 16 bytes a cero
+#     poner_i32(b, 0, 16)            # en la posición 0, un entero de 32 bits
+#     poner_f32(b, 4, 0.5)           # un decimal de 32 bits (float)
+#     f(direccion(b, 0))             # la dirección, para una función de una DLL que la espera
+#     imprimir(leer_f32(b, 4))
+#     soltar_bufer(b)
+#
+# Cada lectura y escritura comprueba que cabe en el búfer. Los números se guardan como los guarda el procesador
+# (x86-64: el byte de menos peso, primero).
+
+# Lo que da el propio ejecutable (no es una DLL): leer y escribir en una dirección de la máquina.
+externa "rau:memoria" func cargar_u8(dir: entero) -> entero
+externa "rau:memoria" func cargar_i32(dir: entero) -> entero
+externa "rau:memoria" func cargar_i64(dir: entero) -> entero
+externa "rau:memoria" func cargar_f32(dir: entero) -> decimal
+externa "rau:memoria" func guardar_u8(dir: entero, v: entero)
+externa "rau:memoria" func guardar_i32(dir: entero, v: entero)
+externa "rau:memoria" func guardar_i64(dir: entero, v: entero)
+externa "rau:memoria" func guardar_f32(dir: entero, v: decimal)
+
+externa "kernel32.dll" func GetProcessHeap() -> entero
+externa "kernel32.dll" func HeapAlloc(monton: entero, opciones: entero, n: entero) -> entero
+externa "kernel32.dll" func HeapFree(monton: entero, opciones: entero, dir: entero) -> booleano
+
+estructura Bufer:
+    # Dónde empieza en la memoria de la máquina (0 si ya se soltó) y cuántos bytes tiene.
+    dir: entero
+    largo: entero
+
+func fallar_bufer(mensaje: texto):
+    fallar(mensaje)
+
+# Un búfer de `n` bytes, a cero.
+func bufer(n: entero) -> Bufer:
+    si n < 0:
+        fallar_bufer("búfer: no puede tener {n} bytes")
+    # HEAP_ZERO_MEMORY
+    dir = HeapAlloc(GetProcessHeap(), 8, maximo(n, 1))
+    si dir == 0:
+        fallar_bufer("búfer: no hay memoria para {n} bytes")
+    devolver Bufer(dir, n)
+
+# Devuelve su memoria. Después no se puede usar.
+func soltar_bufer(b: Bufer):
+    si b.dir != 0:
+        HeapFree(GetProcessHeap(), 0, b.dir)
+    b.dir = 0
+    b.largo = 0
+
+# La dirección del byte `pos` (de 0 a `largo`), para pasarla a una función de una DLL.
+func direccion(b: Bufer, pos: entero) -> entero:
+    dentro(b, pos, 0)
+    devolver b.dir + pos
+
+func dentro(b: Bufer, pos: entero, n: entero):
+    si b.dir == 0:
+        fallar_bufer("búfer: ya se soltó")
+    si pos < 0 o pos + n > b.largo:
+        fallar_bufer("búfer: los bytes {pos} a {pos + n - 1} no caben en {b.largo}")
+
+func poner_u8(b: Bufer, pos: entero, v: entero):
+    dentro(b, pos, 1)
+    guardar_u8(b.dir + pos, v)
+
+func poner_u16(b: Bufer, pos: entero, v: entero):
+    dentro(b, pos, 2)
+    guardar_u8(b.dir + pos, v % 256)
+    guardar_u8(b.dir + pos + 1, v // 256 % 256)
+
+func poner_i32(b: Bufer, pos: entero, v: entero):
+    dentro(b, pos, 4)
+    guardar_i32(b.dir + pos, v)
+
+func poner_i64(b: Bufer, pos: entero, v: entero):
+    dentro(b, pos, 8)
+    guardar_i64(b.dir + pos, v)
+
+# Un decimal de 32 bits (float), redondeado al más cercano.
+func poner_f32(b: Bufer, pos: entero, v: decimal):
+    dentro(b, pos, 4)
+    guardar_f32(b.dir + pos, v)
+
+func leer_u8(b: Bufer, pos: entero) -> entero:
+    dentro(b, pos, 1)
+    devolver cargar_u8(b.dir + pos)
+
+func leer_u16(b: Bufer, pos: entero) -> entero:
+    dentro(b, pos, 2)
+    devolver cargar_u8(b.dir + pos) + 256 * cargar_u8(b.dir + pos + 1)
+
+# Con signo: de -2147483648 a 2147483647.
+func leer_i32(b: Bufer, pos: entero) -> entero:
+    dentro(b, pos, 4)
+    devolver cargar_i32(b.dir + pos)
+
+func leer_i64(b: Bufer, pos: entero) -> entero:
+    dentro(b, pos, 8)
+    devolver cargar_i64(b.dir + pos)
+
+func leer_f32(b: Bufer, pos: entero) -> decimal:
+    dentro(b, pos, 4)
+    devolver cargar_f32(b.dir + pos)
+
+# Los códigos Unicode de un texto.
+func codigos(t: texto) -> lista[entero]:
+    bs = bytes(t)
+    cs: lista[entero] = []
+    i = 0
+    mientras i < largo(bs):
+        c = bs[i]
+        n = 0
+        si c >= 240:
+            c = c - 240
+            n = 3
+        sino si c >= 224:
+            c = c - 224
+            n = 2
+        sino si c >= 192:
+            c = c - 192
+            n = 1
+        para k en rango(n):
+            c = c * 64 + bs[i + 1 + k] - 128
+        agregar(cs, c)
+        i += n + 1
+    devolver cs
+
+# El texto en UTF-16 y acabado en 0 (lo que esperan las funciones `…W` de Windows), desde `pos`. Devuelve cuántos
+# bytes ocupa, con el 0.
+func poner_texto_ancho(b: Bufer, pos: entero, t: texto) -> entero:
+    p = pos
+    para c en codigos(t):
+        si c >= 65536:
+            poner_u16(b, p, 55296 + (c - 65536) // 1024)
+            poner_u16(b, p + 2, 56320 + (c - 65536) % 1024)
+            p += 4
+        sino:
+            poner_u16(b, p, c)
+            p += 2
+    poner_u16(b, p, 0)
+    devolver p + 2 - pos
+
+# El texto en UTF-8 y acabado en 0 (lo que esperan las funciones `…A`), desde `pos`. Devuelve cuántos bytes ocupa.
+func poner_texto(b: Bufer, pos: entero, t: texto) -> entero:
+    bs = bytes(t)
+    dentro(b, pos, largo(bs) + 1)
+    para k en rango(largo(bs)):
+        guardar_u8(b.dir + pos + k, bs[k])
+    guardar_u8(b.dir + pos + largo(bs), 0)
+    devolver largo(bs) + 1

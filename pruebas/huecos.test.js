@@ -55,5 +55,54 @@ await prueba('el hueco recorta la malla del muro y se rehace al moverlo', async 
   cierto(choca(m, 3, 1), 'un hueco oculto no recorta');
 });
 
+await prueba('un hueco solo recorta las mallas de su capa y, en el juego, solo lo que ya tocaba al empezar', async () => {
+  // Un muro con su puerta (capa 1), una silla en el vano (capa 2) y un coche que empieza lejos y luego se mete en el vano.
+  const montar = async (op) => {
+    const es = new Escena3D({}, op);
+    es.aplicarEntorno = () => {};
+    const raiz = { id: 'raiz', tipo: 'Nodo3D', nombre: 'raiz', hijos: [], props: {} };
+    const muro = nodo('muro', { posicion: [0, 2, 0], escala: [10, 4, 0.4] });
+    const puerta = nodo('puerta', { modo: 'hueco', posicion: [0, 1.1, 0], escala: [1.2, 2.2, 1] });
+    const silla = nodo('silla', { posicion: [0, 0.5, 0], escala: [0.5, 1, 0.5], capa_hueco: 2 });
+    const coche = nodo('coche', { posicion: [8, 3, 3], escala: [0.8, 0.6, 0.8] });
+    raiz.hijos.push(muro, puerta, silla, coche);
+    await es.construir(raiz);
+    const malla = (id) => es.objetos.get(id).userData.malla;
+    return { es, coche, malla };
+  };
+  const juego = await montar({});
+  cierto(!choca(juego.malla('muro'), 0.4, 1.8), 'la puerta abre el muro');
+  cierto(choca(juego.malla('silla'), 0, 0.5), 'la silla, en otra capa, sigue entera dentro del hueco');
+  igual(juego.malla('muro').userData.huecosNodos.map(n => n.id), ['puerta']);
+  igual(juego.malla('silla').userData.huecosNodos.map(n => n.id), []);
+  // El coche entra en el vano después de empezar: no se rompe (ni se le dice al trazado que lo recorte).
+  juego.coche.props.posicion = [0.3, 1.7, 0];
+  juego.es.actualizarNodo(juego.coche, 'posicion');
+  juego.es.revisarHuecos();
+  // (En el juego, revisar los huecos solo pone al día las mallas que alguno recorta: el resto, quien las dibuja.)
+  juego.es.scene.updateMatrixWorld();
+  cierto(choca(juego.malla('coche'), 0.3, 1.7), 'lo que entra después en un hueco no se recorta');
+  // Y un hueco que se mueve en el juego sigue recortando al muro donde esté (y sin tocar al coche).
+  const puerta = juego.es.nodos.get('puerta');
+  puerta.props.posicion = [3, 1.1, 0];
+  juego.es.actualizarNodo(puerta, 'posicion');
+  juego.es.revisarHuecos();
+  juego.es.scene.updateMatrixWorld();
+  cierto(choca(juego.malla('muro'), 0.4, 1.8) && !choca(juego.malla('muro'), 3, 1.8), 'la puerta, al moverse, cierra donde estaba y abre donde está');
+  puerta.props.posicion = [0, 1.1, 0];
+  juego.es.actualizarNodo(puerta, 'posicion');
+  juego.es.revisarHuecos();
+  juego.es.scene.updateMatrixWorld();
+  cierto(!choca(juego.malla('muro'), 0.4, 1.8), 'y al volver, vuelve a abrir');
+  igual(juego.malla('coche').userData.huecosNodos.map(n => n.id), []);
+  // En el editor el hueco recorta lo que toque en cada momento (de su capa), para verlo al colocarlo.
+  const editor = await montar({ editor: true });
+  editor.coche.props.posicion = [0.3, 1.7, 0];
+  editor.es.actualizarNodo(editor.coche, 'posicion');
+  editor.es.revisarHuecos();
+  cierto(!choca(editor.malla('coche'), 0.3, 1.7), 'en el editor sí recorta lo que se le acerca');
+  cierto(choca(editor.malla('silla'), 0, 0.5), 'pero no lo de otra capa');
+});
+
 console.log(`Huecos: ${ok} pruebas correctas, ${mal} fallidas`);
 if (mal) process.exitCode = 1;

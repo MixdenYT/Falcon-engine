@@ -1,4 +1,3 @@
-import { instanciaEditor } from './editor-rau.js';
 // Paleta de comandos del editor: un solo cuadro para llegar a todo sin buscar por los menús.
 //  · Ctrl+P: acciones de los menús, archivos del proyecto y nodos de la escena abierta.
 //  · Ctrl+Mayús+F (o escribir «#» delante): busca el texto dentro de todos los scripts del proyecto.
@@ -8,7 +7,7 @@ import * as A from './acciones.js';
 import { irAError } from './paneles/inferior.js';
 import { recorrer } from '../motor/tipos.js';
 
-const comandos = instanciaEditor('Busqueda');
+const MAXIMO = 60;
 let abierta = null;
 
 // Todo lo que se puede elegir sin escribir «#».
@@ -21,25 +20,21 @@ function entradas(menus) {
   if (d && d.tipo === 'escena' && d.datos?.raiz) {
     recorrer(d.datos.raiz, (n) => { if (!n.eliminado) r.push({ cat: 'Nodo', texto: n.nombre, nota: n.tipo, hacer: () => A.seleccionar([n.id], d) }); });
   }
-  for (const a of est.archivos) if (!a.carpeta && comandos.archivo(a.rel, false)) r.push({ cat: 'Archivo', texto: a.rel, nota: '', hacer: () => A.abrirArchivo(a.rel) });
+  for (const a of est.archivos) if (!a.carpeta && !a.rel.startsWith('generado/')) r.push({ cat: 'Archivo', texto: a.rel, nota: '', hacer: () => A.abrirArchivo(a.rel) });
   return r;
 }
 
 // Las líneas de los scripts que contienen el texto.
-async function buscarEnScripts(texto, vigente) {
-  const r = [];
-  if (texto.length < 2) return r;
-  const filtro = instanciaEditor('Busqueda');
-  filtro.iniciar(texto, true);
+async function buscarEnScripts(texto) {
+  const r = [], aguja = texto.toLowerCase();
+  if (aguja.length < 2) return r;
   for (const a of est.archivos) {
-    if (!vigente() || filtro.completa()) break;
-    if (a.carpeta || !filtro.archivo(a.rel, true)) continue;
+    if (a.carpeta || !/\.(rau|agl)$/i.test(a.rel) || a.rel.startsWith('generado/')) continue;
     let fuente = '';
     try { fuente = await est.proyecto.leer(a.rel); } catch { continue; }
-    if (!vigente()) break;
     const lineas = fuente.split('\n');
-    for (let i = 0; i < lineas.length && !filtro.completa(); i++) {
-      if (filtro.incluir(lineas[i])) r.push({ cat: 'Script', texto: lineas[i].trim().slice(0, 90), nota: `${a.rel}:${i + 1}`, hacer: () => irAError(a.rel, i + 1) });
+    for (let i = 0; i < lineas.length && r.length < MAXIMO; i++) {
+      if (lineas[i].toLowerCase().includes(aguja)) r.push({ cat: 'Script', texto: lineas[i].trim().slice(0, 90), nota: `${a.rel}:${i + 1}`, hacer: () => irAError(a.rel, i + 1) });
     }
   }
   return r;
@@ -66,17 +61,13 @@ export function abrirPaleta(menus, inicial = '') {
   const filtrar = async () => {
     const t = campo.value.trim(), mio = ++turno;
     if (t.startsWith('#')) {
-      const r = await buscarEnScripts(t.slice(1).trim(), () => mio === turno && abierta === p);
+      const r = await buscarEnScripts(t.slice(1).trim());
       if (mio !== turno) return;   // ya se ha escrito otra cosa
       visibles = r;
     } else {
       // Todas las palabras escritas tienen que estar, en cualquier orden.
-      comandos.iniciar(t.replace(/\s+/gu, ' '), false);
-      visibles = [];
-      for (const x of todas) {
-        if (comandos.incluir(x.texto + ' ' + x.nota + ' ' + x.cat)) visibles.push(x);
-        if (comandos.completa()) break;
-      }
+      const palabras = t.toLowerCase().split(/\s+/).filter(Boolean);
+      visibles = todas.filter((x) => { const s = (x.texto + ' ' + x.nota + ' ' + x.cat).toLowerCase(); return palabras.every((w) => s.includes(w)); }).slice(0, MAXIMO);
     }
     foco = 0;
     pintar();
@@ -84,8 +75,8 @@ export function abrirPaleta(menus, inicial = '') {
   campo.oninput = filtrar;
   campo.onkeydown = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); cerrar(); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); foco = comandos.foco(foco, visibles.length, true); pintar(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); foco = comandos.foco(foco, visibles.length, false); pintar(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); foco = Math.min(visibles.length - 1, foco + 1); pintar(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); foco = Math.max(0, foco - 1); pintar(); }
     else if (e.key === 'Enter') { e.preventDefault(); const x = visibles[foco]; if (x) { cerrar(); x.hacer(); } }
     e.stopPropagation();
   };

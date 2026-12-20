@@ -965,6 +965,15 @@ Complementos (desde el SDK o descargado de github.com/NVIDIA/DLSS), con la licen
 `complementos/dlss`; al exportar va junto al trazador. / NVIDIA DLSS is not in the installer: each project adds it
 from Project settings › Complementos, with NVIDIA's license, and exports place it next to the tracer.
 
+**Engine Simulator** (github.com/ange-yaghi/engine-sim, MIT license, Copyright 2022 AngeTheGreat (Ange Yaghi)). El
+sonido del motor de los coches (`src/motor/rau/motor_sonido.rau`) sigue su método —sistemas de gas ideal unidos por
+pasos con caudal de tobera, el pulso de cada cilindro tomado de la presión de su tubo de escape y retrasado por su
+largo, y su cadena de audio—, escrito de nuevo en Rau y simplificado. No se incluye código, ni sus definiciones de
+motores, ni sus respuestas al impulso (las de Falcon se generan con una fórmula en `src/motor/motores.js`). / The car
+engine sound follows Engine Simulator's method (ideal-gas systems joined by nozzle flows, per-cylinder exhaust pulses
+delayed by pipe length, and its audio chain), rewritten from scratch in Rau and simplified. None of its code, engine
+definitions or impulse responses are included.
+
 ## Distribuciones / Distributions
 
 Conservar los textos LICENSE, NOTICE, copyright y atribuciones que suministren

@@ -353,11 +353,15 @@ export class Render2D {
 
   /** Dibuja las capas de Interfaz en coordenadas de pantalla. */
   dibujarInterfaz(c, raiz, vista, op = {}) {
+    // Las capas de interfaz de la escena. Se buscan sin calcular la matriz de cada nodo (recorrerConMatriz): aquí no
+    // se usa, y en una escena 3D con cientos de nodos se llevaba una cuarta parte de cada fotograma.
     const capas = [];
-    recorrerConMatriz(raiz, (n, m, z, enUI) => {
-      if (n.visible === false && !op.mostrarOcultos) return false;
-      if (n.tipo === 'Interfaz') { if (n.props.visible_capa === false && !op.editor) return false; capas.push(n); return false; }
-    });
+    const buscar = (n) => {
+      if (n.visible === false && !op.mostrarOcultos) return;
+      if (n.tipo === 'Interfaz') { if (n.props.visible_capa !== false || op.editor) capas.push(n); return; }
+      for (const h of n.hijos) buscar(h);
+    };
+    buscar(raiz);
     for (const capa of capas) {
       const visitar = (n, ox, oy) => {
         if (n.visible === false && !op.mostrarOcultos) return;

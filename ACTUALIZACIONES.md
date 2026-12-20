@@ -4,6 +4,19 @@ La interfaz de apoyo y actualizaciones se muestra únicamente en el gestor de
 proyectos. Los IPC de actualizaciones rechazan llamadas desde el editor y los
 juegos. El proceso principal gestiona las consultas, descargas e instalación.
 
+## 1.8.1 estable para Windows x64
+
+El instalador usa la identidad de Windows de 1.8.0 y la comprobación de procesos sin PowerShell de `herramientas/comprobar-falcon.nsh`. La actualización desde 1.8.0 portátil se descarga como ZIP. Consulta las [notas de migración](notas/v1.8.1.md).
+
+Los comandos siguientes se ejecutan desde la raíz con las dependencias instaladas. Para recompilar el visor de Rau, compila `src/motor/nativo/visor/visor3d.rau` como `recursos/visor-rau/Visor3D.exe` y `herramientas/optimizador-rau/editor.rau` como `recursos/optimizador/Optimizacion.exe` desde los directorios que contienen las fuentes.
+
+```sh
+npm test
+npm run release:win -- --publish never
+```
+
+Antes de hacer pública la versión, comprueba los tamaños y SHA-512 de latest.yml, el mapa diferencial y el contenido del instalador. Incluye la carpeta win-unpacked en un ZIP sin app-update.yml, con el ejecutable en la raíz y el nombre de archivo que espera la serie 1.8.0, Falcon-Rau-Windows-x64.zip. Publica el instalador, el mapa, el ZIP, latest.yml y SHA256SUMS.txt en la misma versión.
+
 ## Estándar de versiones y notas
 
 Usar SemVer 2.0.0: `1.2.3`, con tags `v1.2.3`. El canal lo decide la marca

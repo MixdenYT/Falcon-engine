@@ -3,6 +3,10 @@
 // cambiado (una orden por línea por la entrada estándar) y una «f»; el trazador deja la imagen en un archivo temporal
 // y avisa con «ARCHIVO n ancho alto bytes». Este proceso la lee y se la pasa a la página, que la pinta en su lienzo,
 // debajo de la interfaz: sin ventanas nuevas. Protocolo: examples/native-rtx/README.md, «Enlace con el juego».
+// Ese camino copia la imagen entera varias veces entre procesos (a 2560×1440, 14,7 MB por fotograma: unos 25 por
+// segundo). Si se puede, la imagen no sale de la gráfica: el trazador la deja en texturas compartidas («COMPARTIDA»),
+// este proceso las abre (sharedTexture de Electron) y se las da a la página una sola vez, y de cada fotograma solo viaja
+// en cuál está («TEXTURA n ancho alto índice»). El archivo queda de respaldo.
 // La página solo puede pedir el trazador para su propio proyecto: el ejecutable y las rutas los decide este proceso.
 const path = require('node:path');
 const fs = require('node:fs');
@@ -40,14 +44,40 @@ function conDlss(exe, proyecto, datos) {
   } catch { return exe; }
 }
 
+/**
+ * Las texturas compartidas del trazador (los manejadores que ha dejado en este proceso), abiertas y dadas a la página.
+ * Si algo falla se dice y el trazador sigue con el archivo: solo cambia a las texturas cuando la página se lo pide.
+ */
+async function compartir(t, wc, serie, ancho, alto, manejadores, avisar) {
+  try {
+    const { sharedTexture } = require('electron');
+    if (!sharedTexture?.importSharedTexture) return;
+    for (let k = 0; k < manejadores.length; k++) {
+      if (wc.isDestroyed() || t.serie !== serie) return;
+      const ntHandle = Buffer.alloc(8);
+      ntHandle.writeBigUInt64LE(BigInt(manejadores[k]));
+      // La imagen ya lleva su curva de color (sRGB), como la del archivo.
+      const importada = sharedTexture.importSharedTexture({ textureInfo: {
+        pixelFormat: 'bgra', codedSize: { width: ancho, height: alto }, visibleRect: { x: 0, y: 0, width: ancho, height: alto },
+        colorSpace: { primaries: 'bt709', transfer: 'srgb', matrix: 'rgb', range: 'full' }, handle: { ntHandle },
+      } });
+      t.compartidas.push(importada);
+      await sharedTexture.sendSharedTexture({ frame: wc.mainFrame, importedSharedTexture: importada }, { serie, indice: k, total: manejadores.length, ancho, alto });
+    }
+  } catch (err) { avisar({ registro: 'compartida: no (' + String(err?.message || err) + ')' }); }
+}
+
 /** `proyectoDe(evento)` devuelve la carpeta del proyecto de la página que llama, o nada si no puede pedirlo. */
 function registrarRTX({ ipcMain, raiz, proyectoDe, datos }) {
   const trazadores = new Map(); // id de webContents → { p, archivo, fd }
+  let series = 0;               // cada arranque del trazador tiene la suya: lo de uno anterior no se confunde
+  const soltar = (t) => { for (const c of t.compartidas.splice(0)) try { c.release(); } catch {} };
   const parar = (id) => {
     const t = trazadores.get(id);
     if (!t) return;
     trazadores.delete(id);
     try { t.p.stdin.end('q\n'); } catch {}
+    soltar(t);
     setTimeout(() => {
       try { t.p.kill(); } catch {}
       try { if (t.fd >= 0) fs.closeSync(t.fd); } catch {}
@@ -73,9 +103,12 @@ function registrarRTX({ ipcMain, raiz, proyectoDe, datos }) {
     // Para depurar: FALCON_RTX_DEPURAR=1 escribe en la consola del proceso principal qué se lanza y lo que dice.
     const depurar = process.env.FALCON_RTX_DEPURAR ? (t) => console.log('[rtx]', t) : null;
     depurar?.(lanzar);
-    try { p = spawn(lanzar, [proyecto, escena, '--enlace', `--tamano=${ancho}x${alto}`, '--fotogramas=' + archivo], { cwd: path.dirname(lanzar), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
+    // `compartir`: la página sabe pintar texturas compartidas; el trazador las crea para este proceso (su número).
+    const opciones = [proyecto, escena, '--enlace', `--tamano=${ancho}x${alto}`, '--fotogramas=' + archivo];
+    if (op.compartir === true) opciones.push('--compartir=' + process.pid);
+    try { p = spawn(lanzar, opciones, { cwd: path.dirname(lanzar), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (err) { return { ok: false, motivo: String(err.message || err) }; }
-    const t = { p, archivo, fd: -1, mallas: [], huesos: -1 };
+    const t = { p, archivo, fd: -1, mallas: [], huesos: -1, compartidas: [], serie: ++series };
     // Los huesos de las mallas dinámicas van en binario por un archivo (orden «H»): el trazador los lee tal cual.
     try { t.huesos = fs.openSync(archivo + '.huesos', 'w+'); t.mallas.push(archivo + '.huesos'); p.stdin.write(`H ${archivo}.huesos\n`); } catch {}
     trazadores.set(id, t);
@@ -99,6 +132,17 @@ function registrarRTX({ ipcMain, raiz, proyectoDe, datos }) {
           } catch (err) { avisar({ registro: 'No se pudo leer el fotograma: ' + err.message }); }
           continue;
         }
+        // «TEXTURA n ancho alto índice»: el fotograma está en esa textura compartida; a la página solo se le dice cuál.
+        const x = /^TEXTURA (\d+) (\d+) (\d+) (\d+)$/.exec(linea);
+        if (x) {
+          if (trazadores.get(id) === t && !wc.isDestroyed()) wc.send('rtx:textura', { serie: t.serie, n: +x[1], ancho: +x[2], alto: +x[3], indice: +x[4] });
+          continue;
+        }
+        const c = /^COMPARTIDA (\d+) (\d+)((?: \d+){1,8})$/.exec(linea);
+        if (c) {
+          if (trazadores.get(id) === t) void compartir(t, wc, t.serie, +c[1], +c[2], c[3].trim().split(' ').map(Number), avisar);
+          continue;
+        }
         const l = /^LISTO (\d+) (\d+)$/.exec(linea);
         if (l) { avisar({ listo: true, ancho: +l[1], alto: +l[2] }); continue; }
         if (linea) { depurar?.(linea); registro = (registro + linea + '\n').slice(-4000); avisar({ registro: linea }); }
@@ -112,6 +156,7 @@ function registrarRTX({ ipcMain, raiz, proyectoDe, datos }) {
     p.on('exit', (codigo) => {
       if (trazadores.get(id) !== t) return;
       trazadores.delete(id);
+      soltar(t);
       try { if (t.fd >= 0) fs.closeSync(t.fd); } catch {}
       try { if (t.huesos >= 0) fs.closeSync(t.huesos); } catch {}
       t.huesos = -1;

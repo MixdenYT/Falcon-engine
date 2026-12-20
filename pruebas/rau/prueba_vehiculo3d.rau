@@ -126,6 +126,20 @@ segundos(coche, m, 10.0)
 comprobar("aparcado en un peralte no resbala (en 10 s se mueve {abs(m.px[c] - x_aparcado)} m; inclinado {derecho(m, c)})", abs(m.px[c] - x_aparcado) < 0.005 y derecho(m, c) < 0.99 y derecho(m, c) > 0.96)
 comprobar("ni se va hacia delante con las ruedas temblando (z {m.pz[c]}; giran a {coche.giro[0]} y {coche.giro[1]} rad/s)", abs(m.pz[c]) < 0.005 y abs(coche.giro[0]) < 0.01 y abs(coche.giro[1]) < 0.01)
 
+# De punta: apoyado en el morro (o en la cola), sin ninguna rueda en el suelo, no se queda así: cae sobre sus ruedas.
+# (Una caja se sostiene sobre su cara pequeña; un coche, con el morro y la cola redondeados, no.)
+para giro_punta en [-0.785398, 0.785398]:
+    m = pista()
+    coche = Vehiculo3D(m, 0.0, 2.02, 0.0, 1200.0)
+    c = coche.chasis
+    m.orientar(c, cos(giro_punta), sen(giro_punta), 0.0, 0.0)
+    segundos(coche, m, 1.0)
+    de_punta = abs(m.r[9 * c + 5])
+    segundos(coche, m, 7.0)
+    apoyadas = coche.en_suelo[0] y coche.en_suelo[1] y coche.en_suelo[2] y coche.en_suelo[3]
+    # (Al caer coge algo de velocidad y sigue rodando: nadie frena.)
+    comprobar("de punta (morro {de_punta} en vertical al segundo) acaba sobre sus ruedas (derecho {derecho(m, c)}, a {coche.velocidad(m)} km/h)", de_punta > 0.9 y derecho(m, c) > 0.98 y apoyadas y abs(coche.velocidad(m)) < 15.0)
+
 # Mismo arranque, mismo resultado, bit a bit.
 func vuelta() -> decimal:
     w = pista()

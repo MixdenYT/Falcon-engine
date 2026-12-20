@@ -97,18 +97,35 @@ export function ordenesRTX(nodos, previo, ocultos = null) {
     previo.set(clave, linea);
     lineas.push(linea);
   };
-  const vistos = new Set();
+  // Lo que se miró de cada nodo la última vez (va dentro de `previo`: si se vacía, se manda todo otra vez). Un nodo
+  // que sigue igual no rehace sus órdenes: con cientos de nodos quietos, componer y comparar su texto en cada
+  // fotograma era una cuarta parte del trabajo del juego.
+  let mem = previo.get(MEMORIA);
+  if (!mem) previo.set(MEMORIA, mem = { nodos: new Map(), vivos: 0, marca: 0 });
+  const marca = ++mem.marca;
+  let visitados = 0, cambia = false;
   for (const [numero, n] of nodos) {
-    let id = String(n.idOrigen ?? numero);
-    if (!id || /\s/.test(id)) continue;
-    let rc = n;
-    while (rc && !rc.raizCopia) rc = rc.padre;
-    if (rc) {
-      id = `${id}~${rc.id}`;
-      if (rc === n && !previo.has('k/' + id)) { previo.set('k/' + id, 1); copias.push(`k ${id} ${n.idOrigen}`); }
+    const p = n.props || {}, oculto = !!ocultos?.has(n);
+    let e = mem.nodos.get(n);
+    if (e) {
+      e.marca = marca;
+      visitados++;
+      if (igualQueAntes(e, n, p, oculto)) continue;
     }
-    vistos.add(id);
-    const p = n.props || {};
+    let id = e?.id ?? String(n.idOrigen ?? numero);
+    if (!e) {
+      if (!id || /\s/.test(id)) continue;
+      let rc = n;
+      while (rc && !rc.raizCopia) rc = rc.padre;
+      if (rc) {
+        id = `${id}~${rc.id}`;
+        if (rc === n && !previo.has('k/' + id)) { previo.set('k/' + id, 1); copias.push(`k ${id} ${n.idOrigen}`); }
+      }
+      if (!previo.has('v/' + id)) cambia = true;
+      mem.nodos.set(n, e = { id, marca, v: [] });
+      visitados++;
+    }
+    recordar(e, n, p, oculto);
     const v3 = (a, d) => (Array.isArray(a) ? [0, 1, 2].map(i => R(Number(a[i] ?? d) || 0)) : [d, d, d]);
     poner('t/' + id, `t ${id} ${[...v3(p.posicion, 0), ...v3(p.rotacion, 0), ...v3(p.escala, 1)].join(' ')}`);
     poner('v/' + id, `v ${id} ${n.eliminado || n.visible === false || ocultos?.has(n) ? 0 : 1}`);
@@ -117,13 +134,77 @@ export function ordenesRTX(nodos, previo, ocultos = null) {
     for (const k of TEXTOS) if (typeof p[k] === 'string' && p[k] && !/\s/.test(p[k])) poner(`s/${id}/${k}`, `s ${id} ${k} ${p[k]}`);
     for (const k of NUMEROS) if (Number.isFinite(p[k])) poner(`n/${id}/${k}`, `n ${id} ${k} ${R(p[k])}`);
   }
-  // Los nodos que el juego ha eliminado dejan de verse.
-  for (const k of previo.keys()) {
-    if (!k.startsWith('v/')) continue;
-    const id = k.slice(2);
-    if (!vistos.has(id)) { previo.delete(k); lineas.push(`v ${id} 0`); }
+  // Los nodos que el juego ha eliminado dejan de verse. Solo se busca si la lista de nodos no es la de la última vez.
+  if (cambia || visitados !== mem.vivos) {
+    const vistos = new Set();
+    for (const [n, e] of mem.nodos) { if (e.marca === marca) vistos.add(e.id); else mem.nodos.delete(n); }
+    mem.vivos = 0;
+    for (const k of previo.keys()) {
+      if (!k.startsWith('v/')) continue;
+      const id = k.slice(2);
+      if (vistos.has(id)) mem.vivos++;
+      else { previo.delete(k); lineas.push(`v ${id} 0`); }
+    }
+    // Dos nodos con el mismo identificador cuentan dos veces arriba: así la cuenta nunca cuadra y se busca siempre.
+    if (vistos.size !== visitados) mem.vivos = -1;
   }
   return copias.concat(lineas);
+}
+
+// La clave de `previo` donde ordenesRTX guarda lo que miró de cada nodo (no empieza por «v/»: no es una orden).
+const MEMORIA = '#nodos';
+const VECTORES = ['posicion', 'rotacion', 'escala'];
+const SUELTAS = ['sombras', ...TEXTOS, ...NUMEROS];
+
+/** Lo que ordenesRTX lee de un nodo, en `e.v`: 9 números de la transformación, si se ve y sus propiedades sueltas. */
+function recordar(e, n, p, oculto) {
+  const v = e.v;
+  let k = 0;
+  for (const nombre of VECTORES) { const a = p[nombre]; for (let i = 0; i < 3; i++) v[k++] = Array.isArray(a) ? a[i] : a; }
+  v[k++] = n.eliminado || n.visible === false || oculto;
+  for (const nombre of SUELTAS) v[k++] = p[nombre];
+}
+
+function igualQueAntes(e, n, p, oculto) {
+  const v = e.v;
+  let k = 0;
+  for (const nombre of VECTORES) { const a = p[nombre]; for (let i = 0; i < 3; i++) if (v[k++] !== (Array.isArray(a) ? a[i] : a)) return false; }
+  if (v[k++] !== (n.eliminado || n.visible === false || oculto)) return false;
+  for (const nombre of SUELTAS) if (v[k++] !== p[nombre]) return false;
+  return true;
+}
+
+/**
+ * Las órdenes «x idSólido idHueco…»: qué huecos recortan cada malla, cuando cambia. Es lo que ha decidido la escena
+ * (Escena3D.revisarHuecos: los de su capa que ya tocaba al empezar), para que el trazado reste exactamente los mismos.
+ * Una malla que deja de estar recortada manda «x id» a secas.
+ */
+export function ordenesHuecos(escena, previo, antes = []) {
+  const lineas = [], enUso = new Set();
+  for (const [numero, n] of escena.nodos) {
+    if (n.tipo !== 'Malla3D' || n.eliminado) continue;
+    const malla = escena.objetos.get(numero)?.userData.malla;
+    // Una malla que el trazador ya tiene recortada (la manda el juego: EnlaceRTX.recortadaPorHuecos) no necesita que él
+    // le reste nada.
+    const suyos = malla?.userData.rtxViva ? [] : malla?.userData.huecosNodos;
+    for (const h of suyos || []) enUso.add(h);
+    if (!suyos?.length && !previo.has('x/' + numero)) continue;
+    const id = idRTX(numero, n), linea = ['x', id, ...(suyos || []).map(h => idRTX(h.id, h))].join(' ');
+    if (previo.get('x/' + numero) === linea) continue;
+    previo.set('x/' + numero, linea);
+    lineas.push(linea);
+  }
+  // Un hueco que no tiene nada que restar en el trazador se le quita de la vista: su forma no es «opaca» para él y
+  // pagaba por cada rayo que la cruzaba. Si el juego acaba de decir que se ve (orden «v» de este fotograma), se repite.
+  for (const [numero, n] of escena.nodos) {
+    if (n.tipo !== 'Malla3D' || n.eliminado || n.props?.modo !== 'hueco') continue;
+    const id = idRTX(numero, n), clave = 'xv/' + numero;
+    if (n.visible === false) { previo.delete(clave); continue; }
+    const dormido = !enUso.has(n), dicho = antes.some(l => l.startsWith('v ' + id + ' '));
+    if (dormido ? (previo.get(clave) !== true || dicho) : previo.get(clave) === true) lineas.push(`v ${id} ${dormido ? 0 : 1}`);
+    previo.set(clave, dormido);
+  }
+  return lineas;
 }
 
 /** La orden «c» con la cámara de three.js: el ojo, hacia dónde mira, su derecha, su arriba y el campo de visión. */
@@ -146,8 +227,8 @@ const MAGIA_MALLA = 0x31444d46;   // «FMD1»
 const HUESOS_MAXIMOS = 256;       // los que caben por malla en el trazador (rayos.rau)
 
 /**
- * Una malla de three.js en el formato de la orden «M»: cabecera (magia, nº de vértices, ancho y alto de la textura y el
- * material), los triángulos sueltos con 16 números por vértice (posición, normal, cuatro huesos y sus pesos), su uv y la
+ * Una malla de three.js en el formato de la orden «M»: cabecera (magia, nº de vértices, ancho y alto de la textura, el
+ * material, si su textura la recorta (`alphaTest`, el «MASK» de glTF) y si no da sombra), los triángulos sueltos con 16 números por vértice (posición, normal, cuatro huesos y sus pesos), su uv y la
  * textura (`imagen`: { ancho, alto, datos RGBA }, o nada). Sin huesos, todo va con el hueso 0 (la matriz de la malla).
  */
 export function archivoMalla(malla, imagen = null) {
@@ -163,6 +244,8 @@ export function archivoMalla(malla, imagen = null) {
   const rugosidad = mat?.roughnessMap ? 0.8 : mat?.roughness ?? 0.8, metal = mat?.metalnessMap ? 0 : mat?.metalness ?? 0;
   [c?.r ?? 0.8, c?.g ?? 0.8, c?.b ?? 0.8, rugosidad, (em?.r ?? 0) * ie, (em?.g ?? 0) * ie, (em?.b ?? 0) * ie, metal]
     .forEach((x, i) => cab.setFloat32(16 + 4 * i, x, true));
+  cab.setFloat32(48, imagen && mat?.alphaTest > 0 ? 1 : 0, true);
+  cab.setFloat32(52, malla.castShadow === false ? 1 : 0, true);
   const f = new Float32Array(buf, 64, nv * 16), uv = new Float32Array(buf, 64 + nv * 64, nv * 2);
   // En el trazador la v = 0 es la primera fila de la textura (como las de glTF, que three.js no voltea).
   const voltear = !!mat?.map?.flipY, conHuesos = !!(a.skinIndex && a.skinWeight);
@@ -214,6 +297,31 @@ function imagenDeMapa(mapa, maximo) {
   } catch { return null; }
 }
 
+/**
+ * ¿La imagen de una textura compartida (`cuadro`, un VideoFrame) es la del mismo fotograma leído del archivo (`ref`:
+ * { ancho, alto, datos RGBA })? Compara el color medio de las dos en una rejilla de 32×18. Devuelve '' si coinciden,
+ * 'oscuro' si la imagen es tan oscura que no se puede saber, o por qué no.
+ */
+export function compararCuadro(cuadro, ref) {
+  if (!cuadro) return 'no se puede leer la textura';
+  let d;
+  try {
+    const c = document.createElement('canvas');
+    c.width = 32; c.height = 18;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(cuadro, 0, 0, 32, 18);
+    d = g.getImageData(0, 0, 32, 18).data;
+  } catch (e) { return 'no se puede dibujar la textura: ' + (e?.message || e); }
+  const a = [0, 0, 0], b = [0, 0, 0], datos = ref.datos;
+  for (let y = 0; y < 18; y++) for (let x = 0; x < 32; x++) {
+    const o = 4 * (Math.floor((y + 0.5) * ref.alto / 18) * ref.ancho + Math.floor((x + 0.5) * ref.ancho / 32)), p = 4 * (y * 32 + x);
+    for (let k = 0; k < 3; k++) { a[k] += d[p + k] / 576; b[k] += datos[o + k] / 576; }
+  }
+  if (b[0] + b[1] + b[2] < 24) return 'oscuro';
+  const difiere = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
+  return difiere > 12 ? `no se ve igual que la del archivo (color medio ${a.map(Math.round)} en vez de ${b.map(Math.round)})` : '';
+}
+
 /** El id con el que el trazador conoce un nodo: el del .fscn y, en lo creado con crear(), «~» y el de su copia (como ordenesRTX). */
 function idRTX(numero, n) {
   const id = String(n.idOrigen ?? numero);
@@ -246,7 +354,15 @@ export class EnlaceRTX {
     this.parar();
     if (!this.puente?.alFotograma) { this.motivo = 'El trazado de rayos solo funciona en la aplicación de escritorio.'; return false; }
     this.dejar = [this.puente.alRecibir((m) => this.recibir(m)), this.puente.alFotograma((f) => this.recibirFotograma(f))];
-    const r = await this.puente.iniciar({ escena, ancho, alto });
+    // Si la gráfica y el navegador pueden, la imagen llega en texturas compartidas (sin copiar los píxeles entre
+    // procesos: src/principal/rtx.js). Cuando ya están aquí se le pide al trazador un fotograma por los dos caminos
+    // («C 2») y se comparan: si se ven igual, sigue por las texturas; si no (otra gráfica dibuja la ventana, un
+    // controlador que no las abre bien), vuelve al archivo («C 0») y no se intenta más en esta partida.
+    const compartir = !this.sinCompartir && !!(this.puente.alTextura && this.puente.alCompartir && typeof VideoFrame !== 'undefined');
+    this.compartida = 'no';   // 'no' · 'probando' (pedido el fotograma doble) · 'si'
+    clearTimeout(this._reintentoCompartir);
+    if (compartir) this.dejar.push(this.puente.alCompartir(() => this.probarCompartida()), this.puente.alTextura((f) => this.recibirTextura(f)));
+    const r = await this.puente.iniciar({ escena, ancho, alto, compartir });
     if (!r?.ok) {
       for (const d of this.dejar) d();
       this.dejar = null;
@@ -259,6 +375,7 @@ export class EnlaceRTX {
     this.previo.clear();
     // Las mallas dinámicas: el trazador acaba de arrancar y no tiene ninguna.
     this.geometrias = new Map();   // geometría/material de three.js → { clave, lista }
+    this.comoMalla = 0;            // cuántas formas básicas recortadas por huecos van como malla (recortadaPorHuecos)
     this.mallas = new Map();       // uuid de la malla → { geo, id, nodo, previo, ve }
     this.libres = new Map();       // clave → ids de copias que ya no se usan (para la siguiente)
     this.nMallas = 0;
@@ -291,6 +408,9 @@ export class EnlaceRTX {
     if (!this.activo) return;
     this.activo = false;
     this.estado = null;
+    this.compartida = 'no';
+    clearTimeout(this._reintentoCompartir);
+    this.soltarCuadro();
     this.fotograma = null;
     this.puente?.parar();
   }
@@ -305,6 +425,7 @@ export class EnlaceRTX {
     const c = this.d3.controles, ocultos = c?.primeraPersona && c.jugador ? new Set([c.jugador]) : null;
     const lineas = ordenesRTX(this.d3.escena.nodos, this.previo, ocultos);
     lineas.push(...this.ordenesMallas(ocultos));
+    lineas.push(...ordenesHuecos(this.d3.escena, this.previo, lineas));
     lineas.push(ordenCamara(cam));
     if (this.ajustes) {
       lineas.push(`a ${this.ajustes.escalado || 'auto'} ${this.ajustes.calidad || 'calidad'}`);
@@ -339,6 +460,23 @@ export class EnlaceRTX {
     return g;
   }
 
+  /**
+   * Si una Malla3D de forma básica va al trazador como malla (la que dibuja three.js) en vez de como su forma: en el
+   * juego, las que tienen un hueco que las recorta. El trazador sabe restar huecos a una forma, pero entonces esa forma
+   * entera deja de ser «opaca» para él y pregunta por cada rayo que la roza: un muro de cien metros con un hueco de
+   * nueve costaba un tercio del fotograma al pasar a su lado. El juego ya tiene la malla recortada (la de Lumbre): son
+   * triángulos corrientes, opacos. Una vez que una malla va así, sigue así aunque su hueco se oculte.
+   * shortcut: hasta 16 por escena (cada geometría nueva ocupa sitio en el trazador y no se libera); las demás, y todas
+   * en el editor (donde los huecos se arrastran), siguen con la resta del trazador (orden «x»).
+   */
+  recortadaPorHuecos(n, escena) {
+    if (n.tipo !== 'Malla3D' || escena.op?.editor) return false;
+    const m = escena.objetos.get(n.id)?.userData.malla;
+    if (!m?.isMesh) return false;
+    if (!m.userData.rtxComoMalla && m.userData.huecosNodos?.length && this.comoMalla < 16 && this.nMallas < 40) { m.userData.rtxComoMalla = true; this.comoMalla++; }
+    return !!m.userData.rtxComoMalla;
+  }
+
   /** Las órdenes de las mallas dinámicas de este fotograma: las copias nuevas, los huesos que han cambiado y si se ven. */
   ordenesMallas(ocultos) {
     const lineas = [];
@@ -348,7 +486,7 @@ export class EnlaceRTX {
     const huesos = (this._huesos ||= new Float32Array(262144)), base = (this.nHuesos % 4) * 1048576;
     let usados = 0;
     for (const [numero, n] of escena.nodos) {
-      const raiz = !n.eliminado && conMallaDinamica(n) && escena.objetos.get(n.id);
+      const raiz = !n.eliminado && (conMallaDinamica(n) || this.recortadaPorHuecos(n, escena)) && escena.objetos.get(n.id);
       if (!raiz) continue;
       const nodo = idRTX(numero, n);
       // Sus mallas, sin entrar en los objetos de sus nodos hijos (cada nodo lleva lo suyo).
@@ -356,11 +494,18 @@ export class EnlaceRTX {
         ve = ve && o.visible;
         if (o.isMesh && o.geometry?.attributes?.position) {
           let e = this.mallas.get(o.uuid);
-          if (!e) this.mallas.set(o.uuid, e = { geo: this.geometriaDe(o), id: null, nodo, previo: null, ve: -1 });
+          // La malla ha cambiado de geometría (un hueco que se mueve o se oculta rehace el recorte): se manda la nueva,
+          // y la copia de la anterior se sigue viendo hasta que la nueva esté lista.
+          if (e && e.geometria !== o.geometry.uuid) e = { vieja: e.id ? { id: e.id, clave: e.geo.clave } : e.vieja };
+          if (!e?.geo && e?.geo !== null) this.mallas.set(o.uuid, e = { geo: this.geometriaDe(o), geometria: o.geometry.uuid, id: null, nodo, previo: null, ve: -1, vieja: e?.vieja });
           vistas.add(o.uuid);
           if (e.geo?.lista) {
             // Una copia que ya no se usa de esa misma malla, o una nueva.
-            if (!e.id) { e.id = this.libres.get(e.geo.clave)?.pop() || `m${++this.nMallas}`; lineas.push(`i ${e.id} ${e.geo.clave} ${nodo}`); }
+            if (!e.id) {
+              e.id = this.libres.get(e.geo.clave)?.pop() || `m${++this.nMallas}`; lineas.push(`i ${e.id} ${e.geo.clave} ${nodo}`);
+              if (o.userData.rtxComoMalla) o.userData.rtxViva = true;
+              if (e.vieja) { lineas.push(`v ${e.vieja.id} 0`); if (!this.libres.has(e.vieja.clave)) this.libres.set(e.vieja.clave, []); this.libres.get(e.vieja.clave).push(e.vieja.id); e.vieja = null; }
+            }
             const nh = o.isSkinnedMesh ? o.skeleton.bones.length : 1;
             if (usados + 12 * nh <= huesos.length) {
               huesosMalla(o, huesos, usados);
@@ -390,6 +535,55 @@ export class EnlaceRTX {
       this.libres.get(e.geo.clave).push(e.id);
     }
     return lineas;
+  }
+
+  /** Cierra la imagen compartida del último fotograma si no se ha llegado a pintar. */
+  soltarCuadro() {
+    const f = this.fotograma;
+    if (f?.cuadro) { try { f.cuadro.close(); } catch {} f.cuadro = null; }
+  }
+
+  /** Pide el fotograma de comprobación de las texturas compartidas (por el archivo y por una textura a la vez). */
+  probarCompartida() {
+    if (!this.activo || this.sinCompartir || this.compartida === 'si') return;
+    this.compartida = 'probando';
+    this.puente.enviar('C 2');
+  }
+
+  /** Las texturas compartidas no sirven en este equipo: se sigue con el archivo lo que queda de partida. */
+  descartarCompartida(motivo) {
+    this.compartida = 'no';
+    this.sinCompartir = true;
+    this.puente.enviar('C 0');
+    console.debug('[RTX] texturas compartidas: no (' + motivo + '); la imagen sigue llegando por el archivo');
+  }
+
+  /** Un fotograma en una textura compartida: `f.cuadro` es su imagen (un VideoFrame), que se cierra al pintarla. */
+  recibirTextura(f) {
+    const cerrar = () => { try { f.cuadro?.close(); } catch {} f.cuadro = null; };
+    // (Una textura que llega cuando ya se ha vuelto al archivo era un fotograma pedido: se da por recibido.)
+    if (!this.activo || this.compartida === 'no') { cerrar(); if (this.activo) this.pedidos.shift(); return; }
+    if (this.compartida === 'probando') {
+      // El mismo fotograma acaba de llegar por el archivo (this.fotograma): tienen que verse igual.
+      const ref = this.fotograma, v = ref?.n === f.n && ref.datos ? compararCuadro(f.cuadro, ref) : 'sin el fotograma del archivo';
+      cerrar();
+      if (v === 'oscuro') {
+        // Con la pantalla en negro no se distingue una textura buena de una vacía: se prueba otra vez dentro de un rato.
+        this.compartida = 'no';
+        this.puente.enviar('C 0');
+        this._reintentoCompartir = setTimeout(() => this.probarCompartida(), 1000);
+      } else if (v) this.descartarCompartida(v);
+      else this.compartida = 'si';
+      return;
+    }
+    if (!f.cuadro) {
+      // No se ha podido sacar la imagen: ese fotograma se da por perdido y el trazador vuelve al archivo.
+      this.pedidos.shift();
+      this.descartarCompartida('no se puede leer la textura');
+      return;
+    }
+    this.soltarCuadro();
+    this.recibirFotograma(f);
   }
 
   recibirFotograma(f) {

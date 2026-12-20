@@ -1,0 +1,183 @@
+# compartida.rau · La imagen del trazador en texturas que el juego abre sin copiarlas.
+#
+# Con el enlace (rayos.rau --enlace), la imagen iba a un archivo y el juego (Electron) la leía y la subía otra vez a la
+# gráfica: a 2560×1440 son 14,7 MB por fotograma que pasan por tres procesos, y el juego se quedaba en unos 25
+# fotogramas por segundo aunque el trazador diera 140. Aquí la imagen no sale de la gráfica: se crean unas texturas
+# de Direct3D 11 compartidas (las que el navegador sabe abrir), Vulkan escribe en ellas (rayos.rau las importa con
+# VK_KHR_external_memory_win32) y al juego solo se le dice en cuál está cada fotograma.
+#
+# Direct3D se usa por la FFI de Rau, sin bibliotecas: las funciones de entrada por su DLL y los métodos de sus objetos
+# (COM) por su tabla virtual (`rau:indirecta`), como hace dlss.rau con NGX.
+#
+# Uso (rayos.rau):
+#     n = compartida_crear(vendedor, modelo, ancho, alto, cuantas)    # 0 si no se puede: compartida_por_que() lo dice
+#     compartida_manejador(k)                                          # el manejador de la textura k, para Vulkan
+#     compartida_dar(pid)                                              # se los da al proceso del juego: compartida_del_juego(k)
+#     compartida_cerrar()                                              # al acabar
+importar nativo.bufer
+
+externa "d3d11.dll" func D3D11CreateDevice(adaptador: entero, tipo: u32, programa: entero, opciones: u32, niveles: entero, n_niveles: u32, sdk: u32, dispositivo: entero, nivel: entero, contexto: entero) -> i32
+externa "dxgi.dll" func CreateDXGIFactory1(iid: entero, salida: entero) -> i32
+externa "kernel32.dll" func OpenProcess(acceso: u32, heredar: booleano, pid: u32) -> entero
+externa "kernel32.dll" func GetCurrentProcess() -> entero
+externa "kernel32.dll" func DuplicateHandle(de_proceso: entero, manejador: entero, a_proceso: entero, salida: entero, acceso: u32, heredar: booleano, opciones: u32) -> booleano
+externa "kernelbase.dll" func CompareObjectHandles(uno: entero, otro: entero) -> booleano
+# Los métodos de COM (el primero, su dirección; el segundo, el objeto).
+externa "rau:indirecta" func com_soltar(f: entero, este: entero) -> u32
+externa "rau:indirecta" func com_interfaz(f: entero, este: entero, iid: entero, salida: entero) -> i32
+externa "rau:indirecta" func dxgi_adaptador(f: entero, este: entero, i: u32, salida: entero) -> i32
+externa "rau:indirecta" func dxgi_descripcion(f: entero, este: entero, salida: entero) -> i32
+externa "rau:indirecta" func d3d_textura(f: entero, este: entero, descripcion: entero, datos: entero, salida: entero) -> i32
+externa "rau:indirecta" func dxgi_compartir(f: entero, este: entero, seguridad: entero, acceso: u32, nombre: entero, salida: entero) -> i32
+
+# Los huecos de las tablas virtuales (el orden de los encabezados de Windows: IUnknown, y detrás lo de cada interfaz).
+const COM_INTERFAZ = 0               # IUnknown::QueryInterface
+const COM_SOLTAR = 2                 # IUnknown::Release
+const DXGI_ADAPTADOR = 7             # IDXGIFactory::EnumAdapters
+const DXGI_DESCRIPCION = 8           # IDXGIAdapter::GetDesc
+const D3D_TEXTURA = 5                # ID3D11Device::CreateTexture2D
+const DXGI_COMPARTIR = 13            # IDXGIResource1::CreateSharedHandle
+
+global compartida_motivo = ""
+global compartida_local: lista[entero] = []
+global compartida_remoto: lista[entero] = []
+global compartida_objetos: lista[entero] = []
+global compartida_proceso = 0
+
+func com_metodo(objeto: entero, hueco: entero) -> entero:
+    devolver cargar_i64(cargar_i64(objeto) + 8 * hueco)
+
+func com_fuera(objeto: entero):
+    si objeto != 0:
+        com_soltar(com_metodo(objeto, COM_SOLTAR), objeto)
+
+# Un identificador de interfaz (GUID) en un búfer de 16 bytes.
+func com_iid(a: entero, b: entero, c: entero, resto: lista[entero]) -> Bufer:
+    g = bufer(16)
+    poner_i32(g, 0, a)
+    poner_u16(g, 4, b)
+    poner_u16(g, 6, c)
+    para i en rango(8):
+        poner_u8(g, 8 + i, resto[i])
+    devolver g
+
+# El manejador de la textura k en este proceso (para Vulkan) y en el del juego.
+func compartida_manejador(k: entero) -> entero:
+    devolver compartida_local[k]
+
+func compartida_del_juego(k: entero) -> entero:
+    devolver compartida_remoto[k]
+
+# Por qué no se ha podido (tras compartida_crear o compartida_dar).
+func compartida_por_que() -> texto:
+    devolver compartida_motivo
+
+# Al acabar: cierra los manejadores que se dieron al juego (DUPLICATE_CLOSE_SOURCE los cierra allí; si no, las texturas
+# seguirían ocupando memoria de la gráfica hasta que se cerrara el juego) y suelta lo de Direct3D. Antes de cerrar
+# cada uno se comprueba que sigue siendo el de su textura: si el juego ya lo hubiera cerrado, ese número podría ser
+# ahora otra cosa suya.
+func compartida_cerrar():
+    s = bufer(8)
+    para k en rango(largo(compartida_remoto)):
+        si DuplicateHandle(compartida_proceso, compartida_remoto[k], GetCurrentProcess(), direccion(s, 0), 0, falso, 2):
+            si CompareObjectHandles(leer_i64(s, 0), compartida_local[k]):
+                DuplicateHandle(compartida_proceso, compartida_remoto[k], 0, 0, 0, falso, 1)
+            CloseHandle(leer_i64(s, 0))
+    para h en compartida_local:
+        CloseHandle(h)
+    compartida_remoto = []
+    compartida_local = []
+    k = largo(compartida_objetos) - 1
+    mientras k >= 0:
+        com_fuera(compartida_objetos[k])
+        k -= 1
+    compartida_objetos = []
+
+# Crea `cuantas` texturas BGRA de 8 bits compartidas en la gráfica de ese vendedor y modelo (los de Vulkan: tiene que
+# ser la misma) y deja sus manejadores en compartida_local. Devuelve cuántas ha creado: todas o ninguna.
+func compartida_crear(vendedor: entero, modelo: entero, ancho: entero, alto: entero, cuantas: entero) -> entero:
+    s = bufer(8)
+    # IID_IDXGIFactory1 {770aae78-f26f-4dba-a829-253c83d1b387}
+    iid_f = com_iid(1997188728, 62063, 19898, [168, 41, 37, 60, 131, 209, 179, 135])
+    si CreateDXGIFactory1(direccion(iid_f, 0), direccion(s, 0)) < 0:
+        compartida_motivo = "no hay DXGI"
+        devolver 0
+    fabrica = leer_i64(s, 0)
+    # El adaptador de la misma gráfica que usa Vulkan.
+    adaptador = 0
+    descripcion = bufer(304)
+    i = 0
+    mientras adaptador == 0 y i < 16:
+        si dxgi_adaptador(com_metodo(fabrica, DXGI_ADAPTADOR), fabrica, i, direccion(s, 0)) < 0:
+            i = 16
+        sino:
+            candidato = leer_i64(s, 0)
+            # DXGI_ADAPTER_DESC: el nombre (256 bytes) y detrás VendorId y DeviceId.
+            si dxgi_descripcion(com_metodo(candidato, DXGI_DESCRIPCION), candidato, direccion(descripcion, 0)) >= 0 y leer_i32(descripcion, 256) == vendedor y leer_i32(descripcion, 260) == modelo:
+                adaptador = candidato
+            sino:
+                com_fuera(candidato)
+            i += 1
+    com_fuera(fabrica)
+    si adaptador == 0:
+        compartida_motivo = "Direct3D no ve la gráfica del trazado"
+        devolver 0
+    # Con adaptador, el tipo es D3D_DRIVER_TYPE_UNKNOWN (0); la versión del SDK es 7.
+    hecho = D3D11CreateDevice(adaptador, 0, 0, 0, 0, 0, 7, direccion(s, 0), 0, 0)
+    com_fuera(adaptador)
+    si hecho < 0:
+        compartida_motivo = "no se puede crear el dispositivo de Direct3D 11"
+        devolver 0
+    dispositivo = leer_i64(s, 0)
+    agregar(compartida_objetos, dispositivo)
+    # D3D11_TEXTURE2D_DESC: BGRA de 8 bits (87), una muestra, para dibujar en ella y leerla desde un shader (0x28),
+    # compartida con un manejador de NT (D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE = 0x802).
+    d = bufer(44)
+    poner_i32(d, 0, ancho)
+    poner_i32(d, 4, alto)
+    poner_i32(d, 8, 1)
+    poner_i32(d, 12, 1)
+    poner_i32(d, 16, 87)
+    poner_i32(d, 20, 1)
+    poner_i32(d, 32, 40)
+    poner_i32(d, 40, 2050)
+    # IID_IDXGIResource1 {30961379-4609-4a41-998e-54fe567ee0c1}
+    iid_r = com_iid(815141753, 17929, 19009, [153, 142, 84, 254, 86, 126, 224, 193])
+    para k en rango(cuantas):
+        si d3d_textura(com_metodo(dispositivo, D3D_TEXTURA), dispositivo, direccion(d, 0), 0, direccion(s, 0)) < 0:
+            compartida_motivo = "no se puede crear la textura compartida"
+            compartida_cerrar()
+            devolver 0
+        textura = leer_i64(s, 0)
+        agregar(compartida_objetos, textura)
+        si com_interfaz(com_metodo(textura, COM_INTERFAZ), textura, direccion(iid_r, 0), direccion(s, 0)) < 0:
+            compartida_motivo = "la textura no se puede compartir"
+            compartida_cerrar()
+            devolver 0
+        recurso = leer_i64(s, 0)
+        # DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE
+        hecho = dxgi_compartir(com_metodo(recurso, DXGI_COMPARTIR), recurso, 0, 2147483649, 0, direccion(s, 0))
+        com_fuera(recurso)
+        si hecho < 0:
+            compartida_motivo = "la textura no se puede compartir"
+            compartida_cerrar()
+            devolver 0
+        agregar(compartida_local, leer_i64(s, 0))
+    devolver cuantas
+
+# Da los manejadores al proceso del juego (el que lanzó el trazador): quedan en compartida_remoto, con el valor que
+# tienen allí. Devuelve si se ha podido.
+func compartida_dar(pid: entero) -> booleano:
+    # PROCESS_DUP_HANDLE
+    compartida_proceso = OpenProcess(64, falso, pid)
+    si compartida_proceso == 0:
+        compartida_motivo = "no se puede abrir el proceso del juego"
+        devolver falso
+    s = bufer(8)
+    para h en compartida_local:
+        # DUPLICATE_SAME_ACCESS
+        si no DuplicateHandle(GetCurrentProcess(), h, compartida_proceso, direccion(s, 0), 0, falso, 2):
+            compartida_motivo = "no se pueden dar las texturas al juego"
+            devolver falso
+        agregar(compartida_remoto, leer_i64(s, 0))
+    devolver verdadero

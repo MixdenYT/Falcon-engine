@@ -1,7 +1,6 @@
 // Cada personaje clona su propio esqueleto; solo comparte geometría y texturas.
 import * as THREE from 'three';
 import { clone as clonarRig } from 'three/addons/utils/SkeletonUtils.js';
-import { prepararLimites, actualizarLimites } from './limites-rig.js';
 
 export { clonarRig };
 
@@ -47,16 +46,8 @@ export class Animador3D {
   constructor(raiz, clips, config = {}) {
     this.raiz = raiz; this.config = config; this.mixer = new THREE.AnimationMixer(raiz);
     this.acciones = new Map(Object.entries(clips).map(([k, c]) => [k, this.mixer.clipAction(sinDesplazamiento(c))]));
-    this.limites = [];
-    if (!config.primeraPersona) raiz.traverse(o => {
-      if (!o.isSkinnedMesh) return;
-      const datos = prepararLimites(o);
-      if (datos) this.limites.push(datos);
-    });
     this.bones = [];
     this.modificados = new Map();
-    this.poses = new WeakMap();
-    this.pesos = new Map();
     raiz.traverse(o => { if (o.isBone) this.bones.push(o); });
     // Los clips son de cuerpo completo. En la vista de brazos el torso se
     // mantiene en la postura de apuntar para que una torsión de cadera de la
@@ -78,32 +69,17 @@ export class Animador3D {
     };
     for (const lado of ['l', 'r']) this.huesos[lado] = { brazo: nombre(lado, 'brazo'), antebrazo: nombre(lado, 'antebrazo'), mano: nombre(lado, 'mano') };
   }
-  actualizarLimites(rau) {
-    if (!this.limites.length) return;
-    this.raiz.updateWorldMatrix(true, false);
-    this.raiz.updateMatrixWorld(true);
-    for (const datos of this.limites) actualizarLimites(datos, rau);
-  }
   reproducir(nombre, reiniciar = false) {
     const accion = this.acciones.get(nombre) || this.acciones.get('aim') || this.acciones.values().next().value;
     if (!accion || accion === this.actual && !reiniciar) return;
     const unaVez = ['fire', 'reload', 'hit', 'death'].includes(nombre);
     accion.reset().setLoop(unaVez ? THREE.LoopOnce : THREE.LoopRepeat, unaVez ? 1 : Infinity);
     accion.clampWhenFinished = unaVez;
-    if (this.actual && this.actual !== accion) {
-      // Una interrupción parte de la mezcla visible, incluso si hay tres clips activos.
-      this.pesos.clear();
-      for (const a of this.acciones.values()) if (a.isScheduled()) this.pesos.set(a, a.getEffectiveWeight());
-      this.transcurrido = 0;
-      this.duracion = nombre === 'death' ? 0.08 : 0.12;
-      if (['walk', 'run'].includes(nombre) && ['walk', 'run'].includes(this.nombre) && this.actual.getClip().duration > 0) {
-        accion.time = this.actual.time / this.actual.getClip().duration * accion.getClip().duration;
-      }
-    }
-    accion.setEffectiveWeight(this.pesos.size ? this.pesos.get(accion) || 0 : 1).play();
+    accion.enabled = true; accion.setEffectiveWeight(1).play();
+    if (this.actual && this.actual !== accion) this.actual.crossFadeTo(accion, nombre === 'death' ? 0.08 : 0.12, false);
     this.actual = accion; this.nombre = nombre;
   }
-  actualizar(n, tiempo, dt, rau) {
+  actualizar(n, tiempo, dt) {
     for (const [b, p] of this.modificados) { b.position.copy(p.posicion); b.quaternion.copy(p.rotacion); }
     this.modificados.clear();
     const e = n._tactico;
@@ -112,35 +88,11 @@ export class Animador3D {
     this.reproducir(nombre, !!e && e.evento !== this.ultimoEvento && ['fire', 'reload', 'hit', 'death'].includes(nombre));
     this.ultimoEvento = e?.evento;
     if (this.actual) this.actual.setEffectiveTimeScale(['walk', 'run'].includes(nombre) ? Math.max(0.3, Math.min(1.6, Math.hypot(n.vx || 0, n.vz || 0) / (nombre === 'run' ? 3.6 : 1.6))) : ['fire', 'reload', 'hit'].includes(nombre) && e?.duracion ? this.actual.getClip().duration / e.duracion : 1);
-    const paso = Math.min(0.05, Math.max(0, dt));
-    if (this.pesos.size) {
-      this.transcurrido += paso;
-      const t = Math.min(1, this.transcurrido / this.duracion);
-      const mezcla = rau ? rau.mezcla(this.transcurrido, this.duracion) : t * t * (3 - 2 * t);
-      for (const [a, peso] of this.pesos) {
-        if (a === this.actual) continue;
-        a.setEffectiveWeight(peso * (1 - mezcla));
-        if (mezcla === 1) a.stop();
-      }
-      this.actual.setEffectiveWeight(mezcla + (this.pesos.get(this.actual) || 0) * (1 - mezcla));
-      if (mezcla === 1) this.pesos.clear();
-    }
-    this.mixer.update(paso);
+    this.mixer.update(Math.min(0.05, Math.max(0, dt)));
     for (const p of this.torsoFP) { this.recordar(p.hueso); p.hueso.position.copy(p.posicion); p.hueso.quaternion.copy(p.rotacion); }
     this.agachar(n);
   }
-  recordar(...huesos) {
-    for (const b of huesos) if (b && !this.modificados.has(b)) {
-      let pose = this.poses.get(b);
-      if (!pose) {
-        pose = { posicion: new THREE.Vector3(), rotacion: new THREE.Quaternion() };
-        this.poses.set(b, pose);
-      }
-      pose.posicion.copy(b.position);
-      pose.rotacion.copy(b.quaternion);
-      this.modificados.set(b, pose);
-    }
-  }
+  recordar(...huesos) { for (const b of huesos) if (b && !this.modificados.has(b)) this.modificados.set(b, { posicion: b.position.clone(), rotacion: b.quaternion.clone() }); }
   agachar(n) {
     if (this.config.primeraPersona || n._muerto) return;
     const altura = n.props?.altura || 1.8, bajada = altura - (n._alturaColision || altura);

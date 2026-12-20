@@ -38,7 +38,9 @@
 /* Pestañas de documentos */
 .docs { display: flex; align-items: center; gap: 4px; height: 40px; flex: none; overflow-x: auto; overflow-y: hidden; padding-top: 2px; }
 .docs::-webkit-scrollbar { height: 0; }
-.doc { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; border-radius: 10px; border: 1px solid transparent; color: var(--texto-2); font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap; flex: none; }
+.doc { max-width: min(290px, 42vw); height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; border-radius: 10px; border: 1px solid transparent; color: var(--texto-2); font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap; flex: none; }
+.doc > span:first-of-type, .carpeta-arbol > span:not(.num,.flecha) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.doc > :is(.tipo-doc,.cerrar-doc,.sucio), .carpeta-arbol > :is(.num,.flecha) { flex-shrink: 0; }
 .doc:hover { color: var(--texto); }
 .doc.activo { background: var(--panel); border-color: rgba(61, 220, 132, .38); color: var(--texto); font-weight: 700; }
 .doc .tipo-doc { font-size: 12px; color: var(--texto-3); font-weight: 600; }
@@ -75,17 +77,30 @@
 
 /* ---------- Archivos ---------- */
 .lista-archivos { padding: 0 6px 8px; }
-.fila-archivo { height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 7px; cursor: pointer; font-size: 14px; white-space: nowrap; }
+.fila-archivo { min-width: 0; height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 7px; cursor: pointer; font-size: 14px; white-space: nowrap; }
 .fila-archivo:hover { background: var(--panel-elevado); }
 .fila-archivo.sel { background: #12251B; }
 .fila-archivo .ico { color: var(--texto-2); }
 .fila-archivo span { overflow: hidden; text-overflow: ellipsis; }
-.cuadricula-archivos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 0 8px 10px; }
-.icono-archivo { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 2px; border-radius: 10px; cursor: pointer; font-size: 12px; border: 1px solid transparent; text-align: center; }
+.cuadricula-archivos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(68px, 100%), 1fr)); gap: 4px 3px; padding: 0 6px 10px; }
+.icono-archivo { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; border-radius: 10px; cursor: pointer; font-size: 12px; border: 1px solid transparent; text-align: center; }
 .icono-archivo:hover { background: var(--panel-elevado); }
 .icono-archivo.sel { background: var(--panel-elevado); border-color: var(--borde); }
 .icono-archivo .caja { width: 44px; height: 44px; border-radius: 10px; background: var(--panel-elevado); display: grid; place-items: center; }
-.icono-archivo span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icono-archivo > span { width: 100%; line-height: 16px; max-height: 32px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.fila-archivo .nombre-archivo { flex: 1; min-width: 0; }
+.fila-archivo .donde { max-width: 32%; }
+.fila-archivo .cuenta, .fila-archivo span:has(> svg) { flex-shrink: 0; }
+.panel-archivos .cab-panel .sub-ruta { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.panel-archivos .cab-panel .cambiar-vista { flex: none; width: 28px; padding: 0; justify-content: center; color: var(--texto-2); }
+.panel-archivos .cab-panel > :is(h3, .btn-importar) { flex-shrink: 0; }
+.panel-archivos .desplazable { container-type: inline-size; }
+.cuadricula-archivos [data-rel]:focus-visible { outline-offset: -2px; }
+.globo-ayuda { max-width: min(390px, 88vw); white-space: normal; overflow-wrap: anywhere; }
+.datos-rec h4, .recurso-malla b { overflow-wrap: anywhere; }
+.lista-recursos .fila-rec > span, .migas-recursos .ruta .parte { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.migas-recursos .ruta { min-width: 0; overflow: hidden; }
+.migas-recursos .buscador { flex-shrink: 0; }
 
 /* ---------- Visor ---------- */
 .visor { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
@@ -380,7 +395,7 @@
 .tarjeta-recurso .info-rec { padding: 8px 10px 10px; }
 .tarjeta-recurso .info-rec b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tarjeta-recurso .info-rec span { font-size: 12px; color: var(--texto-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
-.lista-recursos .fila-rec { display: grid; grid-template-columns: 28px 1fr 140px 90px; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+.lista-recursos .fila-rec { display: grid; grid-template-columns: 34px minmax(0,1fr) min(140px,22%) 80px; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; cursor: pointer; font-size: 13px; }
 .lista-recursos .fila-rec:hover { background: var(--panel-elevado); }
 .lista-recursos .fila-rec.sel { background: #12251B; }
 .zona-soltar { margin: 6px 12px 12px; border: 1.5px dashed var(--verde-borde); border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 16px; min-height: 120px; flex: 1; }
@@ -516,15 +531,7 @@
 
 
 /* ---------- Diagnóstico de rendimiento 3D ---------- */
-.inferior:not(.plegado):has(.rendimiento) { height: clamp(168px, 34vh, 296px); }
-.rendimiento { padding: 8px 12px 10px; overflow: auto; container-type: inline-size; }
-.rend-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 8px; font-size: 12px; }
-.rend-control select.campo { width: auto; height: 30px; font-size: 12px; margin-left: 4px; }
-.rend-control output { font-variant-numeric: tabular-nums; color: var(--texto-2); }
-.rend-control output[data-estado="lento"] { color: var(--error); }
-.rend-control output[data-estado="bien"] { color: var(--verde); }
-.rend-control button { margin-left: auto; min-width: 142px; }
-.rend-control :focus-visible { outline: 2px solid var(--verde); outline-offset: 2px; }
+.rendimiento { padding: 8px 12px 10px; overflow: auto; }
 .rend-cab { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 22px; margin-bottom: 7px; }
 .rend-titulo { font-size: 12px; font-weight: 800; color: var(--texto-2); letter-spacing: .02em; }
 .rend-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 12px; color: var(--texto-2); }
@@ -534,21 +541,14 @@
 .rend-metrica { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px; border: 1px solid var(--borde-suave); border-radius: 8px; background: var(--fondo); }
 .rend-metrica span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-2); font-size: 12px; }
 .rend-metrica b { flex: none; font: 700 13px var(--mono); color: var(--texto); font-variant-numeric: tabular-nums; }
-
+.rend-metrica:first-child b { color: var(--verde); }
 .rend-ancha { grid-column: 1 / -1; }
 .rend-ancha b { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; font-size: 12px; }
 .rend-ancha b i { font-style: normal; color: var(--texto-2); }
 .rend-pie { margin-top: 6px; color: var(--texto-3); font-size: 10px; line-height: 1.3; }
-@container (max-width: 980px) {
+@media (max-width: 900px) {
   .rend-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rend-cab { align-items: flex-start; flex-direction: column; gap: 4px; }
-}
-
-@container (max-width: 510px) {
-  .rend-grid { grid-template-columns: minmax(0, 1fr); }
-  .rend-control output { order: 1; width: 100%; }
-  .rend-ancha { align-items: flex-start; flex-direction: column; }
-  .rend-ancha b { justify-content: flex-start; }
 }
 
 /* ---------- Arrastrar archivos desde el escritorio ---------- */
@@ -625,76 +625,3 @@ canvas.soltar-encima { box-shadow: none !important; outline: 2px solid var(--ver
 .fila-nivel { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 700; }
 .fila-nivel.apagada { color: var(--texto-3); }
 .fila-nivel small { font-weight: 500; }
-
-/* El zoom de Electron reduce el ancho disponible en píxeles CSS. */
-.laterales { display: none; }
-.barra-visor, .migas-recursos, .cab-material, .inferior .pestanas {
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-:is(.barra-visor, .migas-recursos, .cab-material, .inferior .pestanas) > * { flex-shrink: 0; }
-.rejilla [role=button]:focus-visible, .docs .doc:focus-visible, .modos button:focus-visible { outline: 2px solid var(--verde); outline-offset: -2px; }
-@media (max-width: 1179px) {
-  .barra-titulo { height: 84px; padding-bottom: 40px; }
-  .barra-titulo .centro { top: 43px; max-width: 100%; overflow-x: auto; }
-  .barra-titulo .modos { width: max-content; }
-  .barra-titulo .menus { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
-  .barra-titulo .menus button { padding: 0 6px; }
-  .barra-titulo .zona-probar, .barra-titulo .controles-ventana { flex: none; }
-  .barra-titulo .nombre-proyecto { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-}
-@media (max-width: 1050px) {
-  .barra-titulo .centro { left: 6px; right: 176px; transform: none; }
-  .barra-titulo .modos button { padding-inline: 8px; }
-  .laterales { display: flex; position: absolute; right: 6px; top: 46px; gap: 4px; }
-  .laterales button { padding-inline: 7px; }
-  .laterales button[aria-expanded=true] { color: var(--verde); background: var(--panel-elevado); }
-  .cuerpo, .disp-material { position: relative; }
-  #app :is(.col-izq,.col-der) {
-    display: none;
-    position: absolute;
-    top: 0;
-    bottom: 6px;
-    z-index: 20;
-    background: var(--fondo);
-    box-shadow: 0 8px 26px #0009;
-    overflow-y: auto;
-  }
-  #app[data-lado=izq] .col-izq { display: flex; left: 6px; }
-  #app[data-lado=der] .col-der { display: flex; right: 6px; }
-}
-@media (max-height: 580px) {
-  .inferior:not(.plegado) { height: 26vh; min-height: 106px; }
-}
-.dialogo > .sub { white-space: pre-line; overflow-wrap: anywhere; max-height: 45vh; overflow-y: auto; }
-.comparar-mat, .corte-mat:not([hidden]) { display:flex; align-items:center; gap:8px; padding:4px 10px; }
-.comparar-mat select, .corte-mat input { flex:1; min-width:0; }
-.separador-mat { position:absolute; inset-block:0; width:2px; background:var(--verde); pointer-events:none; }
-.disp-material .col-izq { overflow-y:auto; }
-@media (max-height: 740px) { .vista-material { height: min(30vh, 185px); } }
-
-/* Escritorio HD. El espacio adicional al maximizar queda para el documento. */
-@media (min-width: 1180px) and (max-width: 1400px) {
-  .barra-titulo { padding-left: 8px; }
-  .barra-titulo > .logo { margin-right: 8px; }
-  .barra-titulo .menus button { padding-inline: 6px; font-size: 13px; }
-  .barra-titulo .modos button { padding-inline: 8px; font-size: 13px; gap: 6px; }
-  .barra-titulo .controles-ventana button { width: 36px; }
-  .barra-titulo .probar { margin-right: 6px; }
-}
-@media (min-width: 1051px) and (max-width: 1400px) {
-  .col-izq { width: 218px; }
-  .col-der { width: 264px; }
-  .disp-material .col-izq { width: 252px; }
-  .pestanas > button, .inferior .cab-panel .pestanas button { font-size: 13px; padding-inline: 7px; }
-  .barra-visor { gap: 5px; padding-inline: 6px; }
-  .barra-visor .btn.peq { padding-inline: 8px; }
-}
-@media (min-height: 581px) and (max-height: 800px) {
-  .docs { height: 36px; }
-  .fila-nodo { height: 25px; font-size: 13px; }
-  .inferior:not(.plegado) { height: clamp(112px, 17vh, 136px); }
-  .inferior .cab-panel { height: 38px; }
-  .inferior.plegado { height: 40px; }
-  .barra-visor { padding-block: 4px; }
-}

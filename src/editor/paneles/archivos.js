@@ -1,3 +1,4 @@
+import { vigilarNombres } from './nombres-archivo.js';
 // Panel «Archivos» (proyecto://): lista en árbol o cuadrícula de iconos.
 import { est, bus } from '../estado.js';
 import { abrirArchivo, renombrarArchivo, borrarArchivo, nuevaCarpeta, nuevaEscena, nuevoScript, nuevoBlueprint, nuevoMaterial, dialogoImportar } from '../acciones.js';
@@ -20,15 +21,33 @@ const INTERNAS = ['generado'];
 const esInterna = (rel) => INTERNAS.some(c => rel === c || rel.startsWith(c + '/'));
 
 export function crearArchivos(contenedor, op = {}) {
-  const modo = op.modo || 'lista';
+  const inicial = op.modo || 'lista';
+  let modo = est._modoArchivos?.[inicial] || inicial;
   const raiz = el(`<section class="panel panel-archivos" style="flex:1" aria-label="Archivos del proyecto">
-    <div class="cab-panel"><h3 id="tit-archivos">Archivos</h3>${modo === 'cuadricula' ? '<span class="mono"><span class="sub-ruta"></span></span>' : ''}
+    <div class="cab-panel"><h3 id="tit-archivos">Archivos</h3><span class="mono sub-ruta"></span>
+      <button class="btn texto peq cambiar-vista"></button>
       <button class="btn texto peq btn-importar" data-ayuda="Copia imágenes, sonidos o modelos a tu proyecto. También puedes arrastrarlos desde tu escritorio.">${icono('subir', '', 15)}Importar</button></div>
     <div class="filtro"><div class="buscador">${icono('buscar', '', 15)}<input class="campo" placeholder="Buscar archivos" aria-label="Buscar archivos"></div></div>
     <div class="desplazable"><div class="${modo === 'cuadricula' ? 'cuadricula-archivos' : 'lista-archivos'}" role="tree" aria-labelledby="tit-archivos"></div>
       ${pistaSoltar()}</div></section>`);
   contenedor.append(raiz);
   const cont = raiz.querySelector(modo === 'cuadricula' ? '.cuadricula-archivos' : '.lista-archivos');
+  const nombres = vigilarNombres(cont);
+  const vista = raiz.querySelector('.cambiar-vista');
+  const ruta = raiz.querySelector('.sub-ruta');
+  vista.onclick = () => {
+    modo = modo === 'lista' ? 'cuadricula' : 'lista';
+    (est._modoArchivos ||= {})[inicial] = modo;
+    if (modo === 'lista' && carpetaActual) {
+      let sub = '';
+      for (const parte of carpetaActual.split('/')) {
+        sub = sub ? sub+'/'+parte : parte;
+        abiertas.add(sub);
+      }
+    }
+    pintar();
+    cont.querySelector('.sel')?.scrollIntoView({block:'nearest'});
+  };
   const abiertas = op.abiertas || (est._carpetasAbiertas ||= new Set(['escenas', 'blueprints', 'scripts']));
   let carpetaActual = '';
   let seleccionado = null;
@@ -50,15 +69,21 @@ export function crearArchivos(contenedor, op = {}) {
     for (const a of r) {
       const { ic, color } = iconoArchivo(a.rel);
       const carpeta = a.rel.includes('/') ? a.rel.slice(0, a.rel.lastIndexOf('/')) : '';
-      cont.append(el(`<div class="fila-archivo ${seleccionado === a.rel ? 'sel' : ''}" role="treeitem" tabindex="-1" data-rel="${esc(a.rel)}" draggable="true" title="${esc(a.rel)}"><span style="color:${color}">${icono(ic, '', 15)}</span><span>${esc(a.nombre)}</span><span class="donde">${esc(carpeta)}</span></div>`));
+      cont.append(el(`<div class="fila-archivo ${seleccionado === a.rel ? 'sel' : ''}" role="treeitem" tabindex="-1" data-rel="${esc(a.rel)}" draggable="true" data-ayuda="${esc(a.rel)}" aria-label="${esc(a.nombre)}"><span style="color:${color}">${icono(ic, '', 15)}</span><span class="nombre-archivo" data-nombre="${esc(a.nombre)}">${esc(a.nombre)}</span><span class="donde">${esc(carpeta)}</span></div>`));
     }
   }
 
   function pintar() {
     cont.innerHTML = '';
-    if (modo !== 'cuadricula' && busqueda) { pintarBusqueda(); enfocable(); return; }
+    const malla = modo === 'cuadricula';
+    cont.className = malla && !busqueda ? 'cuadricula-archivos' : 'lista-archivos';
+    vista.innerHTML = icono(malla ? 'lista' : 'cuadricula', '', 16);
+    vista.dataset.ayuda = malla ? 'Ver como lista' : 'Ver como cuadrícula';
+    vista.setAttribute('aria-label',vista.dataset.ayuda);
+    ruta.textContent = malla && !busqueda && carpetaActual ? carpetaActual + '/' : '';
+    ruta.dataset.ayuda = ruta.textContent;
+    if (busqueda) { pintarBusqueda(); enfocable(); return; }
     if (modo === 'cuadricula') {
-      raiz.querySelector('.sub-ruta').textContent = carpetaActual ? carpetaActual + '/' : '';
       if (carpetaActual) {
         const arriba = el(`<div class="icono-archivo"><div class="caja">${icono('flechaArriba', '', 22)}</div><span>..</span></div>`);
         arriba.ondblclick = arriba.onclick = () => { carpetaActual = carpetaActual.includes('/') ? carpetaActual.slice(0, carpetaActual.lastIndexOf('/')) : ''; pintar(); };
@@ -66,7 +91,7 @@ export function crearArchivos(contenedor, op = {}) {
       }
       for (const a of hijos(carpetaActual)) {
         const { ic, color } = iconoArchivo(a.rel, a.carpeta);
-        const it = el(`<div class="icono-archivo ${seleccionado === a.rel ? 'sel' : ''}" role="treeitem" tabindex="-1" data-rel="${esc(a.rel)}" data-soltar="carpeta:${esc(a.carpeta ? a.rel : carpetaActual)}" draggable="${!a.carpeta}" title="${esc(a.rel)}"><div class="caja" style="color:${color}">${icono(ic, '', 22)}</div><span>${esc(a.carpeta ? a.nombre : a.nombre.replace(/\.(fscn)$/, ''))}</span></div>`);
+        const it = el(`<div class="icono-archivo ${seleccionado === a.rel ? 'sel' : ''}" role="treeitem" tabindex="-1" data-rel="${esc(a.rel)}" data-soltar="carpeta:${esc(a.carpeta ? a.rel : carpetaActual)}" draggable="${!a.carpeta}" data-ayuda="${esc(a.rel)}" aria-label="${esc(a.nombre)}"><div class="caja" style="color:${color}">${icono(ic, '', 22)}</div><span class="nombre-archivo" data-nombre="${esc(a.nombre)}">${esc(a.nombre)}</span></div>`);
         it.dataset.carpeta = a.carpeta ? '1' : '';
         cont.append(it);
       }
@@ -79,12 +104,12 @@ export function crearArchivos(contenedor, op = {}) {
           const abierta = abiertas.has(a.rel);
           const n = est.archivos.filter(x => !x.carpeta && x.rel.startsWith(a.rel + '/')).length;
           // Cada carpeta es también un sitio donde soltar archivos del escritorio.
-          const f = el(`<div class="fila-archivo" role="treeitem" aria-expanded="${abierta}" tabindex="-1" data-rel="${esc(a.rel)}" data-carpeta="1" data-soltar="carpeta:${esc(a.rel)}" style="padding-left:${8 + nivel * 16}px">${icono(abierta ? 'carpetaAbierta' : 'carpeta', '', 16)}<span>${esc(a.nombre)}</span>${n ? `<span class="cuenta">${n}</span>` : ''}</div>`);
+          const f = el(`<div class="fila-archivo" role="treeitem" aria-expanded="${abierta}" tabindex="-1" data-rel="${esc(a.rel)}" data-carpeta="1" data-ayuda="${esc(a.rel)}" aria-label="${esc(a.nombre)}" data-soltar="carpeta:${esc(a.rel)}" style="padding-left:min(${8 + nivel * 16}px,35%)">${icono(abierta ? 'carpetaAbierta' : 'carpeta', '', 16)}<span class="nombre-archivo" data-nombre="${esc(a.nombre)}">${esc(a.nombre)}</span>${n ? `<span class="cuenta">${n}</span>` : ''}</div>`);
           cont.append(f);
           if (abierta) visitar(a.rel, nivel + 1);
         } else {
           const { ic, color } = iconoArchivo(a.rel);
-          const f = el(`<div class="fila-archivo ${seleccionado === a.rel ? 'sel' : ''}" role="treeitem" tabindex="-1" data-rel="${esc(a.rel)}" draggable="true" data-soltar="carpeta:${esc(dir)}" style="padding-left:${8 + nivel * 16}px" title="${esc(a.rel)}"><span style="color:${color}">${icono(ic, '', 15)}</span><span>${esc(a.nombre)}</span></div>`);
+          const f = el(`<div class="fila-archivo ${seleccionado === a.rel ? 'sel' : ''}" role="treeitem" tabindex="-1" data-rel="${esc(a.rel)}" draggable="true" data-soltar="carpeta:${esc(dir)}" style="padding-left:min(${8 + nivel * 16}px,35%)" data-ayuda="${esc(a.rel)}" aria-label="${esc(a.nombre)}"><span style="color:${color}">${icono(ic, '', 15)}</span><span class="nombre-archivo" data-nombre="${esc(a.nombre)}">${esc(a.nombre)}</span></div>`);
           cont.append(f);
         }
       }
@@ -96,6 +121,7 @@ export function crearArchivos(contenedor, op = {}) {
 
   // Teclado: una sola fila del árbol se alcanza con Tab (la seleccionada o la primera); las flechas mueven por él.
   function enfocable() {
+    nombres.ajustar();
     const filas = [...cont.querySelectorAll('[data-rel]')];
     const actual = filas.find(f => f.classList.contains('sel')) || filas[0];
     if (actual) actual.tabIndex = 0;
@@ -181,5 +207,5 @@ export function crearArchivos(contenedor, op = {}) {
 
   pintar();
   const quitar = [bus.on('archivos', pintar)];
-  return { el: raiz, pintar, destruir: () => quitar.forEach(f => f()) };
+  return { el: raiz, pintar, destruir() { nombres.cerrar(); quitar.forEach(f => f()); } };
 }

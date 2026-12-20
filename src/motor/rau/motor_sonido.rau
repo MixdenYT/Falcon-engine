@@ -1,0 +1,451 @@
+# El sonido de un motor de combustión, simulado: no es una grabación ni un tono que sube con las revoluciones. Cada
+# cilindro tiene su gas (cuánto, a qué temperatura), su pistón, sus válvulas y su combustión; al abrirse la válvula de
+# escape el gas sale de golpe a su tubo, y lo que se oye es la presión de esos tubos, cada uno con el retardo de su
+# largo, sumada en el escape. Por eso un V8 de cigüeñal en cruz borbotea, un cuatro en línea zumba y un V12 aúlla: sale
+# del orden de encendido, del largo de los tubos y de lo que respira el motor, no de un filtro.
+#
+# El método es el de Engine Simulator, de Ange Yaghi (github.com/ange-yaghi/engine-sim, licencia MIT; ver
+# THIRD_PARTY_NOTICES.md): sistemas de gas ideal unidos por pasos con caudal de tobera (estrangulado o no), el pulso de
+# cada cilindro tomado de la presión de su tubo de escape y retrasado por su largo, y la cadena de audio (quitar la
+# continua, mezclar la derivada con la señal y, al acelerar, un soplo de aire, nivelar). Escrito desde cero en Rau y simplificado:
+#  - el cigüeñal no se simula: gira a las revoluciones que da el coche (vehiculo3d.rau);
+#  - la combustión libera su calor a lo largo de un ángulo de giro (no hay frente de llama);
+#  - el gas no lleva inercia (no hay resonancia de admisión ni de escape; el timbre del tubo lo pone, fuera de aquí,
+#    una respuesta al impulso: src/motor/sonido-motor.js).
+#
+#     s = SonidoMotor()
+#     s.empezar(12000.0)                       # pasos de simulación por segundo
+#     s.motor(8, 0.1016, 0.0889, 0.145, 10.5, 7000.0)  # cilindros, diámetro, carrera, biela (m), compresión y corte
+#     s.levas(112.0, 280.0, 114.0, 276.0, 30.0)
+#     s.respira(0.0045, 0.0035, 0.0006, 0.0025, 0.004)
+#     s.cilindro(0, 0.0, 0, 0.9, 1.0)          # cuándo enciende (grados del ciclo), a qué escape da, largo y volumen
+#     ...
+#     s.mandos(3000.0, 0.6, falso)             # revoluciones, acelerador y si el limitador corta la chispa
+#     n = s.generar(256)                       # 256 muestras; s.muestra(i) las lee
+# (El tipo `Nucleo`, del que cuelga la clase, lo declara nucleo.rau: todos los .rau de esta carpeta se compilan juntos.)
+
+const MS_R = 8.314462          # J/(mol·K)
+const MS_ATM = 101325.0        # Pa
+const MS_AMBIENTE = 298.0      # K
+const MS_MASA_MOLAR = 0.029    # kg/mol (aire y gases de escape, a efectos del caudal)
+const MS_CV = 20.78616         # 5/2 · R: gas de dos átomos
+const MS_CP = 29.10062         # 7/2 · R
+const MS_RETARDO = 1024        # muestras que caben en la línea de retardo de cada cilindro
+
+clase SonidoMotor extiende Nucleo:
+    pasos_s = 12000.0
+    cilindros = 0
+    rpm_corte = 7000.0
+    area_piston = 0.0
+    manivela = 0.0
+    biela = 0.0
+    v_camara = 0.0
+    # Las levas, en radianes de cigüeñal desde el punto muerto superior de encendido (el ciclo son 4π).
+    esc_centro = 0.0
+    esc_medio = 1.0
+    adm_centro = 0.0
+    adm_medio = 1.0
+    avance = 0.5
+    arde_en = 1.0
+    # Por dónde respira: lo que dejan pasar, como mucho, las válvulas de un cilindro, su tubo de escape, la salida de
+    # cada escape y la mariposa (áreas eficaces, m²), y los volúmenes del pleno de admisión y de cada colector (m³).
+    a_escape = 0.0
+    a_admision = 0.0
+    a_primario = 0.0
+    a_salida = 0.0
+    a_mariposa = 0.0
+    a_ralenti = 0.0
+    v_pleno = 0.002
+    v_colector = 0.002
+    # Por cilindro: cuándo enciende en el ciclo, a qué escape da, el volumen de su tubo, cuánto suena y su gas (el
+    # del cilindro y el de su tubo: moles y kelvin), el volumen del paso anterior y lo que le queda por arder.
+    fase: lista[decimal] = []
+    sistema: lista[entero] = []
+    v_tubo: lista[decimal] = []
+    volumen: lista[decimal] = []
+    retraso: lista[entero] = []
+    gas_n: lista[decimal] = []
+    gas_t: lista[decimal] = []
+    v_antes: lista[decimal] = []
+    calor: lista[decimal] = []
+    quemado: lista[decimal] = []
+    tubo_n: lista[decimal] = []
+    tubo_t: lista[decimal] = []
+    # Los colectores (uno por escape, hasta dos) y el pleno de admisión.
+    col_n: lista[decimal] = []
+    col_t: lista[decimal] = []
+    pleno_n = 0.0
+    pleno_t = 298.0
+    # El giro (radianes del ciclo), las revoluciones y los mandos, que se alcanzan poco a poco.
+    giro = 0.0
+    rpm = 0.0
+    rpm_pedidas = 0.0
+    gas = 0.0
+    gas_pedido = 0.0
+    sin_chispa = falso
+    # La tabla del caudal de una tobera según la relación de presiones, las líneas de retardo y la cadena de audio.
+    tabla: lista[decimal] = []
+    linea: lista[decimal] = []
+    cabeza = 0
+    salida: lista[decimal] = []
+    continua = 0.0
+    anterior = 0.0
+    soplo = 0.0
+    pico = 0.001
+    arranque = 0
+    azar = 12345
+    # Para mirar desde fuera (las pruebas): la presión más alta de un cilindro en las últimas muestras, en pascales.
+    presion_maxima = 0.0
+
+    # Un número al azar entre 0 y 1 (siempre la misma serie: el motor suena igual cada vez).
+    func al_azar() -> decimal:
+        azar = (azar * 1103515245 + 12345) % 2147483648
+        devolver decimal(azar) / 2147483648.0
+
+    # Empieza de cero, con `pasos` pasos de simulación (y muestras de salida) por segundo.
+    func empezar(pasos: decimal):
+        pasos_s = maximo(4000.0, pasos)
+        cilindros = 0
+        fase = []
+        sistema = []
+        v_tubo = []
+        volumen = []
+        retraso = []
+        gas_n = []
+        gas_t = []
+        v_antes = []
+        calor = []
+        quemado = []
+        tubo_n = []
+        tubo_t = []
+        col_n = [0.0, 0.0]
+        col_t = [MS_AMBIENTE, MS_AMBIENTE]
+        linea = []
+        salida = []
+        giro = 0.0
+        rpm = 0.0
+        gas = 0.0
+        continua = 0.0
+        anterior = 0.0
+        soplo = 0.0
+        pico = 0.001
+        arranque = entero(pasos_s * 0.3)
+        azar = 12345
+        # El caudal de una tobera, sin dimensiones, según presión de salida / presión de entrada: por debajo de 0,528
+        # el gas sale a la velocidad del sonido y ya no pasa más (estrangulado).
+        tabla = []
+        para i en rango(257):
+            pr = maximo(decimal(i) / 256.0, 0.5283)
+            agregar(tabla, raiz(maximo(0.0, 7.0 * (potencia(pr, 1.428571) - potencia(pr, 1.714286)))))
+
+    # El motor: cuántos cilindros, su diámetro, su carrera y su biela (m), la relación de compresión y las
+    # revoluciones a las que corta.
+    func motor(n: decimal, diametro: decimal, carrera: decimal, largo_biela: decimal, compresion: decimal, corte: decimal):
+        cilindros = entero(n)
+        rpm_corte = maximo(1000.0, corte)
+        area_piston = PI * diametro * diametro / 4.0
+        manivela = carrera / 2.0
+        biela = largo_biela
+        v_camara = area_piston * carrera / maximo(1.5, compresion - 1.0)
+        fase = []
+        sistema = []
+        v_tubo = []
+        volumen = []
+        retraso = []
+        gas_n = []
+        gas_t = []
+        v_antes = []
+        calor = []
+        quemado = []
+        tubo_n = []
+        tubo_t = []
+        linea = []
+        para i en rango(cilindros):
+            agregar(fase, 4.0 * PI * decimal(i) / n)
+            agregar(sistema, 0)
+            agregar(v_tubo, 0.0006)
+            agregar(volumen, 1.0)
+            agregar(retraso, 1)
+            agregar(gas_n, MS_ATM * (v_camara + area_piston * carrera) / (MS_R * MS_AMBIENTE))
+            agregar(gas_t, MS_AMBIENTE)
+            agregar(v_antes, v_camara + area_piston * carrera)
+            agregar(calor, 0.0)
+            agregar(quemado, -1.0)
+            agregar(tubo_n, MS_ATM * 0.0006 / (MS_R * MS_AMBIENTE))
+            agregar(tubo_t, MS_AMBIENTE)
+            para k en rango(MS_RETARDO):
+                agregar(linea, 0.0)
+        pleno_n = MS_ATM * v_pleno / (MS_R * MS_AMBIENTE)
+        pleno_t = MS_AMBIENTE
+        para k en rango(2):
+            col_n[k] = MS_ATM * v_colector / (MS_R * MS_AMBIENTE)
+            col_t[k] = MS_AMBIENTE
+
+    # Las levas, en grados de cigüeñal: el centro del escape antes del punto muerto superior de cruce y lo que dura
+    # abierta; el centro de la admisión después de él y lo que dura; y el avance del encendido.
+    func levas(centro_escape: decimal, dura_escape: decimal, centro_admision: decimal, dura_admision: decimal, avance_grados: decimal):
+        esc_centro = (360.0 - centro_escape) * PI / 180.0
+        esc_medio = dura_escape * PI / 360.0
+        adm_centro = (360.0 + centro_admision) * PI / 180.0
+        adm_medio = dura_admision * PI / 360.0
+        avance = avance_grados * PI / 180.0
+        # La mezcla arde durante unos 60 grados de giro.
+        arde_en = 60.0 * PI / 180.0
+
+    # Por dónde respira (áreas eficaces en m²: las válvulas de escape y de admisión de un cilindro del todo abiertas,
+    # el tubo de cada cilindro hacia su colector, la salida de cada escape y la mariposa abierta) y los volúmenes
+    # del pleno de admisión y de cada colector (m³).
+    func respira(escape: decimal, admision: decimal, primario: decimal, salida_escape: decimal, mariposa: decimal, pleno: decimal, colector: decimal):
+        a_escape = escape
+        a_admision = admision
+        a_primario = primario
+        a_salida = salida_escape
+        a_mariposa = mariposa
+        a_ralenti = mariposa * 0.004
+        v_pleno = maximo(0.0002, pleno)
+        v_colector = maximo(0.0002, colector)
+        pleno_n = MS_ATM * v_pleno / (MS_R * MS_AMBIENTE)
+        para k en rango(2):
+            col_n[k] = MS_ATM * v_colector / (MS_R * MS_AMBIENTE)
+            col_t[k] = MS_AMBIENTE
+
+    # Un cilindro: en qué grado del ciclo (de 0 a 720) enciende, a qué escape da (0 o 1), cuánto mide su tubo hasta
+    # la salida (m: de ahí su retardo), el volumen de ese tubo (m³) y cuánto suena (1 lo normal).
+    func cilindro(i: decimal, grados: decimal, escape: decimal, largo: decimal, tubo: decimal, cuanto: decimal):
+        c = entero(i)
+        si c < 0 o c >= cilindros:
+            devolver
+        fase[c] = grados * PI / 180.0
+        sistema[c] = entero(minimo(1.0, maximo(0.0, escape)))
+        v_tubo[c] = maximo(0.0001, tubo)
+        volumen[c] = cuanto
+        retraso[c] = entero(minimo(decimal(MS_RETARDO - 2), maximo(1.0, largo / 343.0 * pasos_s)))
+        tubo_n[c] = MS_ATM * v_tubo[c] / (MS_R * MS_AMBIENTE)
+        tubo_t[c] = MS_AMBIENTE
+
+    # Lo que pide el coche: revoluciones por minuto, acelerador (de 0 a 1) y si el limitador ha cortado la chispa.
+    func mandos(revoluciones: decimal, acelerador: decimal, corte: booleano):
+        rpm_pedidas = maximo(0.0, revoluciones)
+        gas_pedido = minimo(1.0, maximo(0.0, acelerador))
+        sin_chispa = corte
+
+    # Los moles por segundo que pasan por un paso de esa área eficaz, de un gas a presión p0 y temperatura t0 a otro
+    # a presión p1 (siempre p0 ≥ p1).
+    func caudal(area: decimal, p0: decimal, t0: decimal, p1: decimal) -> decimal:
+        pr = p1 / p0 * 256.0
+        i = entero(pr)
+        si i >= 256:
+            devolver 0.0
+        f = tabla[i] + (tabla[i + 1] - tabla[i]) * (pr - decimal(i))
+        devolver area * p0 * f / raiz(MS_MASA_MOLAR * MS_R * t0)
+
+    # Un paso de simulación. Devuelve la señal de los escapes en ese instante (pascales, sin tratar).
+    func paso() -> decimal:
+        dt = 1.0 / pasos_s
+        # Los mandos se alcanzan poco a poco: el giro no da saltos y el pedal no hace «clic».
+        rpm += (rpm_pedidas - rpm) * minimo(1.0, 40.0 * dt)
+        gas += (gas_pedido - gas) * minimo(1.0, 30.0 * dt)
+        giro += rpm * PI / 30.0 * dt
+        si giro >= 4.0 * PI:
+            giro -= 4.0 * PI
+        pleno_p = pleno_n * MS_R * pleno_t / v_pleno
+        col_p0 = col_n[0] * MS_R * col_t[0] / v_colector
+        col_p1 = col_n[1] * MS_R * col_t[1] / v_colector
+        suena = 0.0
+        tope = 0.0
+        dn = 0.0
+        abre = 0.0
+        u = 0.0
+        dq = 0.0
+        llena = 0.0
+        cp = 0.0
+        para c en rango(cilindros):
+            # Dónde va este cilindro en su ciclo (0: punto muerto superior de encendido) y el volumen sobre el pistón.
+            a = giro - fase[c]
+            si a < 0.0:
+                a += 4.0 * PI
+            sa = sen(a)
+            v = v_camara + area_piston * (manivela * (1.0 - cos(a)) + biela - raiz(biela * biela - manivela * manivela * sa * sa))
+            n = gas_n[c]
+            t = gas_t[c]
+            # El pistón comprime o deja expandirse al gas (sin calor: T · V^0,4 constante).
+            x = (v - v_antes[c]) / v_antes[c]
+            t = t * (1.0 - 0.4 * x * (1.0 - 0.7 * x))
+            v_antes[c] = v
+            # La chispa: salta un poco antes del punto muerto superior, si hay mezcla que encender.
+            q = quemado[c]
+            si q < 0.0 y a > 4.0 * PI - avance:
+                q = 0.0
+                llena = n * MS_R * MS_AMBIENTE / (MS_ATM * (v_camara + 2.0 * area_piston * manivela))
+                si sin_chispa o llena < 0.12:
+                    calor[c] = 0.0
+                sino:
+                    # 62 kJ por mol de mezcla. Con el pedal pisado, cada explosión sale un poco distinta de la anterior;
+                    # con el pedal suelto (al ralentí, parado) son todas iguales: esa desigualdad se oía como ruido.
+                    calor[c] = n * 62000.0 * (1.0 - 0.04 * gas * al_azar())
+            si q >= 0.0:
+                dq = rpm * PI / 30.0 * dt / arde_en
+                si q + dq >= 1.0:
+                    dq = 1.0 - q
+                # El calor se suelta como media onda: poco al principio y al final.
+                t += calor[c] * (cos(PI * q) - cos(PI * (q + dq))) * 0.5 / (n * MS_CV)
+                q += dq
+                si q >= 1.0 y a < 4.0 * PI - avance y a > PI:
+                    q = -1.0
+            quemado[c] = q
+            # Las paredes se llevan calor.
+            t += (420.0 - t) * minimo(1.0, 100.0 * (2.0 * area_piston + 4.0 * (v - v_camara) / raiz(area_piston * 1.2732)) * dt / (n * MS_CV))
+            p = n * MS_R * t / v
+            si p > tope:
+                tope = p
+            # La válvula de escape: del cilindro a su tubo (o al revés).
+            tn = tubo_n[c]
+            tt = tubo_t[c]
+            vt = v_tubo[c]
+            tp = tn * MS_R * tt / vt
+            u = (a - esc_centro) / esc_medio
+            si u > -1.0 y u < 1.0:
+                abre = cos(u * PI / 2.0)
+                abre = a_escape * abre * abre
+                si p > tp:
+                    dn = minimo(caudal(abre, p, t, tp) * dt, 0.7 * (p - tp) * v * vt / ((v + vt) * MS_R * t))
+                    dn = minimo(dn, 0.9 * n)
+                    tt = (tn * MS_CV * tt + dn * MS_CP * t) / ((tn + dn) * MS_CV)
+                    t = t * (1.0 - 0.4 * dn / n)
+                    n -= dn
+                    tn += dn
+                sino:
+                    dn = minimo(caudal(abre, tp, tt, p) * dt, 0.7 * (tp - p) * v * vt / ((v + vt) * MS_R * tt))
+                    dn = minimo(dn, 0.9 * tn)
+                    t = (n * MS_CV * t + dn * MS_CP * tt) / ((n + dn) * MS_CV)
+                    tt = tt * (1.0 - 0.4 * dn / tn)
+                    n += dn
+                    tn -= dn
+                p = n * MS_R * t / v
+            # La válvula de admisión: del pleno al cilindro (o al revés, si el cilindro aprieta más).
+            u = (a - adm_centro) / adm_medio
+            si u > -1.0 y u < 1.0:
+                abre = cos(u * PI / 2.0)
+                abre = a_admision * abre * abre
+                si pleno_p > p:
+                    dn = minimo(caudal(abre, pleno_p, pleno_t, p) * dt, 0.7 * (pleno_p - p) * v * v_pleno / ((v + v_pleno) * MS_R * pleno_t))
+                    dn = minimo(dn, 0.5 * pleno_n)
+                    t = (n * MS_CV * t + dn * MS_CP * pleno_t) / ((n + dn) * MS_CV)
+                    n += dn
+                    pleno_n -= dn
+                sino:
+                    dn = minimo(caudal(abre, p, t, pleno_p) * dt, 0.7 * (p - pleno_p) * v * v_pleno / ((v + v_pleno) * MS_R * t))
+                    dn = minimo(dn, 0.5 * n)
+                    pleno_t = (pleno_n * MS_CV * pleno_t + dn * MS_CP * t) / ((pleno_n + dn) * MS_CV)
+                    t = t * (1.0 - 0.4 * dn / n)
+                    n -= dn
+                    pleno_n += dn
+                pleno_p = pleno_n * MS_R * pleno_t / v_pleno
+            gas_n[c] = n
+            gas_t[c] = t
+            # El tubo de escape da a su colector.
+            k = sistema[c]
+            cp = col_p0
+            si k == 1:
+                cp = col_p1
+            tp = tn * MS_R * tt / vt
+            si tp > cp:
+                dn = minimo(caudal(a_primario, tp, tt, cp) * dt, 0.7 * (tp - cp) * vt * v_colector / ((vt + v_colector) * MS_R * tt))
+                dn = minimo(dn, 0.9 * tn)
+                col_t[k] = (col_n[k] * MS_CV * col_t[k] + dn * MS_CP * tt) / ((col_n[k] + dn) * MS_CV)
+                col_n[k] = col_n[k] + dn
+                tt = tt * (1.0 - 0.4 * dn / tn)
+                tn -= dn
+            sino:
+                dn = minimo(caudal(a_primario, cp, col_t[k], tp) * dt, 0.7 * (cp - tp) * vt * v_colector / ((vt + v_colector) * MS_R * col_t[k]))
+                dn = minimo(dn, 0.5 * col_n[k])
+                tt = (tn * MS_CV * tt + dn * MS_CP * col_t[k]) / ((tn + dn) * MS_CV)
+                col_n[k] = col_n[k] - dn
+                tn += dn
+            # El tubo también se enfría.
+            tt += (500.0 - tt) * minimo(1.0, 6.0 * dt)
+            tubo_n[c] = tn
+            tubo_t[c] = tt
+            # Lo que se oye de este cilindro: la presión de su tubo sobre la del aire, con el retardo de su largo.
+            base = c * MS_RETARDO
+            linea[base + cabeza] = (tn * MS_R * tt / vt - MS_ATM) * volumen[c]
+            lee = cabeza - retraso[c]
+            si lee < 0:
+                lee += MS_RETARDO
+            suena += linea[base + lee]
+        cabeza += 1
+        si cabeza >= MS_RETARDO:
+            cabeza = 0
+        si tope > presion_maxima:
+            presion_maxima = tope
+        # Cada colector sale al aire (y el aire entra si hace falta), y se enfría.
+        para k en rango(2):
+            cp = col_n[k] * MS_R * col_t[k] / v_colector
+            si cp > MS_ATM:
+                dn = minimo(caudal(a_salida, cp, col_t[k], MS_ATM) * dt, 0.7 * (cp - MS_ATM) * v_colector / (MS_R * col_t[k]))
+                col_t[k] = col_t[k] * (1.0 - 0.4 * dn / col_n[k])
+                col_n[k] = col_n[k] - dn
+            sino:
+                dn = minimo(caudal(a_salida, MS_ATM, MS_AMBIENTE, cp) * dt, 0.7 * (MS_ATM - cp) * v_colector / (MS_R * MS_AMBIENTE))
+                col_t[k] = (col_n[k] * MS_CV * col_t[k] + dn * MS_CP * MS_AMBIENTE) / ((col_n[k] + dn) * MS_CV)
+                col_n[k] = col_n[k] + dn
+            col_t[k] = col_t[k] + (450.0 - col_t[k]) * minimo(1.0, 4.0 * dt)
+        # El pleno se llena por la mariposa (y un hilo de aire para el ralentí).
+        si pleno_p < MS_ATM:
+            dn = minimo(caudal(a_ralenti + a_mariposa * gas * gas, MS_ATM, MS_AMBIENTE, pleno_p) * dt, 0.7 * (MS_ATM - pleno_p) * v_pleno / (MS_R * MS_AMBIENTE))
+            pleno_t = (pleno_n * MS_CV * pleno_t + dn * MS_CP * MS_AMBIENTE) / ((pleno_n + dn) * MS_CV)
+            pleno_n += dn
+        pleno_t += (310.0 - pleno_t) * minimo(1.0, 20.0 * dt)
+        devolver suena / maximo(1.0, decimal(cilindros))
+
+    # Simula `n` muestras y las deja en `salida`, ya tratadas: sin continua, la derivada mezclada con la señal (y, con el
+    # pedal pisado, un soplo de aire), y nivelada (lo que suena poco se sube, hasta un tope: el ralentí se oye, pero menos que a fondo).
+    func generar(n: decimal) -> decimal:
+        cuantas = entero(n)
+        mientras largo(salida) < cuantas:
+            agregar(salida, 0.0)
+        si cilindros == 0:
+            para i en rango(cuantas):
+                salida[i] = 0.0
+            devolver n
+        dt = 1.0 / pasos_s
+        # Con el motor casi parado no suena (arranca y se apaga sin chasquidos).
+        vivo = minimo(1.0, rpm / 400.0)
+        vivo = vivo * vivo * vivo
+        para i en rango(cuantas):
+            f = paso() / 40000.0
+            continua += (f - continua) * minimo(1.0, 62.8 * dt)
+            f -= continua
+            soplo += (2.0 * al_azar() - 1.0 - soplo) * minimo(1.0, 12566.0 * dt)
+            # El soplo del aire por el escape solo va con el pedal pisado, y poco: con el pedal suelto (al ralentí, con
+            # el coche parado, o reteniendo) no hay ninguno y el motor suena limpio, sin siseo.
+            v = 0.00012 * (f - anterior) * pasos_s + 0.5 * f * (0.6 + 0.18 * gas * gas * soplo)
+            anterior = f
+            # Nivelar: sigue el pico de la señal (baja despacio) y la lleva siempre hacia 0,7; y luego le da la fuerza
+            # que toca: más cuanto más lleno va el motor (lo que marca la presión del pleno) y cuanto más gira. Así
+            # el ralentí y la retención se oyen, pero a fondo y arriba suena el doble o el triple.
+            # (Los primeros instantes tras arrancar no cuentan: el gas aún se está colocando y da un golpe falso.)
+            si arranque > 0:
+                arranque -= 1
+                v = 0.0
+            pico = maximo(abs(v), pico * (1.0 - 3.0 * dt))
+            carga = minimo(1.0, maximo(0.0, (pleno_n * MS_R * pleno_t / v_pleno / MS_ATM - 0.15) / 0.85))
+            fuerza = 0.22 + 0.78 * raiz(carga) * (0.4 + 0.6 * minimo(1.0, rpm / rpm_corte))
+            salida[i] = vivo * fuerza * v * minimo(200.0, 0.7 / maximo(0.0005, pico))
+        devolver n
+
+    func muestra(i: decimal) -> decimal:
+        devolver salida[entero(i)]
+
+    # Para las pruebas y el salpicadero: las revoluciones que lleva, la presión del pleno (Pa) y la más alta que ha
+    # habido en un cilindro desde la última vez que se preguntó (Pa).
+    func r_rpm() -> decimal:
+        devolver rpm
+
+    func r_pleno() -> decimal:
+        devolver pleno_n * MS_R * pleno_t / v_pleno
+
+    func r_presion_maxima() -> decimal:
+        p = presion_maxima
+        presion_maxima = 0.0
+        devolver p

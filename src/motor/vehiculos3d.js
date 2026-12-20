@@ -4,6 +4,7 @@
 // el chasis y las ruedas. El coche y la pista son nodos corrientes (Malla3D con su posición y su rotación), así que
 // Lumbre y el trazado de rayos los ven sin saber nada de coches.
 import { THREE } from './escena3d.js';
+import { MOTORES } from './motores.js';
 
 const RAD = Math.PI / 180;
 // Los nodos de las ruedas, hijos directos del coche, en el orden de vehiculo3d.rau: las de delante (izquierda y
@@ -17,6 +18,11 @@ const LEJOS = -1e7;
 
 const P = new THREE.Vector3(), E = new THREE.Vector3(), C = new THREE.Vector3(), M = new THREE.Vector3();
 const Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), GIRO = new THREE.Euler();
+
+function mismaMatriz(a, b) {
+  for (let i = 0; i < 16; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 export class Vehiculos3D {
   constructor(d3) {
@@ -51,8 +57,11 @@ export class Vehiculos3D {
   controlar(n, dt) {
     const e = this.d3.m.entrada, c = this.estado(n);
     const atras = e.valorAccion('atras'), marchaAtras = c.velocidad_kmh < 2;
-    c.acelerador = e.valorAccion('adelante') - (marchaAtras ? 0.6 * atras : 0);
-    c.freno = marchaAtras ? 0 : atras;
+    // Una tecla es todo o nada: el pedal sube y baja en un par de décimas de segundo (soltarlo es más rápido), para
+    // que el coche no dé un tirón cada vez que se toca. El gatillo de un mando ya es gradual y pasa casi igual.
+    const poco = (ahora, pedido, sube, baja) => ahora + Math.max(-baja * dt, Math.min(sube * dt, pedido - ahora));
+    c.acelerador = poco(c.acelerador, e.valorAccion('adelante') - (marchaAtras ? 0.6 * atras : 0), 5, 10);
+    c.freno = poco(c.freno, marchaAtras ? 0 : atras, 8, 12);
     c.freno_mano = e.valorAccion('saltar');
     const pedido = e.eje('izquierda', 'derecha') / (1 + Math.abs(c.velocidad_kmh) / 40);
     c.volante += Math.max(-4 * dt, Math.min(4 * dt, pedido - c.volante));
@@ -97,16 +106,22 @@ export class Vehiculos3D {
       if (this.dentroDeCoche(s.n)) continue;
       const trozo = orden.get(s.n) || 0;
       orden.set(s.n, trozo + 1);
-      const clave = s.n.id + ':' + trozo, d = this.caja(s, veces.get(s.n) === 1), esfera = s.n.props.colision === 'esfera';
+      const clave = s.n.id + ':' + trozo, entera = veces.get(s.n) === 1, esfera = s.n.props.colision === 'esfera';
       vistos.add(clave);
       let previo = this.solidos.get(clave);
+      // Una forma entera que sigue donde estaba (misma malla, misma matriz) no se vuelve a medir: en una pista de
+      // cientos de piezas quietas, medirlas todas en cada fotograma costaba más que la física de los coches.
+      const malla = entera ? this.d3.obj(s.n)?.userData.malla : null, giro = malla?.isMesh && FORMAS_GIRADAS.includes(s.n.props.malla || 'cubo');
+      if (previo && giro && previo.malla === malla && previo.geo === malla.geometry && previo.esfera === esfera && mismaMatriz(previo.m, malla.matrixWorld.elements)) continue;
+      const d = this.caja(s, entera);
+      const medida = giro ? { malla, geo: malla.geometry, m: Float64Array.from(malla.matrixWorld.elements) } : { malla: null };
       if (previo && (previo.esfera !== esfera || previo.d[3] !== d[3] || previo.d[4] !== d[4] || previo.d[5] !== d[5])) { V.colocar(previo.i, 0, LEJOS, 0, 1, 0, 0, 0); previo = null; }
       if (!previo) {
         const i = esfera ? V.esfera(d[0], d[1], d[2], Math.max(d[3], d[4], d[5])) : V.caja(...d);
-        this.solidos.set(clave, { i, d, esfera });
-      } else if (d.some((v, k) => v !== previo.d[k])) {
-        V.colocar(previo.i, d[0], d[1], d[2], d[6], d[7], d[8], d[9]);
-        previo.d = d;
+        this.solidos.set(clave, { i, d, esfera, ...medida });
+      } else {
+        if (d.some((v, k) => v !== previo.d[k])) V.colocar(previo.i, d[0], d[1], d[2], d[6], d[7], d[8], d[9]);
+        Object.assign(previo, { d }, medida);
       }
     }
     for (const [clave, s] of this.solidos) if (!vistos.has(clave)) { V.colocar(s.i, 0, LEJOS, 0, 1, 0, 0, 0); this.solidos.delete(clave); }
@@ -139,7 +154,10 @@ export class Vehiculos3D {
         i = V.coche(x, y, z, Q.w, Q.x, Q.y, Q.z, Math.max(1, p.masa));
         this.indices.set(n, i);
       }
-      V.ajustar(i, p.centro_gravedad, p.par_motor, p.relacion_final, p.agarre, p.area_frontal, p.cx, p.cz_delante, p.cz_detras, !!p.sujeto);
+      // El motor elegido dice hasta dónde sube de vueltas (y es el que suena: sonido-motor.js); el par máximo llega a
+      // dos tercios de ese régimen.
+      const corte = MOTORES[p.motor ?? 'v8']?.corte || 7000;
+      V.ajustar(i, p.centro_gravedad, p.par_motor, p.relacion_final, p.agarre, p.area_frontal, p.cx, p.cz_delante, p.cz_detras, !!p.sujeto, 0.64 * corte, corte);
       V.mandos(i, c.acelerador, c.freno, c.freno_mano, c.volante, p.viento[0] || 0, p.viento[1] || 0, p.viento[2] || 0);
     }
     V.avanzar(dt);

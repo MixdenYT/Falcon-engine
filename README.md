@@ -1,8 +1,8 @@
 <p align="center"><img src="recursos/logo.png" alt="Falcon engine" width="128"></p>
 
-<h1 align="center">Falcon Engine 1.8.0</h1>
+<h1 align="center">Falcon Engine 1.8.1</h1>
 
-**[Descargar el editor nativo para Windows x64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.0/Falcon-Rau-Windows-x64.zip)** · **[Conectar ChatGPT o Claude al editor](mcp/README.md)** · [Notas de 1.8.0](notas/v1.8.0.md)
+**[Instalador estable de Windows x64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.1/Falcon-Engine-1.8.1-windows-x86_64.exe)** · [ZIP portátil](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.1/Falcon-Rau-Windows-x64.zip) · [Notas de 1.8.1](notas/v1.8.1.md)
 
 <p align="center"><strong>Crea tu próximo juego, en tu idioma.</strong></p>
 
@@ -66,7 +66,9 @@ El terminal final se activa al eliminar a los tres enemigos.
 
 ## Instalar y probar
 
-La edición **1.8.0 nativa** es portátil para Windows x64. Extrae el ZIP completo en una carpeta nueva y abre FalconEditor.exe. Incluye la escena Santuario, 14 plantillas y el servidor MCP 1.1. Lee la [guía del editor nativo](editor-nativo/README.md) para compilar esta edición en Rau.
+La versión **1.8.1** recupera el gestor y el editor clásicos e incorpora un visor 3D y un panel de optimización en Rau. En el ZIP de 1.8.1 abre **Falcon Engine.exe**. El modo Final · Lumbre sigue usando WebGL. La conexión MCP en tiempo real es específica de la edición 1.8.0.
+
+La edición anterior **1.8.0 nativa** es portátil para Windows x64. Extrae el ZIP completo en una carpeta nueva y abre FalconEditor.exe. Incluye la escena Santuario, 14 plantillas y el servidor MCP 1.1. Lee la [guía del editor nativo](editor-nativo/README.md) para compilar esta edición en Rau.
 
 La versión anterior para [Linux y Windows ARM64](https://github.com/MixdenYT/Falcon-engine/releases/tag/v1.7.0) sigue disponible por separado. Los siguientes comandos corresponden a la edición de escritorio basada en Electron.
 

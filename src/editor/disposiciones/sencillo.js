@@ -3,7 +3,7 @@ import { est, bus, abrirDocumento, anotarEvento } from '../estado.js';
 import { seleccionar } from '../acciones.js';
 import { cambiarProp } from '../operaciones.js';
 import { CATALOGO, anadirDelCatalogo, ed, estadoCurso, cargarCurso, leccionActual, pasoActual, revisar, irALeccion, solucionPaso, iniciarRevisiones } from '../curso.js';
-import { LECCIONES } from '../editor-rau.js';
+import { LECCIONES } from '../lecciones.js';
 import { crearVisor2D } from '../visores/visor2d.js';
 import { tipo as tipoNodo, COLORES_FAMILIA, recorrer } from '../../motor/tipos.js';
 import { resaltarLinea } from '../../ui/editor-codigo.js';

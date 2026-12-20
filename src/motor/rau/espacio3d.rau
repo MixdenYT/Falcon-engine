@@ -9,8 +9,6 @@
 # Los personajes no están aquí: se mueven entre rayo y rayo, y JS los prueba aparte.
 # El dueño de cada caja (un número por nodo, lo pone JS) va como decimal para no cruzar BigInt en cada caja.
 
-externa tipo Nucleo
-
 const SIN = -1
 const INF = 1e308 * 10.0  # Rau no divide entre cero: el infinito de `1 / 0` de JS se escribe aparte
 
@@ -32,11 +30,9 @@ clase Espacio3D extiende Nucleo:
     coste: lista[entero] = []
     prev: lista[entero] = []
     estado: lista[entero] = []  # 0 sin ver, 1 abierta, 2 cerrada
-    libres: lista[entero] = []  # +consulta libre, -consulta bloqueada, otro valor sin mirar
+    libres: lista[entero] = []  # 0 sin mirar, 1 libre, 2 bloqueada
     orden: lista[entero] = []
     bloqueos: lista[entero] = []
-    n_bloqueos = 0
-    consulta = 0
     # Montículo de abiertas: (coste + heurística, orden de entrada, celda). Las entradas viejas se saltan al salir.
     nm = 0
     mh: lista[entero] = []
@@ -50,7 +46,6 @@ clase Espacio3D extiende Nucleo:
     gx0 = 0.0
     gz0 = 0.0
     tam = 0.5
-    radio_ruta = 0.4
 
     # ---------- Cajas ----------
 
@@ -87,25 +82,6 @@ clase Espacio3D extiende Nucleo:
     func rayo_camara(ox: decimal, oy: decimal, oz: decimal, dx: decimal, dy: decimal, dz: decimal, alcance: decimal) -> entero:
         devolver rayo_con_margen(ox, oy, oz, dx, dy, dz, alcance, SIN, SIN, 0.18, verdadero)
 
-    # Al asomarse, una pared que ya toca la cabeza impide el movimiento lateral.
-    func inclinacion_libre(x: decimal, y_: decimal, z: decimal, yaw: decimal, inclinacion: decimal) -> decimal:
-        distancia = abs(inclinacion) * 0.28
-        si distancia <= 0.00000028:
-            devolver 0.0
-        lado = 1.0
-        si inclinacion < 0.0:
-            lado = -1.0
-        si rayo_con_margen(x, y_, z, cos(yaw) * lado, 0.0, -sen(yaw) * lado, distancia + 0.015, SIN, SIN, 0.15, falso) < 0:
-            devolver distancia
-        devolver maximo(0.0, rt - 0.015)
-
-    func en_cono(dx: decimal, dz: decimal, yaw: decimal, grados: decimal) -> booleano:
-        l = raiz(dx * dx + dz * dz)
-        si l < 0.000001:
-            devolver verdadero
-        proyeccion = -sen(yaw) * dx - cos(yaw) * dz
-        devolver proyeccion >= l * cos(maximo(0.0, minimo(360.0, grados)) * PI / 360.0) - 0.000000001
-
     func rayo_con_margen(ox: decimal, oy: decimal, oz: decimal, dx: decimal, dy: decimal, dz: decimal, alcance: decimal, ig_a: decimal, ig_b: decimal, margen: decimal, ignorar_dentro: booleano) -> entero:
         # Vector3.normalize: divideScalar(length() || 1), que es multiplyScalar(1 / l).
         l = raiz(dx * dx + dy * dy + dz * dz)
@@ -123,14 +99,9 @@ clase Espacio3D extiende Nucleo:
         para i en rango(nb):
             si bdueno[i] == ig_a o bdueno[i] == ig_b:
                 continuar
-            si margen > 0.0 y ox >= bx0[i] - margen y ox <= bx1[i] + margen y oy >= by0[i] - margen y oy <= by1[i] + margen y oz >= bz0[i] - margen y oz <= bz1[i] + margen:
-                si ignorar_dentro:
-                    continuar
-                rt = 0.0
-                rx = ox
-                ry = oy
-                rz = oz
-                devolver i
+            # La cámara omite obstáculos que contienen su pivote, incluso tras expandirlos.
+            si ignorar_dentro y ox >= bx0[i] - margen y ox <= bx1[i] + margen y oy >= by0[i] - margen y oy <= by1[i] + margen y oz >= bz0[i] - margen y oz <= bz1[i] + margen:
+                continuar
             # Ray.intersectBox de three.js sobre la AABB expandida (margen cero para rayos generales).
             x0 = bx0[i] - margen
             y0 = by0[i] - margen
@@ -217,22 +188,21 @@ clase Espacio3D extiende Nucleo:
 
     # ---------- A* ----------
 
-    # Celda (x, z) libre: dentro de la rejilla y sin caja de `bloqueos` dentro del radio del personaje (como `libre` de JS).
+    # Celda (x, z) libre: dentro de la rejilla y sin caja de `bloqueos` a menos de 0,4 de su centro (como `libre` de JS).
     func libre(x: entero, z: entero) -> booleano:
         si x < 0 o z < 0 o x >= ancho o z >= alto:
             devolver falso
         k = z * ancho + x
-        si abs(libres[k]) != consulta:
-            estado[k] = 0
+        si libres[k] == 0:
             cx = gx0 + decimal(x) * tam
             cz = gz0 + decimal(z) * tam
-            libres[k] = consulta
-            para j en rango(n_bloqueos):
+            libres[k] = 1
+            para j en rango(largo(bloqueos)):
                 i = bloqueos[j]
-                si bx1[i] > cx - radio_ruta y bx0[i] < cx + radio_ruta y bz1[i] > cz - radio_ruta y bz0[i] < cz + radio_ruta:
-                    libres[k] = -consulta
+                si bx1[i] > cx - 0.4 y bx0[i] < cx + 0.4 y bz1[i] > cz - 0.4 y bz0[i] < cz + 0.4:
+                    libres[k] = 2
                     romper
-        devolver libres[k] == consulta
+        devolver libres[k] == 1
 
     func meter(h: entero, s: entero, k: entero):
         si nm < largo(mh):
@@ -287,17 +257,13 @@ clase Espacio3D extiende Nucleo:
     # Ruta de (ix, iz) a (fx, fz) en una rejilla de an × al celdas de lado `celda` con origen (x0, z0), evitando las
     # cajas que cortan la franja de altura (0,36, `altura`). Devuelve cuántas celdas tiene (0: sin ruta); se leen con
     # `ruta_celda`, sin la de salida. Mismo límite de 4000 celdas visitadas que JS.
-    func ruta(an: entero, al: entero, x0: decimal, z0: decimal, celda: decimal, ix: entero, iz: entero, fx: entero, fz: entero, altura: decimal, radio: decimal) -> entero:
-        nr = 0
-        # A* visita también la salida. Si ni la ruta directa cabe en 4000 visitas, evita reservar la rejilla.
-        si (ix == fx y iz == fz) o abs(ix - fx) + abs(iz - fz) >= 4000:
-            devolver 0
-        radio_ruta = radio
+    func ruta(an: entero, al: entero, x0: decimal, z0: decimal, celda: decimal, ix: entero, iz: entero, fx: entero, fz: entero, altura: decimal) -> entero:
         ancho = an
         alto = al
         gx0 = x0
         gz0 = z0
         tam = celda
+        nr = 0
         n = an * al
         mientras largo(coste) < n:
             agregar(coste, 0)
@@ -305,21 +271,17 @@ clase Espacio3D extiende Nucleo:
             agregar(estado, 0)
             agregar(libres, 0)
             agregar(orden, 0)
-        # Inicializar solo las celdas que visita esta búsqueda.
-        consulta += 1
-        n_bloqueos = 0
+        para k en rango(n):
+            estado[k] = 0
+            libres[k] = 0
+        bloqueos = []
         para i en rango(nb):
             si by1[i] > 0.36 y by0[i] < altura:
-                si n_bloqueos < largo(bloqueos):
-                    bloqueos[n_bloqueos] = i
-                sino:
-                    agregar(bloqueos, i)
-                n_bloqueos += 1
+                agregar(bloqueos, i)
         si no libre(fx, fz):
             devolver 0
         desde = iz * an + ix
         hasta = fz * an + fx
-        libres[desde] = consulta
         coste[desde] = 0
         estado[desde] = 1
         orden[desde] = 0

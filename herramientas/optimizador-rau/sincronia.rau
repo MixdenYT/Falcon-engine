@@ -1,0 +1,64 @@
+importar documento
+importar json
+
+# Se aplican todos los cambios como una sola acción o ninguno si hay conflicto.
+func vector_trs(j:Json,n:entero) -> booleano:
+    si n < 0 o j.tipo[n] != J_LISTA:
+        devolver falso
+    elementos = hijos(j,n)
+    si largo(elementos) != 3:
+        devolver falso
+    para x en elementos:
+        si j.tipo[x] != J_NUMERO o abs(j.num[x]) > 10000000.0:
+            devolver falso
+    devolver verdadero
+
+func coincide_trs(j:Json,n:entero,otro:Json,t:entero) -> booleano:
+    si no vector_trs(j,n) o no vector_trs(otro,t):
+        devolver falso
+    a = hijos(j,n)
+    b = hijos(otro,t)
+    para ix en rango(3):
+        si abs(j.num[a[ix]]-otro.num[b[ix]]) > 0.00001:
+            devolver falso
+    devolver verdadero
+
+func mezclar_trs(d:Documento,paquete:Documento,rel:texto) -> texto:
+    j = paquete.j
+    si no analizar(paquete) o minusculas(texto_en(j,0,"escena","")) != minusculas(rel):
+        devolver ""
+    cambios = campo(j,0,"cambios")
+    si cambios < 0 o j.tipo[cambios] != J_OBJETO:
+        devolver ""
+    indices: diccionario[texto,entero] = {}
+    para ix en d.nodos:
+        uid = texto_en(d.j,ix,"id","")
+        si tiene(indices,uid):
+            devolver ""
+        indices[uid] = ix
+    reemplazos: diccionario[entero,texto] = {}
+    para orden en hijos(j,cambios):
+        uid = j.clave[orden]
+        si no tiene(indices,uid):
+            devolver ""
+        props = campo(d.j,indices[uid],"props")
+        para dato en hijos(j,orden):
+            clave = j.clave[dato]
+            si no contiene(["posicion","rotacion","escala"],clave):
+                devolver ""
+            n = campo(d.j,props,clave)
+            versiones = hijos(j,dato)
+            si largo(versiones) != 2 o no vector_trs(j,versiones[1]):
+                devolver ""
+            si coincide_trs(d.j,n,j,versiones[1]):
+                continuar
+            si no coincide_trs(d.j,n,j,versiones[0]):
+                devolver ""
+            reemplazos[n] = tramo(paquete,versiones[1])
+    inicio_tramo = 0
+    resultado = ""
+    para ix en rango(largo(d.inicio)):
+        si tiene(reemplazos,ix):
+            resultado += texto_de_bytes(d.j.b,inicio_tramo,d.inicio[ix])+reemplazos[ix]
+            inicio_tramo = d.fin[ix]
+    devolver resultado+texto_de_bytes(d.j.b,inicio_tramo,largo(d.j.b))

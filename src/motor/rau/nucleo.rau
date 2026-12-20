@@ -2,6 +2,8 @@
 # exportar funciones a JS, así que aquí solo hay envolturas finas: la lógica está en módulos que también compilan a
 # nativo (fisica2d.rau).
 
+externa tipo Nucleo
+
 # La física 2D (`Fisica` de fisica2d.rau), con resultados que cruzan como números.
 clase Fisica2D extiende Nucleo:
     f = Fisica()
@@ -78,9 +80,6 @@ clase Fisica3D extiende Nucleo:
     func preparar():
         f.preparar()
 
-    func candidatas() -> entero:
-        devolver f.candidatas
-
     func empezar_personaje():
         f.empezar_personaje()
 
@@ -151,12 +150,53 @@ clase Fisica3D extiende Nucleo:
 clase Vehiculos3D extiende Nucleo:
     m = Rigidos3D()
     coches: lista[Vehiculo3D] = []
+    # Para dibujar: la física da pasos fijos (120 por segundo) y la pantalla va a su ritmo (60, 144, 240…). Si se
+    # dibujara el coche donde lo dejó el último paso, unos fotogramas avanzaría dos pasos y otros ninguno: tirones.
+    # Se guarda dónde estaba antes del último paso (`antes`: posición, giro y muelles de cada coche) y se dibuja entre
+    # eso y donde está, según lo que falta para el paso siguiente (`vista`).
+    antes: lista[decimal] = []
+    vista: lista[decimal] = []
 
     # Un mundo nuevo y vacío. Los muelles de los coches están pensados para la gravedad de la calle.
     func empezar():
         m = Rigidos3D()
         m.gravedad = -9.81
         coches = []
+        antes = []
+        vista = []
+
+    # Lo que se dibuja de un coche: dónde está el chasis, su giro y cuánto ceden sus muelles (7 + una por rueda; se
+    # reservan 8 ruedas).
+    func foto(v: Vehiculo3D) -> lista[decimal]:
+        c = v.chasis
+        f = [m.px[c], m.py[c], m.pz[c], m.qw[c], m.qx[c], m.qy[c], m.qz[c]]
+        para i en rango(8):
+            si i < largo(v.compresion):
+                agregar(f, v.compresion[i])
+            sino:
+                agregar(f, 0.0)
+        devolver f
+
+    func anotar(destino: lista[decimal], k: entero, f: lista[decimal]):
+        para i en rango(15):
+            destino[15 * k + i] = f[i]
+
+    # Deja en `vista` cada coche entre el paso anterior y el último: `parte` es cuánto del paso siguiente ha pasado ya.
+    func entre_pasos(parte: decimal):
+        para k en rango(largo(coches)):
+            ahora = foto(coches[k])
+            base = 15 * k
+            para i en rango(15):
+                vista[base + i] = antes[base + i] + (ahora[i] - antes[base + i]) * parte
+            # El giro: por el camino corto (un cuaternión y su opuesto son el mismo giro) y de largo uno.
+            lado = antes[base + 3] * ahora[3] + antes[base + 4] * ahora[4] + antes[base + 5] * ahora[5] + antes[base + 6] * ahora[6]
+            si lado < 0.0:
+                para i en rango(3, 7):
+                    vista[base + i] = antes[base + i] + (-ahora[i] - antes[base + i]) * parte
+            l = raiz(vista[base + 3] * vista[base + 3] + vista[base + 4] * vista[base + 4] + vista[base + 5] * vista[base + 5] + vista[base + 6] * vista[base + 6])
+            si l > 0.000001:
+                para i en rango(3, 7):
+                    vista[base + i] = vista[base + i] / l
 
     # Un sólido quieto: una caja (centro, medias medidas y giro como cuaternión) o una esfera. Devuelve su número.
     func caja(x: decimal, y_: decimal, z: decimal, hx: decimal, hy: decimal, hz: decimal, qw: decimal, qx: decimal, qy: decimal, qz: decimal) -> decimal:
@@ -180,10 +220,13 @@ clase Vehiculos3D extiende Nucleo:
         v = Vehiculo3D(m, x, y_, z, masa)
         m.orientar(v.chasis, qw, qx, qy, qz)
         agregar(coches, v)
+        para valor en foto(v):
+            agregar(antes, valor)
+            agregar(vista, valor)
         devolver decimal(largo(coches) - 1)
 
     # Lo que se elige de cada coche en el Inspector.
-    func ajustar(c: decimal, altura: decimal, par_motor: decimal, final: decimal, agarre: decimal, area_frontal: decimal, cx: decimal, cz_delante: decimal, cz_detras: decimal, sujeto: booleano):
+    func ajustar(c: decimal, altura: decimal, par_motor: decimal, final: decimal, agarre: decimal, area_frontal: decimal, cx: decimal, cz_delante: decimal, cz_detras: decimal, sujeto: booleano, rpm_pico: decimal, rpm_corte: decimal):
         v = coches[entero(c)]
         # El centro de gravedad (el del chasis) a esa altura del suelo con el coche parado: las ruedas cuelgan más
         # arriba o más abajo del chasis (el muelle cede 12 cm con el peso: Vehiculo3D.crear). Cuanto más bajo, más
@@ -198,6 +241,9 @@ clase Vehiculos3D extiende Nucleo:
         v.cz_delante = cz_delante
         v.cz_detras = cz_detras
         v.sujeto = sujeto
+        # El régimen de par máximo y el de corte del motor (el cambio sube y baja de marcha según este último).
+        v.rpm_pico = maximo(1000.0, rpm_pico)
+        v.rpm_corte = maximo(v.rpm_pico + 500.0, rpm_corte)
 
     # Lo que pide el conductor en este paso y el viento que hace.
     func mandos(c: decimal, acelerador: decimal, freno: decimal, freno_mano: decimal, volante: decimal, viento_x: decimal, viento_y: decimal, viento_z: decimal):
@@ -212,32 +258,41 @@ clase Vehiculos3D extiende Nucleo:
     func avanzar(dt: decimal):
         m.resto += minimo(dt, 0.1)
         mientras m.resto >= m.paso:
+            para k en rango(largo(coches)):
+                anotar(antes, k, foto(coches[k]))
             para v en coches:
                 v.fuerzas(m, m.paso)
             m.dar_paso(m.paso)
             m.resto -= m.paso
+        entre_pasos(m.resto / m.paso)
 
-    # Dónde queda el chasis: posición y giro (cuaternión).
+    # Dónde se dibuja el chasis: posición y giro (cuaternión), entre el paso anterior de la física y el último.
     func r_x(c: decimal) -> decimal:
-        devolver m.px[coches[entero(c)].chasis]
+        devolver vista[15 * entero(c)]
 
     func r_y(c: decimal) -> decimal:
-        devolver m.py[coches[entero(c)].chasis]
+        devolver vista[15 * entero(c) + 1]
 
     func r_z(c: decimal) -> decimal:
-        devolver m.pz[coches[entero(c)].chasis]
+        devolver vista[15 * entero(c) + 2]
 
     func r_qw(c: decimal) -> decimal:
-        devolver m.qw[coches[entero(c)].chasis]
+        devolver vista[15 * entero(c) + 3]
 
     func r_qx(c: decimal) -> decimal:
-        devolver m.qx[coches[entero(c)].chasis]
+        devolver vista[15 * entero(c) + 4]
 
     func r_qy(c: decimal) -> decimal:
-        devolver m.qy[coches[entero(c)].chasis]
+        devolver vista[15 * entero(c) + 5]
 
     func r_qz(c: decimal) -> decimal:
-        devolver m.qz[coches[entero(c)].chasis]
+        devolver vista[15 * entero(c) + 6]
+
+    # Un rayo contra los sólidos del mundo de los coches (los mismos contra los que chocan, con su giro de verdad),
+    # sin contar el chasis de ese coche: a cuántos metros toca, o −1 si no toca nada antes de `hasta`. La dirección
+    # tiene que ser de largo uno. Lo usa la cámara del coche para no quedarse detrás de una pared.
+    func rayo(c: decimal, x: decimal, y_: decimal, z: decimal, dx: decimal, dy: decimal, dz: decimal, hasta: decimal) -> decimal:
+        devolver m.rayo(x, y_, z, dx, dy, dz, hasta, coches[entero(c)].chasis)
 
     # Lo que marca el salpicadero: km/h hacia delante, régimen del motor y marcha (la primera es 1).
     func r_velocidad(c: decimal) -> decimal:
@@ -285,6 +340,8 @@ clase Vehiculos3D extiende Nucleo:
     # Cuánto está comprimido su muelle (m), a qué velocidad gira (rad/s), cuánto aprieta contra el suelo (N), si lo
     # toca y cuánto patina (0: nada; 1: del todo).
     func rueda_compresion(c: decimal, i: decimal) -> decimal:
+        si entero(i) < 8:
+            devolver vista[15 * entero(c) + 7 + entero(i)]
         devolver coches[entero(c)].compresion[entero(i)]
 
     func rueda_giro(c: decimal, i: decimal) -> decimal:

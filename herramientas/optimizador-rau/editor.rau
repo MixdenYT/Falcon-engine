@@ -1,0 +1,3437 @@
+# Falcon Engine 1.8 — editor de escritorio nativo para Windows x64.
+importar panel
+importar optimizacion
+importar identidad
+importar gestor
+importar programacion
+importar codigo_rau
+importar visor
+importar texturas2d
+importar muestra
+importar modelos
+importar sincronia
+importar windows
+importar nativo.bufer
+importar documento
+importar catalogo
+importar activos
+importar biblioteca
+importar json
+importar canal_mcp
+importar nucleo_mcp
+
+global doc = Documento("")
+global actual = ""
+global guardado = ""
+global seleccion = 0
+global campos: lista[entero] = []
+global nombres: lista[texto] = []
+global atras: lista[texto] = []
+global adelante: lista[texto] = []
+global ultima_3d = ""
+global ultima_2d = ""
+global opciones: lista[texto] = []
+global serie = 0
+global prueba_ui = falso
+global prueba_panel = falso
+global prueba_perfil_opt = falso
+global prueba_reinicio = falso
+global prueba_sync = falso
+global prueba_opt = falso
+global carpeta_app = ""
+global pendiente_valor = ""
+global indice_valor = 0
+global ultima_publicacion = ""
+
+# El editor es el único propietario de doc, actual, guardado y del historial.
+# El servidor stdio publica mensajes, pero nunca escribe en estos objetos.
+global nivel_editor_mcp = -1
+global inicio_editor_mcp = -1
+global apertura_explicita_mcp = falso
+global ruta_enlazada = ""
+externa "user32.dll" func GetCapture() -> entero
+
+func desconectar_mcp():
+    cerrar_canal()
+    nivel_editor_mcp = -1
+    marca_mcp = ""
+    ruta_enlazada = ""
+    raiz_mcp = ""
+    texto_vivo = ""
+    reemplazo_vivo = ""
+    escena_viva = ""
+    repintar = verdadero
+
+func activar_editor_mcp(nivel:entero):
+    desconectar_mcp()
+    estado = "MCP desconectado"
+    si nivel<0 o nivel>2:
+        devolver
+    si inicio_visible o codigo o ruta=="" o directorio_activo(ruta)!="escenas":
+        estado = "MCP necesita una escena guardada en un proyecto de Falcon."
+        devolver
+    ruta_real = normal_mcp(ruta)
+    base_real = raiz_proyecto(ruta_real)
+    si entrada_activo(base_real)!=1 o no existe_archivo(base_real+"proyecto.falcon"):
+        estado = "No se encontró proyecto.falcon."
+        devolver
+    raiz_mcp = base_real
+    problema_rpc = ""
+    proyecto = Documento(archivo_mcp("proyecto.falcon"))
+    rel = subtexto(ruta_real,largo(base_real),largo(ruta_real))
+    si no analizar(proyecto) o texto_en(proyecto.j,0,"formato","")!="falcon-proyecto" o no ruta_bien(rel) o entrada_activo(ruta_real)!=0:
+        estado = "MCP no reconoce la carpeta del proyecto."
+        desconectar_mcp()
+        devolver
+    si no publicar_canal(base_real,principal):
+        estado = "No se pudo conectar. Comprueba si hay otro editor con este proyecto."
+        desconectar_mcp()
+        devolver
+    nivel_editor_mcp = nivel
+    ruta_enlazada = ruta
+    marcas = ["MCP · Lectura","MCP · Escenas","MCP · Escenas y Rau"]
+    marca_mcp = marcas[nivel]
+    estado = "Conexión MCP activa para "+texto_en(proyecto.j,0,"nombre","este proyecto")
+
+func abrir_cliente_mcp(chat:booleano):
+    si nivel_editor_mcp<0:
+        aviso(principal,"Activa primero el permiso de lectura o edición en Proyecto > Conexión MCP.",64)
+        devolver
+    programa = carpeta_app+"MCP\\Falcon-Engine.mcpb"
+    parametros = ""
+    si chat:
+        programa = carpeta_app+"MCP\\FalconMCP.exe"
+        parametros = "--chatgpt \"--proyecto="+raiz_mcp+"\""
+        si nivel_editor_mcp>=1:
+            parametros += " --editar"
+        si nivel_editor_mcp==2:
+            parametros += " --scripts"
+    si entrada_activo(programa)!=0:
+        aviso(principal,"Falta el paquete MCP junto a FalconEditor.exe.",48)
+        devolver
+    f = ancho(programa)
+    argumentos = ancho(parametros)
+    res = ShellExecuteW(principal,0,f.dir,argumentos.dir,0,1)
+    soltar_bufer(f)
+    soltar_bufer(argumentos)
+    si res<=32:
+        aviso(principal,"No se pudo abrir el cliente. Comprueba la carpeta MCP y la instalación de Claude Desktop.",48)
+    sino si no chat:
+        estado = "Claude · Selecciona la misma carpeta del proyecto en la extensión."
+
+func menu_mcp():
+    opcion = menu_opciones(principal,["Solo lectura","Permitir edición de escenas","Permitir escenas y scripts Rau","Desconectar","Cómo conectar ChatGPT y Claude","Iniciar conexión con ChatGPT…","Instalar extensión de Claude Desktop…"])
+    si opcion==5:
+        aviso(principal,"Falcon MCP 1.1\n\n1. Abre una escena guardada y elige un permiso en Proyecto > Conexión MCP.\n2. En la carpeta MCP, abre Falcon-Engine.mcpb con Claude o ejecuta Conectar-ChatGPT.cmd.\n3. Elige la misma carpeta del proyecto y activa el modo en vivo.\n\nSe usa el menor permiso entre el editor y el cliente. Los cambios de escena se pueden deshacer con Ctrl+Z. Guarda con Ctrl+S. Al salir del proyecto se desconecta.",64)
+    sino si opcion==6 o opcion==7:
+        abrir_cliente_mcp(opcion==6)
+    sino si opcion==4:
+        activar_editor_mcp(-1)
+    sino si opcion>=1 y opcion<=3:
+        aviso_permiso = "Los asistentes y programas locales con acceso al canal podrán leer los archivos de este proyecto y la escena sin guardar."
+        si opcion>1:
+            aviso_permiso += "\n\nTambién podrán editar escenas, deshacer y guardar cambios locales."
+        si opcion==3:
+            aviso_permiso += " El permiso incluye escribir scripts Rau en disco."
+        si aviso(principal,aviso_permiso+"\n\n¿Activar hasta salir de este proyecto?",36)==6:
+            activar_editor_mcp(opcion-1)
+
+func estado_editor_mcp() -> texto:
+    id_actual = texto_en(doc.j,doc.nodos[seleccion],"id","")
+    cam = "{{\"centro\":["+texto(centro_x)+","+texto(centro_y)
+    si no plano:
+        cam += ","+texto(centro_z)
+    cam += "],\"distancia\":"+texto(distancia)+",\"giro\":"+texto(giro)+",\"altura\":"+texto(altura)+"}}"
+    datos = "{{\"escena\":"+q(escena_viva)+",\"revision\":"+q(revision_doc_mcp(escena_viva,actual))
+    datos += ",\"dimension\":"+q(texto_en(doc.j,0,"tipo",""))+",\"seleccion\":"+q(id_actual)+",\"nodos\":"+texto(largo(doc.nodos))
+    datos += ",\"sin_guardar\":"+logico_mcp(actual!=guardado)+",\"inspector_pendiente\":"+logico_mcp(tomar(entrada)!=pendiente_valor)
+    datos += ",\"edicion\":"+logico_mcp(edicion_mcp)+",\"edicion_scripts\":"+logico_mcp(codigo_mcp)
+    datos += ",\"deshacer\":"+texto(largo(atras))+",\"rehacer\":"+texto(largo(adelante))+",\"camara\":"+cam
+    datos += ",\"cuadro_vulkan\":"+texto(cuadro_vk)+",\"reiniciando_visor\":"+logico_mcp(reanudar_vk)
+    devolver datos+",\"vulkan\":"+logico_mcp(sesion_vk!=0)+",\"visor\":["+texto(visor_w)+","+texto(visor_h)+"]}}"
+
+func salida_viva(s:texto) -> texto:
+    devolver "\"isError\":false,\"content\":[{{\"type\":\"text\",\"text\":"+q(s)+"}}],\"structuredContent\":"+s
+
+func control_editor_mcp(nombre:texto,j:Json,a:entero) -> texto:
+    si nombre=="falcon_editor":
+        devolver salida_viva(estado_editor_mcp())
+    si no edicion_mcp o texto_en(j,a,"revision","")!=revision_doc_mcp(escena_viva,actual):
+        devolver error_operacion("Revisa los permisos y la revisión actual en falcon_editor.")
+    aplicar = cierto_en(j,a,"aplicar",falso)
+    si nombre=="falcon_seleccionar":
+        i = buscar_id(doc,texto_en(j,a,"id",""))
+        si i<0:
+            devolver error_operacion("El nodo no existe o su identificador es ambiguo.")
+        si aplicar:
+            poner(buscar,"")
+            filas_arbol()
+            seleccionar(i,0)
+            si cierto_en(j,a,"encuadrar",falso):
+                encuadrar()
+    sino si nombre=="falcon_camara":
+        c = campo(j,a,"centro")
+        ejes = hijos(j,c)
+        si (c>=0 y ((plano y largo(ejes)!=2) o (no plano y largo(ejes)!=3))) o (plano y (campo(j,a,"giro")>=0 o campo(j,a,"altura")>=0)):
+            devolver error_operacion("El centro debe coincidir con la dimensión. El giro y la altura solo se usan en 3D.")
+        si aplicar:
+            si c>=0:
+                centro_x = j.num[ejes[0]]
+                centro_y = j.num[ejes[1]]
+                si no plano:
+                    centro_z = j.num[ejes[2]]
+            giro = numero_en(j,a,"giro",giro)
+            altura = numero_en(j,a,"altura",altura)
+            distancia = numero_en(j,a,"distancia",distancia)
+            repintar = verdadero
+    sino si nombre=="falcon_historial":
+        deshacer = texto_en(j,a,"accion","")=="deshacer"
+        si (deshacer y largo(atras)==0) o (no deshacer y largo(adelante)==0):
+            devolver error_operacion("No hay más pasos en esa dirección.")
+        si aplicar:
+            si deshacer:
+                ejecutar(3)
+            sino:
+                ejecutar(4)
+    sino si nombre=="falcon_guardar_escena":
+        si aplicar y (entrada_activo(ruta)!=0 o no guardar(falso)):
+            devolver error_operacion("No se guardó. Comprueba cambios externos o permisos.")
+    sino si nombre=="falcon_abrir_escena":
+        r = texto_en(j,a,"ruta","")
+        si actual!=guardado o no empieza_con(r,"escenas/") o directorio_activo(r)!="escenas" o no ruta_bien(r):
+            devolver error_operacion("Guarda primero y elige una ruta escenas/*.fscn del proyecto.")
+        fuente_nueva = archivo_mcp(r)
+        prueba = Documento(fuente_nueva)
+        si problema_rpc!="" o no documento_escena(prueba) o no vinculos_admitidos(prueba) o raiz_proyecto(raiz_mcp+r)!=raiz_mcp:
+            devolver error_operacion("La escena no se puede abrir en este proyecto.")
+        si aplicar y r!=escena_viva:
+            si no cargar_escena(raiz_mcp+r,fuente_nueva):
+                devolver error_operacion("No se pudo abrir la escena.")
+            escena_viva = r
+    sino:
+        devolver error_operacion("Acción de editor no admitida.")
+    devolver salida_viva("{{\"aplicado\":"+logico_mcp(aplicar)+",\"editor\":"+estado_editor_mcp()+"}}")
+
+func procesar_editor_mcp(s:texto,permiso:entero) -> texto:
+    si canal_publicado==0 o inicio_visible o codigo o ruta=="" o terminar:
+        devolver error_operacion("El editor necesita una escena abierta del proyecto conectado.")
+    ruta_real = normal_mcp(ruta)
+    si raiz_proyecto(ruta_real)!=raiz_mcp o no empieza_con(ruta_real,raiz_mcp):
+        devolver error_operacion("Cambió el proyecto del editor.")
+    escena_viva = subtexto(ruta_real,largo(raiz_mcp),largo(ruta_real))
+    si no ruta_bien(escena_viva) o directorio_activo(escena_viva)!="escenas":
+        devolver error_operacion("Escena fuera del proyecto.")
+    req = Documento(s)
+    si no analizar(req) o no sin_duplicados(req.j) o req.j.tipo[0]!=J_OBJETO o permiso<0 o permiso>2:
+        devolver error_operacion("Petición local inválida.")
+    nombre = texto_en(req.j,0,"name","")
+    a = campo(req.j,0,"arguments")
+    si cierto_en(req.j,a,"aplicar",falso) y (optimizando o op_ensayo>=0 o catalogo_visible o manipulando o GetCapture()!=0 o tomar(entrada)!=pendiente_valor):
+        devolver error_operacion("Termina la edición del inspector, el arrastre o la herramienta abierta antes de aplicar.")
+    problema_rpc = ""
+    nivel = minimo(permiso,nivel_editor_mcp)
+    edicion_mcp = nivel>=1
+    codigo_mcp = nivel>=2
+    vivo_mcp = verdadero
+    dentro_mcp = verdadero
+    especial_vivo = falso
+    texto_vivo = actual
+    reemplazo_vivo = ""
+    foco_vivo = ""
+    res = llamada_mcp(req,0)
+    si especial_vivo:
+        devolver control_editor_mcp(nombre,req.j,a)
+    si res=="":
+        devolver error_operacion("Herramienta sin permiso. Revisa Proyecto > Conexión MCP y el acceso del cliente.")
+    si reemplazo_vivo!="" y problema_rpc=="" y empieza_con(res,"\"isError\":false"):
+        i = seleccion
+        si foco_vivo!="":
+            nuevo_doc = Documento(reemplazo_vivo)
+            si no documento_escena(nuevo_doc):
+                devolver error_operacion("La propuesta no es una escena válida.")
+            i = buscar_id(nuevo_doc,foco_vivo)
+        si i<0 o no cambiar(reemplazo_vivo,i,0,verdadero):
+            devolver error_operacion("El editor no aplicó la propuesta.")
+        estado = "MCP · Cambio aplicado    /    Ctrl+Z para deshacer"
+    devolver res
+
+func mensaje_editor_mcp(pid:entero,serie:entero):
+    si canal_publicado==0 o pid<=0 o serie<=0:
+        devolver
+    h = buscar_mapa_mcp(nombre_envio(pid,serie),2)
+    si h==0:
+        devolver
+    p = MapViewOfFile(h,2,0,0,MAX_DATOS_MCP)
+    si p!=0:
+        b = Bufer(p,MAX_DATOS_MCP)
+        si leer_i32(b,0)==MARCA_MCP y leer_i64(b,8)==sesion_local y leer_i64(b,16)>=GetTickCount64():
+            poner_i32(b,0,1)
+            respuesta = procesar_editor_mcp(datos_canal(b,524288),leer_i32(b,24))
+            texto_vivo = ""
+            reemplazo_vivo = ""
+            si largo(bytes(respuesta))>=MAX_DATOS_MCP-CAB_MCP:
+                respuesta = error_operacion("Demasiados datos. Reduce el tamaño de página.")
+            poner_i32(b,4,poner_texto(b,CAB_MCP,respuesta)-1)
+            poner_i32(b,0,2)
+        UnmapViewOfFile(p)
+    CloseHandle(h)
+
+func publicacion() -> texto:
+    marca = base_modelos+"modelos/.falcon-sync"
+    si base_modelos != "" y existe_archivo(marca) y no es_carpeta(marca):
+        devolver leer_archivo(marca)
+    devolver ""
+
+func lista_texto(v:entero,m:entero,s:texto):
+    b = ancho(s)
+    SendMessageW(v,m,0,b.dir)
+    soltar_bufer(b)
+
+func valor_corto(n:entero) -> texto:
+    j = doc.j
+    si j.tipo[n] == J_TEXTO:
+        devolver j.txt[n]
+    si j.tipo[n] == J_LISTA o j.tipo[n] == J_OBJETO:
+        devolver reemplazar(reemplazar(reemplazar(tramo(doc,n),"\n",""),"\r","")," ","")
+    devolver tramo(doc,n)
+
+func cambiar_campo(i:entero):
+    si i < 0 o i >= largo(campos):
+        devolver
+    SendMessageW(inspector,390,i,0)
+    indice_valor = i
+    n = campos[i]
+    rotulo = nombres[i]
+    s = tramo(doc,n)
+    si doc.j.tipo[n] == J_TEXTO:
+        s = doc.j.txt[n]
+    sino si doc.j.tipo[n] == J_LISTA:
+        s = valor_corto(n)
+    poner(entrada,s)
+    pendiente_valor = tomar(entrada)
+    repintar = verdadero
+
+func propiedad(n:entero,nombre:texto):
+    si n < 0:
+        devolver
+    si doc.j.tipo[n] == J_OBJETO o doc.j.tipo[n] == J_NADA:
+        devolver
+    si doc.j.tipo[n] == J_LISTA:
+        para h en hijos(doc.j,n):
+            si doc.j.tipo[h] != J_NUMERO:
+                devolver
+    agregar(campos,n)
+    agregar(nombres,nombre)
+    agregar(campos_ui,nombre)
+    agregar(valores_ui,valor_corto(n))
+    lista_texto(inspector,384,nombre+"    "+valor_corto(n))
+
+func ver_enlaces(n:entero):
+    enlaces_nodo = []
+    clave = "senales"
+    si inspector_modo == 2:
+        clave = "grupos"
+    para h en hijos(doc.j,campo(doc.j,n,clave)):
+        agregar(enlaces_nodo,tramo(doc,h))
+
+func seleccionar(i:entero,prop:entero):
+    si i < 0 o i >= largo(doc.nodos):
+        devolver
+    si ficha_escena:
+        ficha_escena = falso
+        si inspector_modo == 0 y no catalogo_visible:
+            ShowWindow(inspector,5)
+            ShowWindow(entrada,5)
+    seleccion = i
+    marcar_nodo(i)
+    n = doc.nodos[i]
+    ver_enlaces(n)
+    j = doc.j
+    detalle = texto_en(j,n,"tipo","")+"    /    "+texto_en(j,n,"nombre","")
+    props_ui = campo(j,n,"props")
+    actual_glb = texto_en(j,props_ui,"malla","")
+    anterior_ui_trs = largo(matriz_ui)
+    matriz_ui = []
+    para clave_ui en ["posicion","rotacion","escala"]:
+        para valor_ui en hijos(j,campo(j,props_ui,clave_ui)):
+            agregar(matriz_ui,tramo(doc,valor_ui))
+    si anterior_ui_trs != largo(matriz_ui):
+        redimensionar = verdadero
+    campos = []
+    nombres = []
+    campos_ui = []
+    valores_ui = []
+    SendMessageW(inspector,11,0,0)
+    SendMessageW(inspector,388,0,0)
+    propiedad(campo(j,n,"nombre"),"Nombre")
+    propiedad(campo(j,n,"visible"),"Visible")
+    para h en hijos(j,campo(j,n,"props")):
+        propiedad(h,j.clave[h])
+    cambiar_campo(minimo(maximo(0,prop),largo(campos)-1))
+    SendMessageW(inspector,11,1,0)
+    InvalidateRect(inspector,0,verdadero)
+    repintar = verdadero
+
+func fila_nodo(ix:entero,grupo:entero,extra:entero):
+    n = doc.nodos[ix]
+    nombre = texto_en(doc.j,n,"nombre","?")
+    ojo_nodo = 1
+    si campo(doc.j,n,"visible") < 0:
+        ojo_nodo = -1
+    sino si no cierto_en(doc.j,n,"visible",verdadero):
+        ojo_nodo = 0
+    agregar(arbol_ojo,ojo_nodo)
+    agregar(arbol_fila,ix)
+    agregar(arbol_grupo,grupo)
+    agregar(arbol_nivel,doc.niveles[ix]+extra)
+    agregar(arbol_tipo,texto_en(doc.j,n,"tipo",""))
+    agregar(arbol_texto,nombre)
+    lista_texto(arbol,384,nombre)
+
+func filas_arbol():
+    SendMessageW(arbol,11,0,0)
+    SendMessageW(arbol,388,0,0)
+    arbol_fila = []
+    arbol_ojo = []
+    arbol_grupo = []
+    arbol_texto = []
+    arbol_tipo = []
+    arbol_nivel = []
+    ix = 0
+    mientras ix < cantidad_nodos_ui:
+        fin = ix+1
+        nombre = texto_en(doc.j,doc.nodos[ix],"nombre","")
+        mientras fin < cantidad_nodos_ui:
+            si doc.padres[fin] != doc.padres[ix] o texto_en(doc.j,doc.nodos[fin],"nombre","") != nombre:
+                romper
+            fin += 1
+        si fin-ix >= 4:
+            fila_nodo(ix,fin-ix,0)
+            si grupo_abierto == ix:
+                para j en rango(ix,fin):
+                    fila_nodo(j,0,1)
+        sino:
+            para j en rango(ix,fin):
+                fila_nodo(j,0,0)
+        ix = fin
+    SendMessageW(arbol,11,1,0)
+    InvalidateRect(arbol,0,verdadero)
+
+func marcar_nodo(i:entero):
+    para z en rango(largo(arbol_fila)):
+        k = arbol_fila[z]
+        si k == i y arbol_grupo[z]==0:
+            SendMessageW(arbol,390,z,0)
+            devolver
+        si arbol_grupo[z]>0 y i>=k y i<k+arbol_grupo[z] y grupo_abierto != k:
+            grupo_abierto = k
+            filas_arbol()
+            SendMessageW(arbol,390,z+1+i-k,0)
+            devolver
+
+func actualizar_arbol(i:entero,k:entero):
+    rehacer_listas = verdadero
+    cantidad_nodos_ui = largo(doc.nodos)
+    grupo_abierto = -1
+    filas_arbol()
+    seleccionar(minimo(i,cantidad_nodos_ui-1),k)
+    InvalidateRect(arbol,0,verdadero)
+    modificado = actual != guardado
+    titulo = texto_en(doc.j,doc.nodos[0],"nombre","Escena")
+    repintar = verdadero
+
+func encuadrar():
+    si codigo:
+        devolver
+    centro_x = 0.0
+    centro_y = 0.0
+    centro_z = 0.0
+    distancia = 26.0
+    si plano:
+        distancia = 420.0
+        si seleccion == 0:
+            centro_x = ancho_camara*0.5
+            centro_y = alto_camara*0.5
+            distancia = maximo(alto_camara*0.74,ancho_camara*0.67*maximo(1,visor_h)/maximo(1,visor_w))
+    i = seleccion
+    mientras i >= 0:
+        p = campo(doc.j,doc.nodos[i],"props")
+        a = vector_en(doc.j,p,"posicion",0.0)
+        centro_x += a[0]
+        centro_y += a[1]
+        centro_z += a[2]
+        si i == seleccion y i > 0 y no plano:
+            s = vector_en(doc.j,p,"escala",1.0)
+            distancia = maximo(4.0,2.4*maximo(abs(s[0]),maximo(abs(s[1]),abs(s[2]))))
+        i = doc.padres[i]
+    repintar = verdadero
+
+func cargar_escena(r:texto,s:texto) -> booleano:
+    d = Documento(s)
+    si no escena_valida(d) o no vinculos_admitidos(d):
+        devolver falso
+    apagar_vk()
+    doc = d
+    cobertura_2d = falso
+    mostrar_colisiones = verdadero
+    ver_vectores_gl = falso
+    prev_vectores = {}
+    limpiar_tomas_opt()
+    medicion_vk = []
+    cuadro_vk = 0
+    ruta = r
+    actualizar_pestanas()
+    reiniciar_glb(r)
+    vaciar_2d()
+    historial_us = []
+    muestras_visor = 0
+    ortografica = falso
+    ultima_publicacion = publicacion()
+    actual = s
+    guardado = s
+    codigo = falso
+    salida_abierta = texto_en(doc.j,0,"tipo","3D") == "2D"
+    contenido_salida = 0
+    inspector_modo = 0
+    en_grafo = falso
+    redimensionar = verdadero
+    pagina_recursos = 0
+    atras = []
+    adelante = []
+    ShowWindow(fuente,0)
+    para v en [arbol,buscar,inspector,entrada]:
+        ShowWindow(v,5)
+    poner(buscar,"")
+    ShowWindow(lienzo,5)
+    plano = texto_en(doc.j,0,"tipo","3D") == "2D"
+    si plano:
+        configurar_2d()
+    opciones = ["Malla3D","Luz3D","Camara3D","Personaje3D","Nodo3D","Entorno","VolumenLumbre","Coche3D"]
+    si plano:
+        opciones = ["Sprite","Personaje2D","Plataforma","Colision","Nodo2D","Camara2D","Fondo","Area2D","Particulas2D","Mosaicos"]
+    para t en ["Interfaz","Etiqueta","Boton","PanelUI","Sonido","Temporizador"]:
+        agregar(opciones,t)
+    si plano:
+        ultima_2d = ruta
+    sino:
+        ultima_3d = ruta
+    titulo = texto_en(doc.j,doc.nodos[0],"nombre","Escena")
+    estado = "Escena nueva"
+    si ruta != "":
+        estado = ruta
+    actualizar_arbol(0,0)
+    si ruta != "":
+        mostrar_ficha()
+    giro = -24.0
+    altura = 22.0
+    encuadrar()
+    si no plano y ruta != "":
+        preparar_glb(doc)
+        si largo(rutas_glb) > 0:
+            estado = "{largo(rutas_glb)} GLB    /    {caras_glb} triángulos únicos    /    {fallidos} errores"
+            para ix en rango(cantidad_nodos_ui):
+                nodo_cam = doc.nodos[ix]
+                si texto_en(doc.j,nodo_cam,"tipo","") == "Camara3D" y cierto_en(doc.j,campo(doc.j,nodo_cam,"props"),"actual",falso):
+                    seleccion = ix
+                    encuadrar()
+                    seleccion = 0
+                    altura = 0.0
+                    giro = 0.0
+                    centro_z -= 9.0
+                    centro_y += 0.85
+                    distancia = 9.0
+                    romper
+    devolver verdadero
+
+func abrir(r:texto) -> booleano:
+    si entrada_activo(r) != 0 o (directorio_activo(r) == "" y no termina_con(minusculas(r),".falcon")):
+        devolver falso
+    si extension_activo(r)=="rau" y no cabecera_activo(r):
+        devolver falso
+    s = leer_archivo(r)
+    si termina_con(minusculas(r),".falcon"):
+        pro = Documento(s)
+        si no analizar(pro) o no vinculos_admitidos(pro):
+            devolver falso
+        rel = texto_en(pro.j,0,"escena_principal","")
+        si no relativa_valida(rel) o no termina_con(minusculas(rel),".fscn"):
+            devolver falso
+        devolver abrir(padre_ruta(r)+rel)
+    si termina_con(minusculas(r),".fscn"):
+        devolver cargar_escena(r,s)
+    si no (termina_con(minusculas(r),".rau") o termina_con(minusculas(r),".bp") o termina_con(minusculas(r),".mat")):
+        devolver falso
+    si largo(bytes(s)) > 4000000:
+        devolver falso
+    si extension_activo(r) != "rau":
+        datos_abrir = Documento(s)
+        si no analizar(datos_abrir) o no vinculos_admitidos(datos_abrir):
+            devolver falso
+    apagar_vk()
+    ficha_escena = falso
+    codigo = verdadero
+    salida_abierta = no termina_con(minusculas(r),".mat")
+    contenido_salida = 0
+    redimensionar = verdadero
+    matriz_ui = []
+    ruta = r
+    guardado = s
+    actualizar_pestanas()
+    titulo = subtexto(r,largo(padre_ruta(r)),largo(r))
+    estado = ruta
+    cantidad_nodos_ui = 0
+    detalle = "Edición de texto"
+    rotulo = ""
+    SendMessageW(arbol,388,0,0)
+    SendMessageW(inspector,388,0,0)
+    poner(entrada,"")
+    poner(fuente,reemplazar(reemplazar(s,"\r\n","\n"),"\n","\r\n"))
+    ShowWindow(lienzo,0)
+    para v en [arbol,buscar,inspector,entrada]:
+        ShowWindow(v,0)
+    en_grafo = leer_grafo(s,r)
+    nodo_g = -1
+    campo_nodo = ""
+    historia_g = []
+    resumen_codigo = dividir(s,"\n")
+    si programando():
+        preparar_programacion()
+        scripts_r = [titulo]
+        rutas_r = [ruta]
+        pagina_r = 0
+        ver_carpeta(3)
+        para f en archivos_ui:
+            si termina_con(minusculas(f),".rau") y (minusculas(f) != minusculas(titulo) o minusculas(reemplazar(padre_ruta(ruta),"\\","/")) != minusculas(reemplazar(base_archivos()+directorio_ui,"\\","/"))):
+                agregar(scripts_r,f)
+                agregar(rutas_r,base_archivos()+directorio_ui+f)
+    sino:
+        SendMessageW(fuente,48,mono,1)
+    si en_grafo:
+        ShowWindow(fuente,0)
+    sino:
+        ShowWindow(fuente,5)
+        SetFocus(fuente)
+    modificado = falso
+    repintar = verdadero
+    devolver verdadero
+
+func guardar(como:booleano) -> booleano:
+    si no codigo y tomar(entrada) != pendiente_valor:
+        aplicar_valor()
+        si tomar(entrada) != pendiente_valor:
+            devolver falso
+    destino = ruta
+    s = actual
+    si codigo:
+        s = tomar(fuente)
+        si no contiene(guardado,"\r\n"):
+            s = reemplazar(s,"\r\n","\n")
+        si no termina_con(minusculas(ruta),".rau"):
+            datos_guardar = Documento(s)
+            si no analizar(datos_guardar) o no vinculos_admitidos(datos_guardar):
+                estado = "Revisa el JSON y las referencias. Solo se admiten scripts Rau."
+                devolver falso
+    sino si como o destino == "":
+        destino = elegir_ruta(principal,verdadero)
+        si destino == "":
+            devolver falso
+        si directorio_activo(destino)!="escenas":
+            estado = "Usa la extensión .fscn"
+            devolver falso
+    si destino == ruta y s == guardado y ruta != "":
+        modificado = falso
+        devolver verdadero
+    si destino != ruta y existe_archivo(destino):
+        estado = "Elige un nombre nuevo para la copia."
+        devolver falso
+    si no escribir_seguro(destino,s,guardado,destino != ruta):
+        estado = "Error al guardar. Comprueba permisos y cambios externos."
+        devolver falso
+    guardado = s
+    si no codigo y destino != ruta:
+        reiniciar_glb(destino)
+        rehacer_listas = verdadero
+    ruta = destino
+    actualizar_pestanas()
+    si no codigo:
+        si plano:
+            ultima_2d = destino
+        sino:
+            ultima_3d = destino
+    modificado = falso
+    estado = "Guardado    /    "+ruta
+    devolver verdadero
+
+func continuar_cambio() -> booleano:
+    si no modificado y (codigo o tomar(entrada) == pendiente_valor):
+        devolver verdadero
+    r = aviso(principal,"¿Guardar los cambios antes de continuar?",35)
+    si r == 6:
+        devolver guardar(falso)
+    devolver r == 7
+
+func cambiar(s:texto,i:entero,k:entero,registrar:booleano) -> booleano:
+    si actual == s:
+        devolver verdadero
+    d = Documento(s)
+    si no escena_valida(d) o no vinculos_admitidos(d):
+        estado = "Revisa los datos. Solo se admiten scripts Rau."
+        devolver falso
+    si registrar:
+        agregar(atras,actual)
+        si largo(atras) > 24:
+            sacar(atras,0)
+        adelante = []
+    si sesion_vk != 0 o reanudar_vk:
+        apagar_vk()
+        reanudar_vk = verdadero
+        SetTimer(principal,82,450,0)
+    medicion_vk = []
+    cuadro_vk = 0
+    actual = s
+    doc = d
+    actualizar_arbol(i,k)
+    estado = "Escena editada    /    Ctrl + S para guardar"
+    devolver verdadero
+
+func aplicar_valor():
+    i = indice_valor
+    si i < 0 o i >= largo(campos):
+        devolver
+    n = campos[i]
+    s = tomar(entrada)
+    tipo = doc.j.tipo[n]
+    si tipo == J_TEXTO:
+        s = comillas(s)
+    v = Documento(s)
+    si no analizar(v) o v.j.tipo[0] != tipo:
+        estado = "Valor inválido. Usa el mismo tipo que el original."
+        devolver
+    si tipo == J_LISTA:
+        si largo(hijos(v.j,0)) != largo(hijos(doc.j,n)):
+            estado = "Conserva el número de componentes del vector."
+            devolver
+        para h en hijos(v.j,0):
+            si v.j.tipo[h] != J_NUMERO:
+                estado = "El vector necesita números."
+                devolver
+    cambiar(sustituir(doc,doc.inicio[n],doc.fin[n],s),seleccion,i,verdadero)
+    SetFocus(arbol)
+
+func confirmar_entrada() -> booleano:
+    si tomar(entrada) != pendiente_valor:
+        aplicar_valor()
+        si tomar(entrada) != pendiente_valor:
+            marcar_nodo(seleccion)
+            SendMessageW(inspector,390,indice_valor,0)
+            SetFocus(entrada)
+            repintar = verdadero
+            devolver falso
+    devolver verdadero
+
+func plantilla(t:texto) -> texto:
+    serie += 1
+    id = "rau{GetTickCount64()}_{serie}"
+    devolver "{{\"id\":\"{id}\",\"nombre\":\"{t}\",\"tipo\":\"{t}\",\"props\":"+valores_nodo(t)+",\"hijos\":[],\"script\":null,\"blueprint\":null,\"exportados\":{{}},\"grupos\":[],\"senales\":[],\"visible\":true}}"
+
+func nueva(dim:texto):
+    raiz = plantilla("Nodo"+dim)
+    cargar_escena("","{{\"formato\":\"falcon-escena\",\"version\":1,\"tipo\":\"{dim}\",\"raiz\":"+raiz+"}}")
+
+func agregar_nodo(t:texto):
+    insertar_nodo(plantilla(t))
+
+func importar_modelo(archivo:texto):
+    base = reemplazar(raiz_proyecto(ruta),"\\","/")
+    nombre = reemplazar(archivo,"\\","/")
+    si plano o codigo o base == "" o no cabecera_activo(archivo):
+        estado = "Guarda una escena 3D y elige un modelo GLB válido."
+        devolver
+    si no empieza_con(minusculas(nombre),minusculas(base)):
+        entrada_glb = importar_activo(base,archivo,"modelos")
+        si entrada_glb == "":
+            estado = resultado_importar
+            devolver
+        nombre = base+entrada_glb
+    rel = subtexto(nombre,largo(base),largo(nombre))
+    si no revisar_relativa(base,rel) o directorio_activo(rel)!="modelos" o extension_activo(rel)!="glb":
+        estado = "El modelo debe tener extensión .glb"
+        devolver
+    modelo = Documento(plantilla("Malla3D"))
+    si analizar(modelo):
+        campo_malla = campo(modelo.j,campo(modelo.j,0,"props"),"malla")
+        si campo_malla >= 0:
+            s_modelo = sustituir(modelo,modelo.inicio[campo_malla],modelo.fin[campo_malla],comillas(rel))
+            si empieza_con(rel,"personajes/"):
+                actor = Documento(plantilla("Personaje3D"))
+                si analizar(actor):
+                    hijos_actor = campo(actor.j,0,"hijos")
+                    s_modelo = sustituir(actor,actor.inicio[hijos_actor],actor.fin[hijos_actor],"["+s_modelo+"]")
+            insertar_nodo(s_modelo)
+
+func insertar_nodo(s:texto):
+    h = campo(doc.j,doc.nodos[seleccion],"hijos")
+    si h < 0 o doc.j.tipo[h] != J_LISTA:
+        estado = "Este nodo no admite hijos."
+        devolver
+    insercion = doc.fin[h]-1
+    si doc.j.hijo[h] >= 0:
+        s = ",\n"+s
+    i = seleccion+1
+    mientras i < largo(doc.niveles):
+        si doc.niveles[i] <= doc.niveles[seleccion]:
+            romper
+        i += 1
+    cambiar(sustituir(doc,insercion,insercion,s),i,0,verdadero)
+
+func eliminar_nodo():
+    si seleccion <= 0:
+        devolver
+    n = doc.nodos[seleccion]
+    p = doc.padres[seleccion]
+    a = doc.inicio[n]
+    b = doc.fin[n]
+    si doc.j.sig[n] >= 0:
+        b = doc.inicio[doc.j.sig[n]]
+    sino:
+        para h en hijos(doc.j,campo(doc.j,doc.nodos[p],"hijos")):
+            si doc.j.sig[h] == n:
+                a = doc.fin[h]
+    cambiar(sustituir(doc,a,b,""),p,0,verdadero)
+
+func actualizar_pbr(props:entero,clave:texto,valor:texto):
+    pbr = campo(doc.j,props,"pbr")
+    si pbr >= 0 y doc.j.tipo[pbr] != J_OBJETO:
+        estado = "El bloque PBR debe ser un objeto."
+        devolver
+    si clave == "":
+        si pbr >= 0:
+            cambiar(sustituir(doc,doc.inicio[pbr],doc.fin[pbr],"{{}}"),seleccion,0,verdadero)
+        devolver
+    destino_pbr = pbr
+    si clave == "material" o clave=="animaciones_3d":
+        destino_pbr = props
+    existente = campo(doc.j,destino_pbr,clave)
+    si existente >= 0:
+        cambiar(sustituir(doc,doc.inicio[existente],doc.fin[existente],comillas(valor)),seleccion,0,verdadero)
+        devolver
+    linea = comillas(clave)+":"+comillas(valor)
+    si destino_pbr < 0:
+        destino_pbr = props
+        linea = "\"pbr\":{{"+linea+"}}"
+    si doc.j.hijo[destino_pbr] >= 0:
+        linea = ","+linea
+    pos_pbr = doc.fin[destino_pbr]-1
+    cambiar(sustituir(doc,pos_pbr,pos_pbr,linea),seleccion,0,verdadero)
+
+func menu_pbr():
+    si no empieza_con(detalle,"Malla3D") o no confirmar_entrada():
+        devolver
+    si ruta == "" o base_modelos == "":
+        estado = "Guarda la escena dentro de un proyecto antes de añadir mapas."
+        devolver
+    props = campo(doc.j,doc.nodos[seleccion],"props")
+    material_actual = texto_en(doc.j,props,"material","")
+    campos_pbr = ["material","albedo","normal","rugosidad","metalico","oclusion","emision","altura","orm"]
+    items = ["Asignar material    "+material_actual]
+    etiquetas = ["Material","Albedo","Normal","Rugosidad","Metálico","Oclusión","Emisión","Altura","ORM   ·   AO / rugosidad / metal"]
+    archivo_mat = Documento("{{}}")
+    si relativa_valida(material_actual) y existe_archivo(base_modelos+material_actual) y termina_con(minusculas(material_actual),".mat"):
+        archivo_mat = Documento(leer_archivo(base_modelos+material_actual))
+    valido_mat = analizar(archivo_mat)
+    para ix en rango(1,largo(campos_pbr)):
+        heredado = "—"
+        si valido_mat:
+            heredado = texto_en(archivo_mat.j,campo(archivo_mat.j,0,"pbr"),campos_pbr[ix],"—")
+        nombre_mapa = texto_en(doc.j,campo(doc.j,props,"pbr"),campos_pbr[ix],heredado)
+        agregar(items,etiquetas[ix]+"    "+nombre_mapa)
+    agregar(items,"Normal   ·   OpenGL (+Y)")
+    agregar(items,"Normal   ·   DirectX (−Y)")
+    agregar(items,"Restablecer mapas locales")
+    op = menu_opciones(principal,items)
+    si op == 0:
+        devolver
+    si op == largo(items):
+        actualizar_pbr(props,"","")
+        devolver
+    si op==largo(items)-1 o op==largo(items)-2:
+        convencion_y = "opengl"
+        si op==largo(items)-1:
+            convencion_y = "directx"
+        actualizar_pbr(props,"normal_y",convencion_y)
+        devolver
+    filtro = "*.png;*.jpg;*.jpeg;*.bmp"
+    si op == 1:
+        filtro = "*.mat"
+    elegido = reemplazar(dialogo_archivo(principal,falso,filtro),"\\","/")
+    si elegido == "":
+        devolver
+    base_pbr = reemplazar(base_modelos,"\\","/")
+    si no empieza_con(minusculas(elegido),minusculas(base_pbr)):
+        estado = "Elige un recurso de la carpeta del proyecto."
+        devolver
+    relativo = subtexto(elegido,largo(base_pbr),largo(elegido))
+    si no revisar_relativa(base_pbr,relativo) o directorio_activo(relativo)=="" o no cabecera_activo(elegido) o (op==1 y extension_activo(elegido)!="mat") o (op!=1 y no contiene(["png","jpg","jpeg","bmp"],extension_activo(elegido))):
+        estado = "Elige un material o una imagen compatible del proyecto."
+        devolver
+    si relativa_valida(relativo):
+        actualizar_pbr(props,campos_pbr[op-1],relativo)
+
+func menu_superior(menu_id:entero) -> entero:
+    acciones: lista[entero] = []
+    opciones_ui: lista[texto] = []
+    si programando() y menu_id == 65:
+        aviso(principal,"Rau   ·   Edición de scripts\n\nCtrl+Espacio   Completar un nombre\nF1   Consultar una palabra o saltar a su definición\nTab / Mayús+Tab   Ajustar sangría\nCtrl+F   Buscar en el archivo\nF3 / Mayús+F3   Siguiente o anterior\nF8   Revisar delimitadores\nF11   Modo foco\nCtrl + / − / 0   Tamaño de letra\nCtrl+S   Guardar",64)
+        devolver 0
+    sino si programando() y menu_id == 23:
+        acciones = [716,701,704,715,719,708]
+        opciones_ui = ["Deshacer     Ctrl+Z","Buscar en el script     Ctrl+F","Modo foco     F11","Restablecer letra     Ctrl+0","Nuevo script…","Problemas"]
+    sino si programando() y menu_id == 22:
+        acciones = [708,709]
+        opciones_ui = ["Revisar delimitadores","Salida"]
+    sino si menu_id == 20:
+        acciones = [6,5,1,2,7,8,9,99]
+        opciones_ui = ["Nueva escena 2D","Nueva escena 3D","Abrir…     Ctrl+O","Guardar     Ctrl+S","Guardar en…","Añadir nodo","Eliminar selección","Cerrar editor"]
+    sino si menu_id == 21:
+        acciones = [199,314,290,24,310,311,41,312,313,42,15,14]
+        opciones_ui = ["Gestor de proyectos","Conexión MCP · ChatGPT y Claude…","Optimización     Ctrl+6","Recursos     Ctrl+5","Importar archivos…     Ctrl+I","Crear paquete de datos…","Importar modelo…","Actualizar GLB seleccionado…","Restaurar GLB seleccionado…","Abrir material…","Abrir en Blender     F7","Recargar modelos     F6"]
+    sino si menu_id == 22:
+        acciones = [13,85,63,64,12]
+        opciones_ui = ["Vista Vulkan     F5","Revisar referencias","Salida","Rendimiento","Alambre"]
+        si plano:
+            acciones = [63,64,12]
+            opciones_ui = ["Salida","Rendimiento","Cuadrícula"]
+    sino si menu_id == 23:
+        acciones = [3,4,26,11,62]
+        opciones_ui = ["Deshacer     Ctrl+Z","Rehacer     Ctrl+Y","Buscar nodo     Ctrl+F","Encuadrar selección     F","Miniaturas de modelos"]
+    sino:
+        aviso(principal,"Ctrl+1   2D     Ctrl+2   3D     Ctrl+3   Blueprints     Ctrl+4   Rau     Ctrl+5   Recursos\nCtrl+6   Optimización\nCtrl+S   Guardar     Ctrl+O   Abrir     Ctrl+F   Buscar nodo\nF   Encuadrar     F5   Vulkan     F6   Recargar     F7   Blender\nRatón derecho   Orbitar     Botón central   Desplazar     Rueda   Zoom",64)
+        devolver 0
+    elegida = menu_opciones(principal,opciones_ui)
+    si elegida > 0:
+        devolver acciones[elegida-1]
+    devolver 0
+
+func ejecutar(comando:entero):
+    repintar = verdadero
+    si ampliar_173:
+        si comando == 99:
+            terminar = verdadero
+        si comando == 103:
+            elegido = dibujar(doc,seleccion,visor_w,visor_h,punto_x,punto_y)
+            si elegido>=0 y elegido<largo(doc.nodos):
+                seleccion = elegido
+                escoger_173 = texto_en(doc.j,doc.nodos[elegido],"id","")
+            SetFocus(lienzo)
+        devolver
+    si op_ensayo >= 0 y comando != 296:
+        si comando == 99:
+            terminar_ensayo(falso)
+        sino:
+            devolver
+    si comando == 296:
+        paso_ensayo()
+        devolver
+    si optimizando:
+        si comando == 291:
+            atender_opt(opt_click(gx_click,gy_click))
+        sino si comando == 292 o comando == 293:
+            inicio_opt = minimo(maximo(0,largo(filas_opt)-capacidad_opt()),maximo(0,inicio_opt+(585-2*comando)*3))
+        sino si comando == 99 y cerrar_opt(falso) y solicitud_173=="":
+            ejecutar(99)
+        devolver
+    si comando >= 350 y comando <= 350+largo(carpetas_proyecto):
+        ver_carpeta(comando-351)
+        devolver
+    si comando == 314:
+        menu_mcp()
+        devolver
+    si comando == 310:
+        importar_biblioteca()
+        devolver
+    si comando == 312 o comando == 313:
+        revision_modelo(comando==313)
+        devolver
+    si comando == 311:
+        exportar_datos()
+        devolver
+    si comando == 290:
+        abrir_opt()
+        devolver
+    si en_grafo y comando >= 81 y comando <= 84:
+        modificar_grafo(comando)
+        devolver
+    si comando == 264:
+        cache_g = carpeta_app+"consulta-github.json"
+        si existe_archivo(cache_g) o GetTickCount64()-espera_g > 18000:
+            espera_g = 0
+            KillTimer(principal,93)
+            estado_release = "Sin respuesta de GitHub."
+            si existe_archivo(cache_g):
+                leer_versiones(leer_archivo(cache_g))
+        devolver
+    si comando == 199:
+        si continuar_cambio():
+            entrar_gestor()
+        devolver
+    si inicio_visible:
+        si comando == 200:
+            comando = click_g(gx_click,gy_click)
+        atender_inicio(comando)
+        devolver
+    si programando() y comando >= 700:
+        si comando == 700:
+            comando = click_g(gx_click,gy_click)
+        si comando == 719:
+            nuevo_script()
+        sino si comando >= 1000 y comando < 1000+largo(rutas_r):
+            siguiente = rutas_r[comando-1000]
+            si siguiente != ruta y continuar_cambio() y no abrir(siguiente):
+                aviso(principal,"No se pudo abrir el script.",48)
+        sino:
+            control_r(comando)
+        devolver
+    si comando == 77:
+        op_nuevo = menu_opciones(principal,["Nueva escena 2D","Nueva escena 3D","Abrir documento…"])
+        opciones_nuevo = [0,6,5,1]
+        si op_nuevo > 0:
+            ejecutar(opciones_nuevo[op_nuevo])
+        devolver
+    si comando >= 78 y comando <= 80:
+        anterior_doc = ruta
+        indice_doc = maximo(1,comando-78)
+        destino_doc = ""
+        si indice_doc < largo(recientes_ui):
+            destino_doc = recientes_ui[indice_doc]
+        si continuar_cambio():
+            si destino_doc == "":
+                nueva("3D")
+            sino si no abrir(destino_doc):
+                estado = "No se pudo recuperar el documento"
+                devolver
+            si comando == 78:
+                otras: lista[texto] = []
+                para f en recientes_ui:
+                    si f != anterior_doc o f == ruta:
+                        agregar(otras,f)
+                recientes_ui = otras
+        devolver
+    si comando >= 71 y comando <= 76:
+        catalogo_estado(verdadero)
+        ver_carpeta(comando-71)
+        devolver
+    si comando >= 66 y comando <= 68 y no codigo:
+        si comando == 66 y ficha_escena y inspector_modo == 0:
+            seleccionar(0,0)
+            devolver
+        inspector_modo = comando-66
+        ver_enlaces(doc.nodos[seleccion])
+        para v en [inspector,entrada]:
+            si inspector_modo == 0 y no ficha_escena:
+                ShowWindow(v,5)
+            sino:
+                ShowWindow(v,0)
+        devolver
+    si comando == 24:
+        catalogo_estado(no catalogo_visible)
+        devolver
+    si comando >= 50 y comando <= 59:
+        ver_carpeta(comando-51)
+        devolver
+    si comando == 60:
+        si elegido_ui < 0 o elegido_ui >= largo(archivos_ui):
+            devolver
+        f = base_archivos()+directorio_ui+archivos_ui[elegido_ui]
+        t = minusculas(f)
+        si termina_con(t,".anim3d") y no codigo y no plano:
+            vincular_clip(directorio_ui+archivos_ui[elegido_ui])
+        sino si termina_con(t,".glb") y no codigo y no plano:
+            si confirmar_entrada():
+                catalogo_estado(falso)
+                importar_modelo(f)
+        sino si no codigo y (termina_con(t,".wav") o (plano y contiene(["png","jpeg","jpg","gif","bmp"],extension_activo(t)))):
+            si confirmar_entrada():
+                catalogo_estado(falso)
+                insertar_desde_archivo(directorio_ui+archivos_ui[elegido_ui])
+        sino si es_visual(t) o termina_con(t,".fscn") o termina_con(t,".rau"):
+            si continuar_cambio():
+                catalogo_estado(falso)
+                si no abrir(f):
+                    estado = "No se pudo abrir "+f
+        devolver
+    si catalogo_visible y comando == 0:
+        devolver
+    si catalogo_visible:
+        catalogo_estado(falso)
+    si comando == 61:
+        devolver
+    si (comando >= 20 y comando <= 23) o comando == 65:
+        op = menu_superior(comando)
+        si op != 0:
+            ejecutar(op)
+        devolver
+    si comando >= 86 y comando <= 89:
+        herramienta_ui = comando-86
+        textos = ["Seleccionar","Mover    ·    Arrastra el objeto","Rotar    ·    Arrastra el objeto","Escalar    ·    Arrastra el objeto"]
+        estado = textos[herramienta_ui]
+        devolver
+    si comando == 90 y no codigo y herramienta_ui > 0:
+        transformar_ui()
+        devolver
+    si comando == 91 y no codigo y no plano y sesion_vk == 0:
+        op = menu_opciones(principal,["Perspectiva","Ortográfica"])
+        si op > 0:
+            ortografica = op == 2
+        devolver
+    si comando == 85:
+        diagnosticar()
+        salida_abierta = no salida_abierta o contenido_salida != 2
+        contenido_salida = 2
+        redimensionar = verdadero
+        devolver
+    si comando == 63 o comando == 64:
+        salida_abierta = no salida_abierta o contenido_salida != comando-63
+        contenido_salida = comando-63
+        redimensionar = verdadero
+        devolver
+    objetivo = 0
+    si comando == 101:
+        objetivo = SendMessageW(arbol,392,0,0)
+    sino si comando == 102:
+        objetivo = SendMessageW(inspector,392,0,0)
+    si no codigo y (comando == 8 o comando == 9 o comando >= 101 o comando == 3 o comando == 4):
+        si no confirmar_entrada():
+            devolver
+    si comando == 43 o comando == 44:
+        extension = ".rau"
+        clave_logica = "script"
+        si comando == 44:
+            extension = ".bp"
+            clave_logica = "blueprint"
+        base_logica = base_archivos()
+        para f en recientes_ui:
+            si termina_con(minusculas(f),extension) y raiz_proyecto(f) == base_logica y existe_archivo(f):
+                si f != ruta y continuar_cambio() y no abrir(f):
+                    estado = "No se pudo abrir "+f
+                devolver
+        si no codigo y base_logica != "" y seleccion >= 0 y seleccion < largo(doc.nodos):
+            vinculo = texto_en(doc.j,doc.nodos[seleccion],clave_logica,"")
+            si relativa_valida(vinculo) y termina_con(minusculas(vinculo),extension) y existe_archivo(base_logica+vinculo):
+                si continuar_cambio() y no abrir(base_logica+vinculo):
+                    estado = "No se pudo abrir "+vinculo
+                devolver
+        ver_carpeta(comando-40)
+        para f en archivos_ui:
+            si termina_con(minusculas(f),extension):
+                si continuar_cambio() y no abrir(base_logica+directorio_ui+f):
+                    estado = "No se pudo abrir "+f
+                devolver
+        si comando == 43:
+            eleccion = menu_opciones(principal,["Nuevo script Rau…","Abrir script…"])
+            si eleccion == 1:
+                nuevo_script()
+            si eleccion != 2:
+                devolver
+    si comando == 99:
+        si continuar_cambio():
+            terminar = verdadero
+    sino si comando == 1 o (comando >= 40 y comando <= 45):
+        archivo = ""
+        si comando == 1:
+            archivo = elegir_ruta(principal,falso)
+        sino:
+            directorios_ui = ["escenas","modelos","materiales","scripts","blueprints","texturas"]
+            filtros_ui = ["*.fscn","*.glb","*.mat","*.rau","*.bp","*.png;*.jpg;*.jpeg"]
+            carpeta_actual = base_archivos()
+            sugerida = carpeta_actual+directorios_ui[comando-40]
+            si existe_archivo(sugerida) y es_carpeta(sugerida):
+                carpeta_actual = sugerida
+            archivo = dialogo_carpeta(principal,falso,filtros_ui[comando-40],carpeta_actual)
+        si comando == 45:
+            si archivo != "":
+                estado = archivo
+            devolver
+        si termina_con(minusculas(archivo),".glb"):
+            si codigo o confirmar_entrada():
+                importar_modelo(archivo)
+        sino si archivo != "" y continuar_cambio() y no abrir(archivo):
+            estado = "No se pudo abrir el archivo."
+    sino si comando == 2 o comando == 7:
+        si comando == 7 y codigo:
+            estado = "Guardar en está disponible para escenas."
+        sino:
+            si no guardar(comando==7) y programando():
+                aviso(principal,estado,48)
+    sino si comando == 27 y codigo:
+        ShowWindow(entrada,0)
+        nodo_g = -1
+        campo_nodo = ""
+        historia_g = []
+        si en_grafo:
+            en_grafo = falso
+            ShowWindow(fuente,5)
+            SetFocus(fuente)
+        sino si leer_grafo(tomar(fuente),ruta):
+            ShowWindow(fuente,0)
+            en_grafo = verdadero
+        sino:
+            estado = "No hay un grafo válido para mostrar."
+    sino si comando == 28 o comando == 29:
+        destino_tab = ultima_2d
+        si comando == 29:
+            destino_tab = ultima_3d
+        si continuar_cambio():
+            si destino_tab != "":
+                si no abrir(destino_tab):
+                    estado = "No se pudo recuperar la escena"
+            sino si comando == 28:
+                nueva("2D")
+            sino:
+                nueva("3D")
+    sino si comando == 5 o comando == 6:
+        si continuar_cambio():
+            si comando == 5:
+                nueva("3D")
+            sino:
+                nueva("2D")
+    sino si codigo:
+        si comando == 3:
+            SendMessageW(fuente,199,0,0)
+    sino si comando == 3 y largo(atras) > 0:
+        agregar(adelante,actual)
+        cambiar(sacar(atras),seleccion,0,falso)
+    sino si comando == 4 y largo(adelante) > 0:
+        agregar(atras,actual)
+        cambiar(sacar(adelante),seleccion,0,falso)
+    sino si comando == 8:
+        k = menu_opciones(principal,opciones)-1
+        si k >= 0 y k < largo(opciones):
+            agregar_nodo(opciones[k])
+    sino si comando == 9 y seleccion > 0:
+        si aviso(principal,"¿Eliminar el nodo seleccionado y todos sus hijos?",36)==6:
+            eliminar_nodo()
+    sino si comando == 10:
+        aplicar_valor()
+    sino si comando == 11:
+        encuadrar()
+    sino si comando == 12:
+        apagar_vk()
+        si plano:
+            rejilla_2d = no rejilla_2d
+        sino:
+            alambre = no alambre
+    sino si comando == 13 y no plano:
+        si sesion_vk != 0 o reanudar_vk:
+            apagar_vk()
+            estado = "Edición de escena"
+            devolver
+        si no confirmar_entrada() o (ruta == "" y no guardar(falso)):
+            devolver
+        raiz_dir = raiz_proyecto(ruta)
+        rel = subtexto(ruta,largo(raiz_dir),largo(ruta))
+        carpeta = subtexto(raiz_dir,0,largo(raiz_dir)-1)
+        medicion_vk = []
+        cuadro_vk = 0
+        detalle_vk = []
+        ventana_vk = []
+        sesion_vk = GetTickCount64()
+        memoria_vk = compartir_escena(lienzo,sesion_vk,actual)
+        si memoria_vk == 0:
+            apagar_vk()
+            estado = "No se pudo compartir la escena con Vulkan (máximo 64 MiB)."
+            devolver
+        pulso_vk = sesion_vk
+        enviar_camara()
+        SetPropW(lienzo,claves_vk.dir,sesion_vk)
+        SetPropW(lienzo,direccion(claves_vk,448),0)
+        si lanzar_visor(principal,carpeta_app+"VisorRau.exe",carpeta,rel,lienzo,sesion_vk):
+            SetTimer(principal,81,500,0)
+            estado = "Vulkan    /    Cámara del editor    /    F5 para volver"
+        sino:
+            apagar_vk()
+            estado = "No se encontró VisorRau.exe junto al editor."
+    sino si comando == 14 y no plano:
+        si no confirmar_entrada():
+            devolver
+        restaurar_vk = sesion_vk != 0 o reanudar_vk
+        apagar_vk()
+        reiniciar_glb(ruta)
+        paquete_sync = publicacion()
+        mensaje_sync = "Recarga"
+        si paquete_sync != "" y paquete_sync != ultima_publicacion:
+            relativa_sync = reemplazar(subtexto(ruta,largo(base_modelos),largo(ruta)),"\\","/")
+            propuesta = mezclar_trs(doc,Documento(paquete_sync),relativa_sync)
+            si propuesta == "":
+                mensaje_sync = "Conflicto de Blender o escena distinta. Se conservó la escena"
+            sino si propuesta != actual:
+                si cambiar(propuesta,seleccion,indice_valor,verdadero):
+                    mensaje_sync = "Blender    /    Ctrl+Z deshace, Ctrl+S guarda"
+            ultima_publicacion = paquete_sync
+        preparar_glb(doc)
+        rehacer_listas = verdadero
+        si restaurar_vk:
+            reanudar_vk = verdadero
+            SetTimer(principal,82,450,0)
+        estado = mensaje_sync+"    /    {largo(rutas_glb)} GLB    /    {fallidos} errores"
+    sino si comando == 15 y no plano:
+        si no guardar(falso):
+            devolver
+        base = raiz_proyecto(ruta)
+        estado = "Configura editor.blender en proyecto.falcon y comprueba Blender 4.5."
+        si base != "" y existe_archivo(base+"proyecto.falcon"):
+            pro = Documento(leer_archivo(base+"proyecto.falcon"))
+            si analizar(pro):
+                blend = texto_en(pro.j,campo(pro.j,0,"editor"),"blender","")
+                si revisar_relativa(base,blend) y directorio_activo(blend)=="modelos" y termina_con(minusculas(blend),".blend") y respaldar_antes_blender(base) y lanzar_blender(principal,carpeta_app,base+blend,subtexto(ruta,largo(base),largo(ruta))):
+                    estado = "Blender    /    Publicar mallas en Falcon    /    F6 para actualizar"
+    sino si comando == 62:
+        mostrar_recursos = no mostrar_recursos
+        redimensionar = verdadero
+    sino si comando == 26:
+        SetFocus(buscar)
+        SendMessageW(buscar,177,0,-1)
+    sino si comando == 25 y elegido_glb >= 0 y elegido_glb < largo(rutas_glb):
+        si confirmar_entrada():
+            op_glb = menu_opciones(principal,["Seleccionar siguiente instancia","Añadir como hijo","Añadir a la raíz"])
+            si op_glb == 1:
+                para k_glb en rango(1,cantidad_nodos_ui+1):
+                    ix_glb = (seleccion+k_glb)%cantidad_nodos_ui
+                    si texto_en(doc.j,campo(doc.j,doc.nodos[ix_glb],"props"),"malla","") == rutas_glb[elegido_glb]:
+                        seleccionar(ix_glb,0)
+                        romper
+            sino si op_glb == 2 o op_glb == 3:
+                si op_glb == 3:
+                    seleccionar(0,0)
+                importar_modelo(base_modelos+rutas_glb[elegido_glb])
+    sino si comando >= 30 y comando <= 32:
+        si confirmar_entrada():
+            claves_trs = ["posicion","rotacion","escala"]
+            para iprop en rango(largo(nombres)):
+                si nombres[iprop] == claves_trs[comando-30]:
+                    cambiar_campo(iprop)
+                    SetFocus(entrada)
+                    SendMessageW(entrada,177,0,-1)
+                    romper
+    sino si comando == 16 y no plano:
+        menu_pbr()
+    sino si comando == 101:
+        si objetivo >= 0 y objetivo < largo(arbol_fila):
+            si arbol_grupo[objetivo] > 0:
+                si grupo_abierto == arbol_fila[objetivo]:
+                    grupo_abierto = -1
+                sino:
+                    grupo_abierto = arbol_fila[objetivo]
+                filas_arbol()
+                marcar_nodo(seleccion)
+            sino:
+                seleccionar(arbol_fila[objetivo],0)
+    sino si comando == 102:
+        cambiar_campo(objetivo)
+    sino si comando == 103:
+        indice_pick = dibujar(doc,seleccion,visor_w,visor_h,punto_x,punto_y)
+        seleccionar(indice_pick,0)
+        si indice_pick >= 0 y indice_pick < largo(doc.nodos) y herramienta_ui > 0:
+            manipulando = verdadero
+            desde_x = punto_x
+            desde_y = punto_y
+            SetCapture(lienzo)
+        SetFocus(lienzo)
+
+func pintar():
+    si ampliar_173:
+        si redimensionar:
+            redimensionar = falso
+            distribuir()
+        si repintar:
+            repintar = falso
+            dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+        devolver
+    si canal_publicado!=0 y ruta_enlazada!=ruta:
+        si ruta=="" o raiz_proyecto(normal_mcp(ruta))!=raiz_mcp:
+            desconectar_mcp()
+        sino:
+            ruta_enlazada = ruta
+    si inicio_visible:
+        si redimensionar:
+            redimensionar = falso
+            distribuir()
+        si repintar:
+            repintar = falso
+            pintar_inicio()
+        devolver
+    si comprobar_vk:
+        comprobar_vk = falso
+        leer_tiempos_vk()
+        pulso_vk = maximo(pulso_vk,GetPropW(lienzo,direccion(claves_vk,448)))
+        si sesion_vk != 0 y GetTickCount64()-pulso_vk > 15000:
+            apagar_vk()
+            estado = "Vulkan sin respuesta. Comprueba el controlador y los archivos del proyecto."
+    si redimensionar:
+        redimensionar = falso
+        distribuir()
+    si repintar:
+        repintar = falso
+        si optimizando:
+            pintar_opt(doc)
+            devolver
+        si programando():
+            pintar_programacion()
+            devolver
+        si catalogo_visible:
+            pintar_panel()
+            devolver
+        si alto_recursos > 0:
+            si rehacer_listas:
+                preparar_glb(doc)
+            miniaturas()
+        si sesion_vk != 0:
+            enviar_camara()
+        sino si no codigo:
+            dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+        pintar_panel()
+
+func teclado(msg:Bufer) -> booleano:
+    si leer_i32(msg,8) != 256:
+        devolver falso
+    k = leer_i64(msg,16)
+    si ampliar_173:
+        si k==27:
+            terminar = verdadero
+        si k==70:
+            encuadrar()
+        si k==79:
+            ortografica = no ortografica
+        si k==88:
+            alambre = no alambre
+        repintar = verdadero
+        devolver verdadero
+    si op_ensayo >= 0:
+        si k == 27:
+            terminar_ensayo(falso)
+        devolver verdadero
+    si optimizando:
+        devolver tecla_opt(k)
+    si plano y cobertura_2d y k == 27 y no inicio_visible y no codigo y no catalogo_visible:
+        alternar_cobertura()
+        devolver verdadero
+    si k == 73 y (GetKeyState(17)<0 o GetKeyState(17)%65536 >= 32768) y no inicio_visible:
+        ejecutar(310)
+        devolver verdadero
+    si k == 54 y (GetKeyState(17)<0 o GetKeyState(17)%65536 >= 32768) y no inicio_visible:
+        ejecutar(290)
+        devolver verdadero
+    si programando() y atajo_r(k):
+        devolver verdadero
+    si inicio_visible:
+        si k == 27:
+            ejecutar(201)
+            devolver verdadero
+        si k == 13 y pagina_g == 4:
+            ejecutar(252)
+            devolver verdadero
+        devolver falso
+    si GetKeyState(17)<0 o GetKeyState(17)%65536 >= 32768:
+        si k >= 49 y k <= 53:
+            ejecutar(modo_pedido(k-49))
+            devolver verdadero
+    si catalogo_visible:
+        si k == 27:
+            ejecutar(61)
+        si k == 13:
+            ejecutar(60)
+        devolver verdadero
+    si k == 118 y no codigo:
+        ejecutar(15)
+        devolver verdadero
+    si k == 119:
+        ejecutar(85)
+        devolver verdadero
+    si k == 117 y no codigo:
+        ejecutar(14)
+        devolver verdadero
+    si k == 116 y no codigo:
+        ejecutar(13)
+        devolver verdadero
+    si GetKeyState(17)%65536 >= 32768 o GetKeyState(17)<0:
+        si en_grafo y k == 90 y GetFocus()!=entrada:
+            ejecutar(83)
+            devolver verdadero
+        si k == 70 y no codigo:
+            SetFocus(buscar)
+            SendMessageW(buscar,177,0,-1)
+            devolver verdadero
+        si k == 83:
+            ejecutar(2)
+            devolver verdadero
+        si k == 79:
+            ejecutar(1)
+            devolver verdadero
+        si (k==90 o k==89) y no codigo y GetFocus()!=entrada:
+            ejecutar(93-k)
+            devolver verdadero
+    si k == 13 y GetFocus()==entrada:
+        si en_grafo:
+            ejecutar(82)
+            devolver verdadero
+        ejecutar(10)
+        devolver verdadero
+    si GetFocus()==buscar y no codigo:
+        si k == 13:
+            si no confirmar_entrada():
+                devolver verdadero
+            patron = minusculas(tomar(buscar))
+            para paso en rango(1,cantidad_nodos_ui+1):
+                ix = (seleccion+paso)%cantidad_nodos_ui
+                n = doc.nodos[ix]
+                si contiene(minusculas(texto_en(doc.j,n,"nombre","")+" "+texto_en(doc.j,n,"tipo","")),patron):
+                    seleccionar(ix,0)
+                    estado = "Encontrado    /    Intro para el siguiente"
+                    devolver verdadero
+            estado = "Sin coincidencias"
+            repintar = verdadero
+            devolver verdadero
+        devolver falso
+    si no codigo y GetFocus()!=entrada:
+        si k == 70:
+            ejecutar(11)
+            devolver verdadero
+        si k == 46:
+            ejecutar(9)
+            devolver verdadero
+    devolver falso
+
+func comprobar_ui():
+    si largo(rutas_glb) > 0:
+        ejecutar(14)
+        pintar()
+        imprimir("FALCON-GLB",largo(rutas_glb),caras_glb,fallidos)
+        si fallidos > 0 o caras_glb == 0:
+            fallar("Error al cargar modelos")
+        total = largo(doc.nodos)
+        prueba_material = actual
+        para ix en rango(total):
+            si texto_en(doc.j,doc.nodos[ix],"tipo","") == "Malla3D":
+                seleccionar(ix,0)
+                actualizar_pbr(campo(doc.j,doc.nodos[ix],"props"),"normal","materiales/prueba.png")
+                props_test = campo(doc.j,doc.nodos[ix],"props")
+                si texto_en(doc.j,campo(doc.j,props_test,"pbr"),"normal","") != "materiales/prueba.png":
+                    fallar("Mapa local no aplicado")
+                ejecutar(3)
+                si actual != prueba_material:
+                    fallar("Mapa no reversible")
+                para op en [87,88,89]:
+                    ejecutar(op)
+                    mover_x = 18
+                    mover_y = 5
+                    ejecutar(90)
+                    si actual == prueba_material:
+                        fallar("Transformación sin efecto")
+                    ejecutar(3)
+                    si actual != prueba_material:
+                        fallar("No se restauró la transformación")
+                ejecutar(86)
+                ejecutar(85)
+                imprimir("FALCON-TRS-OK",diagnostico_ui)
+                ejecutar(85)
+                seleccionar(0,0)
+                imprimir("FALCON-PBR-OK")
+                romper
+        si cantidad_nodos_ui != total:
+            fallar("El lector modificó el contador de nodos")
+        importar_modelo(base_modelos+rutas_glb[0])
+        si cantidad_nodos_ui != total+1:
+            fallar("No se insertó la malla")
+        ejecutar(3)
+        seleccionar(0,0)
+    # La prueba nunca reemplaza una escena del usuario.
+    ruta = carpeta_app+"ensayo-{GetCurrentProcessId()}-{GetTickCount64()}.fscn"
+    si no escribir_seguro(ruta,actual,"",verdadero):
+        fallar("No se pudo crear el ensayo")
+    si cantidad_nodos_ui < 2:
+        fallar("Faltan nodos")
+    original = actual
+    seleccionar(1,0)
+    poner(entrada,"Órbita de prueba")
+    ejecutar(10)
+    si actual == original:
+        fallar("No se editó el nombre")
+    editado_ui = actual
+    ejecutar(24)
+    ejecutar(61)
+    si actual != editado_ui o seleccion != 1 o no modificado:
+        fallar("Se perdió una edición al abrir Recursos")
+    ejecutar(3)
+    si actual != original:
+        fallar("Falló deshacer")
+    ejecutar(4)
+    si texto_en(doc.j,doc.nodos[1],"nombre","") != "Órbita de prueba":
+        fallar("Falló rehacer")
+    seleccionar(0,0)
+    agregar_nodo("Malla3D")
+    eliminar_nodo()
+    ejecutar(3)
+    si texto_en(doc.j,doc.nodos[cantidad_nodos_ui-1],"tipo","") != "Malla3D":
+        fallar("Fallo al insertar")
+    si no guardar(falso) o no abrir(ruta):
+        fallar("Fallo de guardado y reapertura")
+    imprimir("FALCON-EDITOR-OK",cantidad_nodos_ui,ruta)
+    archivo_codigo = ruta+".rau"
+    nueva("2D")
+    agregar_nodo("Sprite")
+    poner(entrada,"Estrella")
+    SendMessageW(inspector,390,1,0)
+    ejecutar(102)
+    si no plano o cantidad_nodos_ui != 2 o indice_valor != 1 o texto_en(doc.j,doc.nodos[1],"nombre","") != "Estrella":
+        fallar("Falló la edición 2D")
+    poner(entrada,"invalido")
+    SendMessageW(arbol,390,0,0)
+    ejecutar(101)
+    si seleccion != 1 o tomar(entrada) != "invalido":
+        fallar("Se perdió una entrada inválida")
+    si no escribir_seguro(archivo_codigo,"# prueba\n","",verdadero) o no abrir(archivo_codigo):
+        fallar("Fallo al abrir Rau")
+    poner(fuente,"# edición\r\n# línea 2")
+    si no guardar(falso) o leer_archivo(archivo_codigo) != "# edición\n# línea 2":
+        fallar("Fallo al guardar Rau")
+    si no abrir(archivo_codigo) o tomar(fuente) != "# edición\r\n# línea 2" o modificado:
+        fallar("No se recuperó la edición de Rau con acentos y saltos de línea")
+    imprimir("FALCON-2D-RAU-OK")
+
+externa "kernel32.dll" func ExitProcess(codigo:u32)
+SetProcessDPIAware()
+carpeta_app = padre_ruta(ruta_programa())
+global solicitud_173 = ""
+global escoger_173 = ""
+global arranque_inicio = verdadero
+global probar_inicio = falso
+para arg en argumentos_del_programa():
+    si arg=="--visor-173":
+        ampliar_173 = verdadero
+        arranque_inicio = falso
+    si empieza_con(arg,"--bandeja="):
+        solicitud_173 = subtexto(arg,10,largo(arg))
+        arranque_inicio = falso
+    si arg=="--mcp=lectura":
+        inicio_editor_mcp = 0
+    sino si arg=="--mcp=edicion":
+        inicio_editor_mcp = 1
+    sino si arg=="--mcp=rau":
+        inicio_editor_mcp = 2
+    si arg == "--verificar-inicio":
+        probar_inicio = verdadero
+    si arg == "--consultar-github":
+        consultar_github(carpeta_app)
+        ExitProcess(0)
+    si empieza_con(arg,"--prueba") o arg == "--verificar-diseno" o arg == "--santuario" o termina_con(minusculas(arg),".falcon") o termina_con(minusculas(arg),".fscn") o termina_con(minusculas(arg),".bp") o termina_con(minusculas(arg),".mat") o termina_con(minusculas(arg),".rau"):
+        arranque_inicio = falso
+inicio_ventana = bufer(480)
+poner_texto_ancho(inicio_ventana,96,"FalconRau18")
+poner_texto_ancho(inicio_ventana,144,"Falcon Engine 1.8.1   /   Optimización")
+si ampliar_173:
+    poner_texto_ancho(inicio_ventana,144,"Falcon 1.8.1  /  Rau    ·    F  Centrar    O  Proyección    X  Malla    Esc  Volver")
+instancia_ui = GetModuleHandleW(0)
+poner_i32(inicio_ventana,0,80)
+poner_i32(inicio_ventana,4,35)
+poner_i64(inicio_ventana,8,retrollamada(eventos))
+poner_i64(inicio_ventana,24,instancia_ui)
+poner_i64(inicio_ventana,40,LoadCursorW(0,32512))
+poner_i64(inicio_ventana,64,direccion(inicio_ventana,96))
+si RegisterClassExW(inicio_ventana.dir)==0:
+    fallar("Error al registrar la ventana")
+principal = CreateWindowExW(0,direccion(inicio_ventana,96),direccion(inicio_ventana,144),47120384,24,18,minimo(1280,GetSystemMetrics(0)-48),minimo(720,GetSystemMetrics(1)-90),0,0,instancia_ui,0)
+si principal == 0:
+    fallar("Error al crear la ventana")
+tema_falcon(principal)
+SetWindowPos(principal,0,0,0,0,0,55)
+recursos_interfaz(carpeta_app)
+crear_controles()
+iniciar_opt()
+distribuir()
+si no iniciar_gl(lienzo):
+    fallar("No se pudo iniciar OpenGL")
+nueva("3D")
+si solicitud_173=="" y no arranque_inicio y existe_archivo(carpeta_app+"Ejemplo\\proyecto.falcon"):
+    abrir(carpeta_app+"Ejemplo\\proyecto.falcon")
+global medir_ui = falso
+para arg en argumentos_del_programa():
+    si arg == "--verificar-diseno":
+        medir_ui = verdadero
+    si arg == "--prueba-rendimiento":
+        prueba_coste_visor()
+        ExitProcess(0)
+    si arg == "--prueba-biblioteca":
+        probar_biblioteca()
+        ExitProcess(0)
+    si arg == "--prueba-opt":
+        prueba_opt = verdadero
+    si arg == "--prueba":
+        prueba_ui = verdadero
+    sino si arg == "--prueba-sync":
+        prueba_sync = verdadero
+    sino si arg == "--prueba-vulkan" o arg == "--prueba-vulkan-opt":
+        prueba_panel = verdadero
+        prueba_perfil_opt = arg == "--prueba-vulkan-opt"
+    sino si termina_con(minusculas(arg),".falcon") o termina_con(minusculas(arg),".fscn") o termina_con(minusculas(arg),".rau") o termina_con(minusculas(arg),".mat") o termina_con(minusculas(arg),".bp"):
+        si solicitud_173!="" y termina_con(minusculas(arg),".fscn"):
+            apertura_explicita_mcp = cargar_escena(arg,leer_archivo(solicitud_173))
+        sino:
+            apertura_explicita_mcp = abrir(arg)
+        si no apertura_explicita_mcp:
+            estado = "No se pudo abrir "+arg
+si ampliar_173:
+    si no apertura_explicita_mcp o plano:
+        ExitProcess(42)
+    seleccion = 0
+    encuadrar()
+    distribuir()
+    si contiene(argumentos_del_programa(),"--prueba-visor-173"):
+        MoveWindow(principal,0,0,1280,720,falso)
+        distribuir()
+        pintar()
+        punto_x = visor_w//2
+        punto_y = visor_h//2
+        ejecutar(103)
+        imprimir("FALCON-VISOR-173",visor_w,visor_h,largo(doc.nodos),seleccion)
+        si visor_w < 1000 o visor_h < 570 o largo(doc.nodos)<1:
+            ExitProcess(44)
+        ortografica = verdadero
+        pintar()
+        ExitProcess(0)
+sino si solicitud_173!="":
+    si no apertura_explicita_mcp:
+        ExitProcess(42)
+    abrir_opt()
+    si contiene(argumentos_del_programa(),"--prueba-entrega-173"):
+        atender_opt(79)
+        si no cerrar_opt(verdadero):
+            ExitProcess(43)
+        ExitProcess(0)
+sino si arranque_inicio:
+    entrar_gestor()
+sino si inicio_editor_mcp>=0 y apertura_explicita_mcp:
+    activar_editor_mcp(inicio_editor_mcp)
+si no probar_inicio y no medir_ui y no prueba_ui y no prueba_panel y no prueba_sync y no prueba_opt:
+    FreeConsole()
+si medir_ui o prueba_panel o prueba_ui o prueba_sync o prueba_opt:
+    ShowWindow(principal,5)
+sino:
+    ShowWindow(principal,3)
+    distribuir()
+pintar()
+si prueba_opt:
+    comprobar_opt()
+    terminar = verdadero
+si probar_inicio:
+    si no inicio_visible o largo(proyectos_g) == 0:
+        fallar("El arranque debe mostrar el gestor")
+    ejecutar(202)
+    pintar()
+    ejecutar(303)
+    pintar()
+    si plantilla_g != 3 o pagina_g != 4:
+        fallar("No se seleccionó Plataformas")
+    ejecutar(201)
+    pintar()
+    imprimir("FALCON-INICIO-OK",ancho_ui,alto_ui)
+    terminar = verdadero
+si medir_ui:
+    dc_prueba = GetDC(principal)
+    familia_prueba = comprobar_fuente(dc_prueba,normal)
+    mono_prueba = comprobar_fuente(dc_prueba,mono)
+    ReleaseDC(principal,dc_prueba)
+    imprimir("FALCON-FUENTES",interfaz_fuentes,familia_prueba,mono_prueba,largo(atlas_nombres))
+    si atlas_dc == 0 o interfaz_fuentes != 6 o no empieza_con(familia_prueba,"Manrope") o no empieza_con(mono_prueba,"JetBrains Mono"):
+        fallar("Faltan recursos originales de la interfaz")
+    MoveWindow(principal,0,0,1280+1280-ancho_ui,720+720-alto_ui,verdadero)
+    redimensionar = verdadero
+    pintar()
+    si ancho_ui != 1280 o alto_ui != 720:
+        fallar("No se pudo ajustar el área cliente a 720p")
+    capturar_editor("Falcon720.bmp")
+    si no codigo y no plano:
+        original_ojo = actual
+        alternar_ojo(1)
+        si original_ojo == actual:
+            fallar("El ojo del árbol no cambia la visibilidad")
+        ejecutar(3)
+        si actual != original_ojo:
+            fallar("No se pudo restaurar la visibilidad")
+        seleccionar(0,0)
+        ortografica = verdadero
+        ejecutar(64)
+        para paso_perfil en rango(18):
+            repintar = verdadero
+            pintar()
+        si muestras_visor < 18 o preparar_us+dibujar_us+presentar_us <= 0:
+            fallar("El perfilador no midió el dibujo del visor")
+        imprimir("FALCON-PERFIL",preparar_us,dibujar_us,presentar_us)
+        capturar_editor("Perfil720.bmp")
+        ortografica = falso
+        ejecutar(64)
+        pintar()
+    previo_diseno = ruta
+    nodo_diseno = seleccion
+    ejecutar(63)
+    pintar()
+    si extra_salida == 0:
+        fallar("No se abrió la salida")
+    ejecutar(63)
+    ejecutar(24)
+    ejecutar(53)
+    si largo(archivos_ui) > 0:
+        elegido_ui = 0
+    pintar()
+    si no catalogo_visible o ruta != previo_diseno:
+        fallar("Recursos sustituyó el documento")
+    capturar_editor("Recursos720.bmp")
+    ejecutar(61)
+    pintar()
+    si seleccion != nodo_diseno o catalogo_visible o extra_salida != 0:
+        fallar("No se recuperó la disposición del editor")
+    ejecutar(67)
+    ejecutar(68)
+    ejecutar(66)
+    pintar()
+    imprimir("FALCON-DISPOSICION-OK",largo(archivos_ui))
+    si no codigo y no plano:
+        mostrar_ficha()
+    ShowWindow(principal,3)
+    redimensionar = verdadero
+    pintar()
+    capturar_editor("FalconMax.bmp")
+    si no codigo y existe_archivo(carpeta_app+"Ejemplo\\materiales\\basalto.mat"):
+        si no abrir(carpeta_app+"Ejemplo\\materiales\\basalto.mat") o no en_grafo:
+            fallar("No se pudo construir el grafo PBR")
+        pintar()
+        capturar_editor("MaterialMax.bmp")
+        si faltan_muestra != 0 o largo(listos_muestra) != 7:
+            fallar("No se pudieron leer los mapas de basalto")
+        ShowWindow(principal,9)
+        redimensionar = verdadero
+        pintar()
+        capturar_editor("Material720.bmp")
+        muestra_antes = leer_i32(imagen_muestra,4*(96*192+75))
+        pulsar(100,200)
+        si leer_i32(imagen_muestra,4*(96*192+75)) == muestra_antes:
+            fallar("No cambió la esfera al girar el material")
+        nodo_g = 1
+        ejecutar(81)
+        anterior_mat = tomar(fuente)
+        poner(entrada,"materiales/prueba.png")
+        ejecutar(82)
+        si tomar(fuente)==anterior_mat:
+            fallar("No se editó el material")
+        si faltan_muestra != 1:
+            fallar("No se avisó del mapa ausente")
+        ejecutar(83)
+        si tomar(fuente)!=anterior_mat:
+            fallar("No se deshizo el material")
+        modificado = falso
+        ejecutar(27)
+        ejecutar(27)
+        si no en_grafo:
+            fallar("No se pudo volver al grafo")
+        ejecutar(29)
+        si codigo o plano:
+            fallar("No se recuperó la escena 3D")
+        ShowWindow(principal,9)
+        redimensionar = verdadero
+        pintar()
+        DwmFlush()
+        si no abrir(carpeta_app+"Plantillas\\plataformas\\escenas\\nivel1.fscn"):
+            fallar("No se pudo abrir la escena original de Plataformas")
+        pintar()
+        si no plano o no salida_abierta:
+            fallar("La escena 2D necesita su disposición con salida visible")
+        capturar_editor("Escena2D.bmp")
+        imprimir("FALCON-ATLAS",largo(atlas_2d),pixeles_2d)
+        si largo(atlas_2d) < 5 o pixeles_2d == 0:
+            fallar("No se cargaron las imágenes de Plataformas")
+        para tex en atlas_2d:
+            si tex == 0:
+                fallar("No se pudo subir una textura")
+        ShowWindow(principal,3)
+        redimensionar = verdadero
+        pintar()
+        capturar_editor("Escena2DMax.bmp")
+        ShowWindow(principal,9)
+        redimensionar = verdadero
+        pintar()
+        si no abrir(carpeta_app+"Plantillas\\plataformas\\blueprints\\jugador.bp") o no en_grafo:
+            fallar("Falta el Blueprint original de plataformas")
+        pintar()
+        nodo_g = 1
+        ejecutar(81)
+        anterior_bp = tomar(fuente)
+        delta_xg = 14
+        delta_yg = 30
+        ejecutar(84)
+        si tomar(fuente) == anterior_bp:
+            fallar("El nodo no se movió")
+        ejecutar(83)
+        si tomar(fuente) != anterior_bp:
+            fallar("Falló deshacer en el grafo")
+        modificado = falso
+        pintar()
+        capturar_editor("Blueprint720.bmp")
+        ShowWindow(principal,3)
+        redimensionar = verdadero
+        pintar()
+        capturar_editor("BlueprintMax.bmp")
+        ShowWindow(principal,9)
+        redimensionar = verdadero
+        pintar()
+        si no abrir(carpeta_app+"Plantillas\\topdown\\scripts\\babosa.rau"):
+            fallar("Falta el script de Aventura top-down")
+        pintar()
+        si largo(scripts_r) != 3 o largo(lineas_r) != 4 o error_r >= 0:
+            imprimir(scripts_r,nombres_r,nota_r)
+            fallar("No se pudo analizar el script")
+        ejecutar(1000002)
+        pintar()
+        capturar_editor("Rau720.bmp")
+        ShowWindow(principal,3)
+        redimensionar = verdadero
+        pintar()
+        DwmFlush()
+        capturar_editor("RauMax.bmp")
+        ShowWindow(principal,9)
+        redimensionar = verdadero
+        pintar()
+        DwmFlush()
+        ejecutar(701)
+        poner(busqueda_rau,"distancia_a")
+        ejecutar(706)
+        primera_r = limites_r()
+        ejecutar(706)
+        si primera_r[1]-primera_r[0] != 11 o limites_r()[0] <= primera_r[0]:
+            fallar("No se recorrieron las coincidencias")
+        ejecutar(705)
+        si limites_r()[0] != primera_r[0]:
+            fallar("Falló la búsqueda hacia atrás")
+        consultar_r()
+        si ayuda_r != 8:
+            fallar("F1 no reconoció distancia_a")
+        ejecutar(704)
+        ejecutar(703)
+        pintar()
+        capturar_editor("RauFoco.bmp")
+        ejecutar(704)
+        ejecutar(707)
+        ejecutar(715)
+        ejecutar(802)
+        pintar()
+        contenido_r = tomar(fuente)
+        fin_evento = SendMessageW(fuente,187,6,0)-2
+        marcar_r(fin_evento-1,fin_evento)
+        insertar_r("")
+        pintar()
+        si error_r != 5 o arreglo_r != ":":
+            fallar("No se detectó la cabecera sin dos puntos")
+        capturar_editor("RauAviso.bmp")
+        ejecutar(717)
+        pintar()
+        si tomar(fuente) != contenido_r o error_r >= 0 o modificado:
+            fallar("La corrección alteró el resto del documento")
+        ejecutar(716)
+        pintar()
+        si error_r != 5:
+            fallar("No se pudo deshacer la corrección")
+        ejecutar(717)
+        pintar()
+        ir_r(16)
+        ejecutar(712)
+        si tomar(fuente) == contenido_r:
+            fallar("No se insertó el ejemplo")
+        ejecutar(716)
+        si tomar(fuente) != contenido_r:
+            fallar("No se deshizo la inserción")
+        ir_r(5)
+        ejecutar(806)
+        ejecutar(712)
+        si no contiene(tomar(fuente),"cuando se_actualiza(delta):\r\n        mover(70.0, 0)"):
+            fallar("No se respetó la línea al insertar el ejemplo")
+        ejecutar(716)
+        ir_r(16)
+        insertar_r("si (")
+        pintar()
+        si error_r != 16:
+            fallar("Falta el aviso de cierre")
+        ejecutar(716)
+        si tomar(fuente) != contenido_r o leer_archivo(ruta) != guardado:
+            fallar("Se modificó el documento de prueba")
+        marcar_r(SendMessageW(fuente,187,2,0),SendMessageW(fuente,187,4,0))
+        indentar_r(falso)
+        si no contiene(tomar(fuente),"        exportar velocidad") o no contiene(tomar(fuente),"        exportar vista"):
+            fallar("Falló la sangría del bloque")
+        indentar_r(verdadero)
+        si tomar(fuente) != contenido_r:
+            fallar("No se pudo restaurar la sangría")
+        ir_r(16)
+        insertar_r("    vel")
+        sugerir_r()
+        si largo(opciones_r) != 1 o opciones_r[0] != "velocidad":
+            fallar("No se encontró la variable del archivo")
+        completar_r()
+        si no termina_con(tomar(fuente),"    velocidad"):
+            fallar("Falló el completado")
+        poner(fuente,contenido_r)
+        ir_r(5)
+        marcar_r(SendMessageW(fuente,187,6,0)-2,SendMessageW(fuente,187,6,0)-2)
+        atajo_r(13)
+        si prefijo_r() != "        ":
+            fallar("Falta sangría tras los dos puntos")
+        ejecutar(802)
+        sugerir_r()
+        pintar()
+        capturar_editor("RauSugerencias.bmp")
+        cerrar_op_r()
+        poner(fuente,contenido_r)
+        modificado = falso
+        pintar()
+        pulsar(55,130)
+        ejecutar(accion)
+        accion = 0
+        pintar()
+        si no programando() o titulo == "babosa.rau":
+            fallar("No se abrió el segundo script de la lista")
+        ejecutar(701)
+        ejecutar(24)
+        pintar()
+        ejecutar(61)
+        pintar()
+        si no programando() o no consulta_rau:
+            fallar("Se perdió la búsqueda al volver de Recursos")
+        ejecutar(707)
+        imprimir("FALCON-RAU-OK")
+        entrar_gestor()
+        sim = "[{{\"tag_name\":\"v1.9.0\",\"prerelease\":true,\"assets\":[{{\"name\":\"Falcon-Rau-Windows-x64.zip\"}}]}},{{\"tag_name\":\"v1.7.0\"}}]"
+        leer_versiones(sim)
+        si paquete_g != "" o etiqueta_release != "v1.7.0":
+            fallar("Se mezclaron los canales")
+        leer_versiones("[{{\"tag_name\":\"v1.8.0\",\"prerelease\":false,\"assets\":[{{\"name\":\"Falcon-Rau-Windows-x64.zip\"}}]}}]")
+        si paquete_g!="" o etiqueta_release!="v1.8.0" o no contiene(estado_release,"actualizado"):
+            fallar("El actualizador ofrece reinstalar la versión activa")
+        pruebas_g = verdadero
+        leer_versiones(sim)
+        si paquete_g == "":
+            fallar("No se detectó el paquete de prueba")
+        pruebas_g = falso
+        paquete_g = ""
+        etiqueta_release = ""
+        si existe_archivo(carpeta_app+"consulta-github.json"):
+            leer_versiones(leer_archivo(carpeta_app+"consulta-github.json"))
+            imprimir("FALCON-GITHUB",estado_release)
+        plantilla_g = 1
+        nuevo_test = crear_desde_g(carpeta_app,"Prueba-gestor-{GetTickCount64()}")
+        si nuevo_test == "" o no existe_archivo(nuevo_test):
+            fallar("No se pudo crear el proyecto "+mensaje_g)
+        para p en [0,1,4,5]:
+            vista_g(p)
+            pintar()
+            capturar_editor("Inicio{p}.bmp")
+        ShowWindow(principal,3)
+        redimensionar = verdadero
+        vista_g(0)
+        pintar()
+        capturar_editor("InicioMax.bmp")
+        imprimir("FALCON-GESTOR-OK",largo(proyectos_g))
+        inicio_visible = falso
+        ShowWindow(campo_g,0)
+        si no abrir(nuevo_test):
+            fallar("No se pudo reabrir el proyecto creado")
+        para i en rango(14):
+            si no abrir(dir_g+plant_ids[i]+"\\proyecto.falcon"):
+                fallar("No se pudo abrir la plantilla "+plant_ids[i])
+            imprimir("FALCON-PLANTILLA",plant_ids[i],cantidad_nodos_ui)
+    terminar = verdadero
+si prueba_sync:
+    inicial_sync = actual
+    ultima_publicacion = ""
+    ejecutar(14)
+    si actual == inicial_sync o no modificado:
+        fallar("No se importó el paquete de prueba: "+estado)
+    prueba_idempotente = mezclar_trs(doc,Documento(ultima_publicacion),reemplazar(subtexto(ruta,largo(base_modelos),largo(ruta)),"\\","/"))
+    si prueba_idempotente != actual:
+        fallar("La recarga no es idempotente")
+    ejecutar(3)
+    si actual != inicial_sync:
+        fallar("No se pudo deshacer la importación")
+    conflicto_sync = reemplazar(ultima_publicacion,"[0, 0, 3]","[10, 0, 3]")
+    si conflicto_sync != ultima_publicacion y mezclar_trs(doc,Documento(conflicto_sync),"escenas/santuario.fscn") != "":
+        fallar("No se rechazó una edición concurrente")
+    imprimir("FALCON-SYNC-OK")
+    terminar = verdadero
+si prueba_panel:
+    ejecutar(13)
+    si sesion_vk == 0:
+        fallar("No se pudo iniciar Vulkan")
+si prueba_ui:
+    comprobar_ui()
+    terminar = verdadero
+mensaje_ui = bufer(48)
+mientras no terminar:
+    si GetMessageW(mensaje_ui.dir,0,0,0) <= 0:
+        romper
+    si leer_i64(mensaje_ui,0)==principal y leer_i32(mensaje_ui,8)==AVISO_MCP:
+        mensaje_editor_mcp(leer_i64(mensaje_ui,16),leer_i64(mensaje_ui,24))
+        pintar()
+        continuar
+    si no clic_visibilidad(mensaje_ui) y no (programando() y raton_op_r(mensaje_ui)) y no teclado(mensaje_ui):
+        TranslateMessage(mensaje_ui.dir)
+        DispatchMessageW(mensaje_ui.dir)
+        si programando() y leer_i64(mensaje_ui,0) == fuente:
+            m_rau = leer_i32(mensaje_ui,8)
+            si m_rau == 15 o m_rau == 256 o m_rau == 258 o (m_rau >= 513 y m_rau <= 522) o (m_rau == 512 y leer_i64(mensaje_ui,16)%2 == 1):
+                repintar = verdadero
+    si accion != 0:
+        pedido = accion
+        accion = 0
+        ejecutar(pedido)
+    si revisar_modelos:
+        revisar_modelos = falso
+        si no inicio_visible y no optimizando y op_ensayo < 0 y no catalogo_visible y no codigo y no plano y publicacion() != ultima_publicacion:
+            ejecutar(14)
+    pintar()
+    si prueba_panel:
+        si sesion_vk == 0 y no reanudar_vk:
+            fallar("El panel Vulkan no respondió")
+        si sesion_vk != 0 y pulso_vk-sesion_vk > 2800 y no prueba_reinicio:
+            prueba_reinicio = verdadero
+            si prueba_perfil_opt:
+                leer_tiempos_vk()
+                si largo(medicion_vk) != 10 o cuadro_vk <= 0:
+                    fallar("Falta la muestra Vulkan del visor")
+                imprimir("FALCON-VK-METRICAS",cuadro_vk,medicion_vk[0],medicion_vk[3],medicion_vk[4],medicion_vk[5],medicion_vk[6],medicion_vk[7],medicion_vk[8])
+                ejecutar(290)
+                pintar()
+                aplicar_lod_opt(doc,"modelos/Sotobosque.glb")
+                opt_limite(doc,"lod_desde",5)
+                atender_opt(2)
+                atender_opt(71)
+                atender_opt(5)
+            sino:
+                seleccionar(0,0)
+                agregar_nodo("Malla3D")
+        sino si sesion_vk != 0 y pulso_vk-sesion_vk > 2800 y prueba_reinicio:
+            si no modificado o leer_archivo(ruta) != guardado:
+                fallar("La previsualización no debe guardar la escena")
+            si prueba_perfil_opt:
+                leer_tiempos_vk()
+                si largo(medicion_vk) != 10 o cuadro_vk <= 0:
+                    fallar("Falta la muestra del perfil equilibrado")
+                si largo(ventana_vk) != minimo(48,cuadro_vk) o ventana_vk[largo(ventana_vk)-1] != medicion_vk[0]:
+                    fallar("Las muestras GPU no coinciden con el cuadro del visor")
+                si largo(detalle_vk)!=25 o detalle_vk[5]+detalle_vk[6]+detalle_vk[7]>detalle_vk[8]:
+                    fallar("Inventario Vulkan incompleto")
+                imprimir("FALCON-VK-ETAPAS",detalle_vk)
+                imprimir("FALCON-VK-P95",largo(ventana_vk),percentil_opt(ventana_vk,95))
+                imprimir("FALCON-VK-PERFIL",cuadro_vk,medicion_vk[0],medicion_vk[3],medicion_vk[4],medicion_vk[5],medicion_vk[6],medicion_vk[7],medicion_vk[8])
+                si medicion_vk[3] >= visor_w o (medicion_vk[5] != 2 y medicion_vk[5] != 3):
+                    fallar("El escalado de la escena no se reflejó en Vulkan")
+                ejecutar(290)
+                atender_opt(3)
+                pintar()
+                capturar_editor("VulkanOpt720.bmp")
+                prueba_informe_opt(doc)
+            imprimir("FALCON-PANEL-VULKAN-OK",visor_w,visor_h)
+            terminar = verdadero
+si ampliar_173 y solicitud_173!="" y escoger_173!="":
+    si no escribir_seguro(solicitud_173+".salida",escoger_173,"",verdadero):
+        ExitProcess(45)
+desconectar_mcp()
+apagar_vk()
+vaciar_2d()
+si ficha_2d != 0:
+    GdiplusShutdown(ficha_2d)
+wglMakeCurrent(0,0)
+wglDeleteContext(contexto)
+ReleaseDC(lienzo,dcgl)
+DestroyWindow(principal)
+liberar_interfaz()
+soltar_bufer(mensaje_ui)
+soltar_bufer(inicio_ventana)
+
+func nuevo_script():
+    dir = base_archivos()+"scripts"
+    si no es_carpeta(dir):
+        dir = base_archivos()
+    destino = dialogo_carpeta(principal,verdadero,"*.rau",reemplazar(dir,"/","\\"))
+    si destino == "":
+        devolver
+    si existe_archivo(destino) o no termina_con(minusculas(destino),".rau"):
+        aviso(principal,"Elige un nombre de archivo .rau nuevo.",48)
+        devolver
+    si continuar_cambio():
+        si no escribir_seguro(destino,"# Script de Falcon Engine\n","",verdadero) o no abrir(destino):
+            aviso(principal,"No se pudo crear el script.",48)
+
+func base_archivos() -> texto:
+    si ruta != "":
+        devolver raiz_proyecto(ruta)
+    si ultima_3d != "":
+        devolver raiz_proyecto(ultima_3d)
+    si ultima_2d != "":
+        devolver raiz_proyecto(ultima_2d)
+    devolver ""
+
+
+func ver_carpeta(indice:entero):
+    carpeta_ui = indice
+    directorio_ui = ""
+    archivos_ui = []
+    elegido_ui = -1
+    pagina_ui = 0
+    base = base_archivos()
+    si indice >= 0:
+        directorio_ui = carpetas_proyecto[indice]+"/"
+        si indice==7 y entrada_activo(base+"música")==1:
+            directorio_ui = "música/"
+    si base != "" y entrada_activo(base+directorio_ui)==1:
+        patron = ancho(reemplazar(base+directorio_ui+"*","/","\\"))
+        datos = bufer(592)
+        h = FindFirstFileW(patron.dir,datos.dir)
+        si h != -1 y h != 0:
+            sigue = verdadero
+            mientras sigue:
+                # WIN32_FIND_DATAW: atributos en 0 y cFileName en 44.
+                atributos = leer_i32(datos,0)
+                si atributos//16%2 == 0 y atributos//1024%2 == 0:
+                    f = de_windows(Bufer(direccion(datos,44),520))
+                    si directorio_activo(f)!="" o minusculas(f)=="proyecto.falcon":
+                        agregar(archivos_ui,f)
+                sigue = FindNextFileW(h,datos.dir)
+            FindClose(h)
+        soltar_bufer(datos)
+        soltar_bufer(patron)
+
+func catalogo_estado(visible:booleano):
+    ShowWindow(busqueda_rau,0)
+    catalogo_visible = visible
+    para v en [arbol,buscar,inspector,entrada,lienzo,fuente]:
+        si no visible y ((inspector_modo == 0 y no ficha_escena) o (v != inspector y v != entrada)) y ((no codigo y v != fuente) o (codigo y no en_grafo y v == fuente)):
+            ShowWindow(v,5)
+        sino:
+            ShowWindow(v,0)
+    si visible:
+        SetFocus(principal)
+        ver_carpeta(carpeta_ui)
+    redimensionar = verdadero
+    repintar = verdadero
+
+func entrar_gestor():
+    desconectar_mcp()
+    apagar_vk()
+    si campo_g == 0:
+        preparar_inicio(carpeta_app)
+    inicio_visible = verdadero
+    catalogo_visible = falso
+    para v en [lienzo,fuente,arbol,inspector,buscar,entrada,busqueda_rau]:
+        ShowWindow(v,0)
+    vista_g(0)
+    SetFocus(principal)
+
+func atender_inicio(id:entero):
+    si id == 99:
+        terminar = verdadero
+        devolver
+    si id >= 201 y id <= 203:
+        vista_g(id-201)
+        devolver
+    si id == 204:
+        vista_g(5)
+    si id == 207:
+        abrir_web_g("https://www.patreon.com/3909625/join")
+    si id == 206 o id == 211 o id == 212 o id == 230 o id == 231:
+        plantilla_g = 1
+        si id == 211:
+            plantilla_g = 0
+        si id == 230:
+            plantilla_g = 13
+        si id == 231:
+            plantilla_g = 2
+        vista_g(4)
+    si id == 213:
+        vista_g(1)
+    si id == 232:
+        menu_superior(65)
+    si id == 233:
+        dir = escoger_carpeta(principal)
+        si dir != "":
+            poner(destino_g,dir)
+            ruta_proyectos_g = dir
+    si id >= 220 y id <= 223:
+        filtro_g = id-220
+        paso_g = 0
+    si id == 241:
+        paso_g = maximo(0,paso_g-1)
+    si id == 242:
+        paso_g += 1
+    si id >= 300 y id < 314:
+        plantilla_g = id-300
+        si pagina_g != 4:
+            vista_g(4)
+            paso_g = plantilla_g//(2*maximo(1,minimo(3,(minimo(710,alto_ui-54)-382)//73)))
+    si id == 250 o id == 251:
+        sencillo_g = id == 250
+    si id == 260:
+        si etiqueta_release == "":
+            abrir_web_g(repo_g)
+        sino:
+            abrir_web_g(repo_g+"/tag/"+etiqueta_release)
+    si id == 261 o id == 262:
+        pruebas_g = id == 262
+        si existe_archivo(carpeta_app+"consulta-github.json"):
+            leer_versiones(leer_archivo(carpeta_app+"consulta-github.json"))
+    si id == 263:
+        comprobar_g(carpeta_app)
+    si id == 265 y paquete_g != "":
+        abrir_web_g(paquete_g)
+    elegido = ""
+    si id == 205:
+        elegido = dialogo_carpeta(principal,falso,"*.falcon",ruta_proyectos_g)
+    si id == 252:
+        elegido = crear_desde_g(tomar(destino_g),tomar(campo_g))
+    si id >= 400 y id-400 < largo(proyectos_g):
+        elegido = proyectos_g[id-400]
+    si elegido != "":
+        si abrir(elegido):
+            inicio_visible = falso
+            ShowWindow(campo_g,0)
+            ShowWindow(destino_g,0)
+            alta_g(elegido)
+            archivo = carpeta_app+"recientes-rau.txt"
+            lineas = elegido
+            para f en proyectos_g:
+                si f != elegido:
+                    lineas += "\n"+f
+            previo = ""
+            si existe_archivo(archivo):
+                previo = leer_archivo(archivo)
+            si lineas != previo:
+                escribir_seguro(archivo,lineas,previo,no existe_archivo(archivo))
+        sino:
+            mensaje_g = "No se pudo abrir el proyecto."
+
+
+func indice_grafo(d:Documento) -> entero:
+    g = campo(d.j,0,"grafo")
+    si g < 0:
+        g = campo(d.j,campo(d.j,0,"grafos"),"eventos")
+    ns = hijos(d.j,campo(d.j,g,"nodos"))
+    si nodo_g >= 0 y nodo_g < largo(ns):
+        devolver ns[nodo_g]
+    devolver -1
+
+func propiedad_grafo(d:Documento) -> entero:
+    campo_nodo = ""
+    si nodo_g < 0 o nodo_g >= largo(gn_ui):
+        devolver -1
+    j = d.j
+    si datos_pbr:
+        si nodo_g == 0:
+            devolver -1
+        campo_nodo = gn_ui[nodo_g]
+        devolver campo(j,campo(j,0,"pbr"),campo_nodo)
+    n = indice_grafo(d)
+    para clave en ["archivo","valor","variable"]:
+        h = campo(j,n,clave)
+        si h >= 0:
+            campo_nodo = clave
+            devolver h
+    para h en hijos(j,campo(j,n,"valores")):
+        campo_nodo = j.clave[h]
+        devolver h
+    devolver -1
+
+func modificar_grafo(op:entero):
+    s = tomar(fuente)
+    d = Documento(s)
+    si no analizar(d):
+        devolver
+    nuevo = s
+    si op == 83:
+        si largo(historia_g)==0:
+            devolver
+        nuevo = sacar(historia_g)
+    sino si op == 84:
+        n = indice_grafo(d)
+        ix = campo(d.j,n,"x")
+        iy = campo(d.j,n,"y")
+        si ix < 0 o iy < 0:
+            devolver
+        px = texto(gx_ui[nodo_g]+entero(delta_xg*escala_xg))
+        py = texto(gy_ui[nodo_g]+entero(delta_yg*escala_yg))
+        si ix < iy:
+            nuevo = sustituir(d,d.inicio[iy],d.fin[iy],py)
+            d = Documento(nuevo)
+            si no analizar(d):
+                devolver
+            nuevo = sustituir(d,d.inicio[ix],d.fin[ix],px)
+        sino:
+            nuevo = sustituir(d,d.inicio[ix],d.fin[ix],px)
+            d = Documento(nuevo)
+            si no analizar(d):
+                devolver
+            nuevo = sustituir(d,d.inicio[iy],d.fin[iy],py)
+    sino:
+        h = propiedad_grafo(d)
+        si op == 81:
+            ShowWindow(entrada,0)
+            si h >= 0:
+                v = tramo(d,h)
+                si d.j.tipo[h] == J_TEXTO:
+                    v = d.j.txt[h]
+                poner(entrada,v)
+                ShowWindow(entrada,5)
+            devolver
+        si h < 0:
+            devolver
+        valor_g = tomar(entrada)
+        si d.j.tipo[h] == J_TEXTO:
+            si (datos_pbr o campo_nodo == "archivo") y no relativa_valida(valor_g):
+                estado = "Usa una ruta relativa del proyecto."
+                devolver
+            valor_g = comillas(valor_g)
+        cambio = Documento(valor_g)
+        si no analizar(cambio) o cambio.j.tipo[0] != d.j.tipo[h]:
+            estado = "Conserva el tipo del valor original."
+            devolver
+        nuevo = sustituir(d,d.inicio[h],d.fin[h],valor_g)
+    si nuevo != s y leer_grafo(nuevo,ruta):
+        si op != 83:
+            agregar(historia_g,s)
+        poner(fuente,nuevo)
+        modificado = verdadero
+        estado = "Grafo modificado    ·    Ctrl + S para guardar"
+        si op == 83:
+            modificar_grafo(81)
+
+
+func transformar_ui():
+    props = campo(doc.j,doc.nodos[seleccion],"props")
+    claves = ["","posicion","rotacion","escala"]
+    clave = claves[herramienta_ui]
+    h = campo(doc.j,props,clave)
+    si h < 0:
+        estado = "Este nodo no admite "+clave
+        devolver
+    v = vector_en(doc.j,props,clave,0.0)
+    s = ""
+    si herramienta_ui == 1:
+        unidad = distancia/visor_h
+        si plano:
+            v[0] += mover_x*2.0*unidad
+            v[1] += mover_y*2.0*unidad
+        sino:
+            v[0] += mover_x*unidad*cos(giro*PI/180.0)
+            v[2] += mover_x*unidad*sen(giro*PI/180.0)
+            v[1] -= mover_y*unidad
+    sino si herramienta_ui == 2:
+        si plano:
+            s = texto(doc.j.num[h]+mover_x*0.5)
+        sino:
+            v[1] += mover_x*0.5
+            v[0] += mover_y*0.5
+    sino si herramienta_ui == 3:
+        factor = maximo(0.01,1.0+(mover_x-mover_y)*0.01)
+        para i en rango(3):
+            v[i] = v[i]*factor
+    si s == "":
+        s = "[{v[0]},{v[1]},{v[2]}]"
+        si plano:
+            s = "[{v[0]},{v[1]}]"
+    cambiar(sustituir(doc,doc.inicio[h],doc.fin[h],s),seleccion,indice_valor,verdadero)
+
+func diagnosticar():
+    si codigo:
+        si es_visual(ruta):
+            d = Documento(tomar(fuente))
+            si no analizar(d):
+                diagnostico_ui = "Error de sintaxis JSON. Revisa el documento antes de guardar."
+            sino:
+                g = campo(d.j,0,"grafo")
+                si g < 0:
+                    g = campo(d.j,campo(d.j,0,"grafos"),"eventos")
+                ids: lista[texto] = []
+                para n en hijos(d.j,campo(d.j,g,"nodos")):
+                    agregar(ids,texto_en(d.j,n,"id",""))
+                fallos = 0
+                para c en hijos(d.j,campo(d.j,g,"conexiones")):
+                    si no contiene(ids,texto_en(d.j,c,"de","")) o no contiene(ids,texto_en(d.j,c,"a","")):
+                        fallos += 1
+                diagnostico_ui = "Grafo    ·    {fallos} conexiones con nodos ausentes"
+        sino:
+            lineas = dividir(tomar(fuente),"\n")
+            diagnostico_ui = "Rau    ·    {largo(lineas)} líneas"
+        devolver
+    base = base_archivos()
+    errores = 0
+    primero = ""
+    para n en doc.nodos:
+        para k en ["script","blueprint","malla","material"]:
+            fuente_n = n
+            si k == "malla" o k == "material":
+                fuente_n = campo(doc.j,n,"props")
+            rel = texto_en(doc.j,fuente_n,k,"")
+            si contiene(rel,".") y (no relativa_valida(rel) o no existe_archivo(base+rel)):
+                errores += 1
+                si primero == "":
+                    primero = texto_en(doc.j,n,"nombre","Nodo")+"   ·   "+rel
+    diagnostico_ui = "{largo(doc.nodos)} nodos    ·    {errores} referencias sin resolver    "+primero
+
+
+
+func alternar_ojo(fila:entero):
+    si fila < 0 o fila >= largo(arbol_fila) o arbol_grupo[fila] != 0 o arbol_ojo[fila] < 0:
+        devolver
+    ix = arbol_fila[fila]
+    si no confirmar_entrada() o ix >= largo(doc.nodos):
+        devolver
+    n = campo(doc.j,doc.nodos[ix],"visible")
+    si n < 0:
+        devolver
+    valor = "true"
+    si cierto_en(doc.j,doc.nodos[ix],"visible",verdadero):
+        valor = "false"
+    cambiar(sustituir(doc,doc.inicio[n],doc.fin[n],valor),ix,1,verdadero)
+
+func clic_visibilidad(msg:Bufer) -> booleano:
+    si leer_i64(msg,0) != arbol o leer_i32(msg,8) != 513 o codigo o inicio_visible o catalogo_visible:
+        devolver falso
+    punto_ojo = leer_i64(msg,24)
+    r = bufer(16)
+    GetClientRect(arbol,r.dir)
+    en_ojo = punto_ojo%65536 >= leer_i32(r,8)-25
+    soltar_bufer(r)
+    si en_ojo:
+        fila = SendMessageW(arbol,425,0,punto_ojo)
+        si fila >= 0 y fila < largo(arbol_fila) y arbol_grupo[fila] == 0 y arbol_ojo[fila] >= 0:
+            alternar_ojo(fila)
+            devolver verdadero
+    devolver falso
+
+func mostrar_ficha():
+    ficha_escena = verdadero
+    ShowWindow(inspector,0)
+    ShowWindow(entrada,0)
+    SendMessageW(arbol,390,-1,0)
+    principal_escena = falso
+    nombre_escena = subtexto(ruta,largo(padre_ruta(ruta)),largo(ruta))
+    archivo_escena = nombre_escena
+    raiz_escena = raiz_proyecto(ruta)
+    si existe_archivo(raiz_escena+"proyecto.falcon"):
+        archivo_escena = reemplazar(subtexto(ruta,largo(raiz_escena),largo(ruta)),"\\","/")
+        proyecto = Documento(leer_archivo(raiz_escena+"proyecto.falcon"))
+        si analizar(proyecto):
+            principal_escena = minusculas(archivo_escena) == minusculas(reemplazar(texto_en(proyecto.j,0,"escena_principal",""),"\\","/"))
+    nombre_escena = reemplazar(nombre_escena,".fscn","")
+    estado = "Escena «"+nombre_escena+"» cargada"
+    repintar = verdadero
+
+
+# La vista comparte el documento activo y el historial de la escena.
+func abrir_opt():
+    si codigo:
+        aviso(principal,"Abre una escena 2D o 3D para gestionar sus objetos.",64)
+        devolver
+    si no confirmar_entrada():
+        devolver
+    si catalogo_visible:
+        catalogo_estado(falso)
+    si plano:
+        preparar_2d(doc)
+    sino:
+        preparar_glb(doc)
+    leer_tiempos_vk()
+    optimizando = verdadero
+    opt_analizar(doc,seleccion)
+    poner(op_buscar,"")
+    para v en [arbol,buscar,inspector,entrada,lienzo,fuente,busqueda_rau]:
+        ShowWindow(v,0)
+    SetFocus(principal)
+    repintar = verdadero
+
+func cerrar_opt(aplicar:booleano) -> booleano:
+    propuesta = ""
+    si numero_opt > 0:
+        si no aplicar:
+            si aviso(principal,"¿Descartar los ajustes de optimización sin aplicar?",36) != 6:
+                devolver falso
+        sino:
+            propuesta = opt_resultado(doc)
+            si propuesta == "" o no escena_valida(Documento(propuesta)):
+                mensaje_opt = "Hay una propiedad no válida. Se conserva la escena."
+                devolver falso
+    si solicitud_173!="":
+        si propuesta!="" y no escribir_seguro(solicitud_173+".salida",propuesta,"",verdadero):
+            mensaje_opt = "No se pudo devolver el cambio. Vuelve a intentarlo."
+            devolver falso
+        terminar = verdadero
+        devolver verdadero
+    optimizando = falso
+    ShowWindow(op_buscar,0)
+    catalogo_estado(falso)
+    si reanudar_vk y propuesta == "":
+        SetTimer(principal,82,450,0)
+    si reiniciar_perfil_opt y sesion_vk != 0 y propuesta == "":
+        apagar_vk()
+        reanudar_vk = verdadero
+        SetTimer(principal,82,450,0)
+    si propuesta != "":
+        cambiar(propuesta,seleccion,0,verdadero)
+        estado = "Optimización aplicada    /    Ctrl+Z para deshacer    /    Ctrl+S para guardar"
+        medicion_vk = []
+        cuadro_vk = 0
+    SetFocus(principal)
+    revisar_modelos = verdadero
+    devolver verdadero
+
+func alternar_cobertura():
+    cobertura_2d = no cobertura_2d
+    rehacer_listas = verdadero
+    repintar = verdadero
+    estado = "Vista de color 2D"
+    si cobertura_2d:
+        estado = "Solapamiento 2D   /   Más brillo indica más capas   /   Esc para volver"
+
+func atender_opt(id:entero):
+    repintar = verdadero
+    si id == 4 o id == 5:
+        cerrar_opt(id==5)
+    sino si id == 34 y opt_seleccion() >= 0:
+        si numero_opt > 0:
+            mensaje_opt = "Aplica o descarta los cambios antes de localizar."
+            devolver
+        ix = opt_seleccion()
+        cerrar_opt(falso)
+        seleccionar(ix,0)
+        encuadrar()
+    sino si id == 82 y plano:
+        alinear_pixel = no alinear_pixel
+        dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+        mensaje_opt = "Ajuste de cámara del visor 2D. Las posiciones y la física se conservan."
+    sino si id == 78 y plano:
+        mostrar_colisiones = no mostrar_colisiones
+        rehacer_listas = verdadero
+        dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+        mensaje_opt = "Este cambio solo afecta al visor de esta sesión."
+    sino si id == 77 y plano:
+        si numero_opt > 0:
+            mensaje_opt = "Aplica o descarta los cambios antes de abrir el visor."
+        sino:
+            cerrar_opt(falso)
+            alternar_cobertura()
+    sino si id == 80 o id == 81:
+        empezar_ensayo(id-80)
+    sino:
+        opcion_opt(doc,id)
+
+func tecla_opt(k:entero) -> booleano:
+    ctrl = GetKeyState(17)<0 o GetKeyState(17)%65536 >= 32768
+    si k == 27:
+        atender_opt(4)
+    sino si k == 13 y ctrl:
+        atender_opt(5)
+    sino si k == 70 y ctrl:
+        atender_opt(1)
+        pintar()
+        SetFocus(op_buscar)
+        SendMessageW(op_buscar,177,0,-1)
+    sino si k == 9:
+        siguiente_opt = [2,3,7,1]
+        atender_opt(siguiente_opt[seccion_opt])
+    sino si k == 13 y seccion_opt == 0:
+        si GetFocus()==op_buscar:
+            SetFocus(principal)
+        sino:
+            atender_opt(34)
+    sino si seccion_opt == 0 y (k==38 o k==40) y largo(filas_opt)>0:
+        para i en rango(largo(filas_opt)):
+            si filas_opt[i] == foco_opt:
+                dest = minimo(largo(filas_opt)-1,maximo(0,i+k-39))
+                inicio_opt = minimo(dest,maximo(inicio_opt,dest-capacidad_opt()+1))
+                atender_opt(1000+dest)
+                romper
+    sino si GetFocus()==op_buscar:
+        devolver falso
+    sino si seccion_opt == 0 y (k == 37 o k == 39):
+        atender_opt(32+(k-37)//2)
+    sino si seccion_opt == 0 y k == 32 y foco_opt >= 0 y grupos_opt[foco_opt].tipo != "Entorno":
+        atender_opt(36)
+    sino si seccion_opt == 2 y (k == 65 o k == 66):
+        atender_opt(80+k-65)
+    devolver verdadero
+
+externa "opengl32.dll" func glFinish()
+
+func pose_opt() -> lista[decimal]:
+    devolver [centro_x,centro_y,centro_z,distancia,giro,altura]
+
+func recuperar_pose_opt(v:lista[decimal]):
+    centro_x = v[0]
+    centro_y = v[1]
+    centro_z = v[2]
+    distancia = v[3]
+    giro = v[4]
+    altura = v[5]
+
+func empezar_ensayo(turno:entero):
+    si ver_vectores_gl:
+        mensaje_opt = "Desactiva los vectores de movimiento en Calidad para medir."
+        devolver
+    si plano y cobertura_2d:
+        mensaje_opt = "Desactiva el mapa de solapamiento antes de medir."
+        devolver
+    si numero_opt > 0:
+        mensaje_opt = "Aplica o descarta los cambios antes de medir."
+        devolver
+    si sesion_vk != 0 o reanudar_vk:
+        mensaje_opt = "Vuelve a edición con F5 para comparar el visor OpenGL."
+        devolver
+    si turno == 1 y (largo(op_tomas[0]) == 0 o op_ruta != ruta):
+        mensaje_opt = "Mide primero la referencia A en esta escena."
+        devolver
+    si turno == 1 y (op_toma_w != visor_w o op_toma_h != visor_h o op_orto != ortografica o op_alambre != alambre o op_rejilla != rejilla_2d o op_colisiones != mostrar_colisiones):
+        mensaje_opt = "Restablece el tamaño y el modo de vista de A o mide una referencia nueva."
+        devolver
+    si turno == 0:
+        limpiar_tomas_opt()
+        op_toma_w = visor_w
+        op_toma_h = visor_h
+        op_ruta = ruta
+        op_orto = ortografica
+        op_alambre = alambre
+        op_rejilla = rejilla_2d
+        op_colisiones = mostrar_colisiones
+        op_camara = pose_opt()
+    op_camara_vuelta = pose_opt()
+    op_ensayo = turno
+    op_ensayo_paso = 0
+    op_muestras = []
+    cerrar_opt(falso)
+    si SetTimer(principal,94,15,0) == 0:
+        terminar_ensayo(falso)
+
+func terminar_ensayo(ok:booleano):
+    KillTimer(principal,94)
+    si ok:
+        # Repetir el primer encuadre sin presentación después de terminar el cronómetro.
+        recuperar_pose_opt(op_camara)
+        medir_sin_presentar = verdadero
+        dibujar(doc,-1,visor_w,visor_h,-1,-1)
+        medir_sin_presentar = falso
+        si fotos_opt[op_ensayo].dir!=0:
+            soltar_bufer(fotos_opt[op_ensayo])
+        fotos_opt[op_ensayo] = bufer(4*visor_w*visor_h)
+        glReadPixels(0,0,visor_w,visor_h,32993,5121,fotos_opt[op_ensayo].dir)
+        perfiles_toma[op_ensayo] = texto(efectivo_base_opt(0))+" FPS    /    "+escala_opt[efectivo_base_opt(2)]+"    /    "+texto(efectivo_base_opt(3))+" px"
+        si plano:
+            perfiles_toma[op_ensayo] = "Visor 2D    /    "+texto(efectivo_base_opt(0))+" FPS"
+        ver_fotos = falso
+        op_series[op_ensayo] = GetTickCount64()
+        op_tomas[op_ensayo] = op_muestras
+        op_tamanos[op_ensayo] = "{visor_w} × {visor_h}    /    OpenGL   /   48 cuadros"
+    op_ensayo = -1
+    recuperar_pose_opt(op_camara_vuelta)
+    si no IsIconic(principal):
+        dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+    abrir_opt()
+    seccion_opt = 2
+    si no ok:
+        mensaje_opt = "Toma cancelada. Mantén el mismo tamaño durante la prueba."
+
+func paso_ensayo():
+    si op_ensayo < 0:
+        devolver
+    si visor_w != op_toma_w o visor_h != op_toma_h o op_ruta != ruta o codigo o inicio_visible o IsIconic(principal):
+        terminar_ensayo(falso)
+        devolver
+    recuperar_pose_opt(op_camara)
+    fraccion = decimal(maximo(0,op_ensayo_paso-4))/47.0
+    si plano:
+        centro_x += ancho_camara*0.5*fraccion
+    sino:
+        giro += 90.0*fraccion
+    glFinish()
+    inicio_toma = ahora_visor()
+    dibujar(doc,-1,visor_w,visor_h,-1,-1)
+    glFinish()
+    duracion = (ahora_visor()-inicio_toma)*1000000//frecuencia_visor
+    si op_ensayo_paso >= 4:
+        agregar(op_muestras,duracion)
+        tomar_huella(doc,op_ensayo_paso)
+    op_ensayo_paso += 1
+    estado = "Comparando vistas   "+texto(largo(op_muestras))+" / 48    ·    Esc para cancelar"
+    repintar = falso
+    pintar_panel()
+    si op_ensayo_paso == 52:
+        terminar_ensayo(verdadero)
+externa "user32.dll" func IsIconic(v:entero) -> booleano
+
+
+func prueba_informe_opt(d:Documento):
+    destino_opt = "ensayo-opt-{GetCurrentProcessId()}-{GetTickCount64()}.json"
+    escribir_informe_opt(d,destino_opt)
+    si no existe_archivo(destino_opt):
+        fallar("No se guardó el informe")
+    datos_opt = leer_archivo(destino_opt)
+    si datos_opt != informe_opt(d) o no analizar(Documento(datos_opt)):
+        fallar("Informe de rendimiento inválido")
+    escribir_informe_opt(d,destino_opt)
+    si no contiene(mensaje_opt,"nuevo") o datos_opt != leer_archivo(destino_opt):
+        fallar("Debe proteger los informes anteriores")
+    imprimir("FALCON-INFORME-OK",destino_opt)
+    mensaje_opt = ""
+
+func comprobar_opt():
+    MoveWindow(principal,0,0,1280,720,verdadero)
+    redimensionar = verdadero
+    pintar()
+    original = actual
+    ejecutar(290)
+    pintar()
+    atender_opt(69)
+    fijar_ajuste(doc,3)
+    atender_opt(70)
+    si efectivo_opt(3)!=1024 o efectivo_opt(0)!=30:
+        fallar("El perfil sobrescribió un ajuste de textura fijo")
+    atender_opt(6)
+    definir_zona_opt(doc,1)
+    definir_zona_opt(doc,2)
+    test_zona = Documento(opt_resultado(doc))
+    si no analizar(test_zona) o largo(hijos(test_zona.j,campo(test_zona.j,0,"zonas_opt")))!=2:
+        fallar("No guardó las zonas solapadas")
+    definir_zona_opt(doc,4)
+    definir_zona_opt(doc,4)
+    atender_opt(79)
+    test_tope = Documento(opt_resultado(doc))
+    si no analizar(test_tope) o no cierto_en(test_tope.j,0,"opt_limitar",falso):
+        fallar("No se aplicó el límite de cuadros")
+    atender_opt(6)
+    atender_opt(86)
+    dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+    dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+    si vectores_activos!=0:
+        fallar("Movimiento fantasma")
+    guardar_giro = giro
+    giro += 4.0
+    dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+    si vectores_activos<1:
+        fallar("No se registró el movimiento de cámara")
+    imprimir("FALCON-VECTORES",vectores_activos)
+    giro = guardar_giro
+    atender_opt(86)
+    dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+    imprimir("FALCON-OPT-CENSO",ancho_ui,alto_ui,unicos_opt,instancias_opt,largo(grupos_opt))
+    si no optimizando o unicos_opt != 276268 o instancias_opt != 3197424 o errores_opt != 0:
+        fallar("El censo de Santuario no coincide")
+    si usuarios_modelo(doc,"modelos/Cedral.glb")!=63:
+        fallar("No se identificaron todas las referencias antes del reemplazo")
+    si grupos_opt[foco_opt].tris != 31420 o largo(grupos_opt[foco_opt].nodos) != 63:
+        fallar("El grupo por peso GLB no identifica los cedros")
+    copias_glb = 0
+    estimado = 0
+    para g en grupos_opt:
+        si g.tris > 0:
+            copias_glb += largo(g.nodos)
+            estimado += g.caras_gl
+    si copias_glb != 133 o estimado != enviados_gl o estimado <= 0 o no censo_gl:
+        fallar("El desglose GLB y el visor no coinciden")
+    imprimir("FALCON-OPT-ENVIADOS",copias_glb,estimado,fuera_gl)
+    capturar_editor("Opt720.bmp")
+    atender_opt(7)
+    pintar()
+    capturar_editor("Informe720.bmp")
+    atender_opt(90)
+    pintar()
+    capturar_editor("InformeJSON720.bmp")
+    si borrador_informe!=informe_opt(doc):
+        fallar("Vista previa sin congelar")
+    atender_opt(91)
+    comprobar_regresion()
+    json_ensayo = informe_opt(doc)
+    si contiene(minusculas(json_ensayo),"cedral") o contiene(json_ensayo,".glb") o contiene(json_ensayo,".fscn") o contiene(json_ensayo,"\\") o contiene(json_ensayo,"/"):
+        fallar("Hay datos personales o de recursos en el informe")
+    prueba_informe_opt(doc)
+    si no analizar(Documento(json_ensayo)) o largo(saltos_opt) == 0:
+        fallar("Informe sin datos válidos")
+    atender_opt(100)
+    pintar()
+    si grupos_opt[foco_opt].tris != 31420:
+        fallar("La sugerencia no encontró el grupo correcto")
+    ShowWindow(principal,3)
+    redimensionar = verdadero
+    pintar()
+    capturar_editor("OptMax.bmp")
+    ShowWindow(principal,9)
+    redimensionar = verdadero
+    pintar()
+    atender_opt(33)
+    primero = opt_seleccion()
+    atender_opt(35)
+    pintar()
+    capturar_editor("Protegido720.bmp")
+    atender_opt(31)
+    atender_opt(37)
+    atender_opt(42)
+    aplicar_lod_opt(doc,"modelos/Sotobosque.glb")
+    opt_limite(doc,"lod_desde",5)
+    pintar()
+    capturar_editor("Lod720.bmp")
+    segundo = grupos_opt[foco_opt].nodos[1]
+    atender_opt(2)
+    atender_opt(71)
+    pintar()
+    capturar_editor("Calidad720.bmp")
+    test_pj = Documento(proponer_perfil_opt(original_proyecto_opt))
+    si no analizar(test_pj) o numero_en(test_pj.j,0,"opt_version",-1)!=1 o numero_en(test_pj.j,0,"opt_escala",-1) != 8 o texto_en(test_pj.j,0,"escena_principal","") != "escenas/santuario.fscn":
+        fallar("Perfil de proyecto inválido")
+    test_opts = [0,0,0,0]
+    leer_perfil_opt(test_pj,test_opts)
+    si test_opts[0] != 60 o test_opts[1] != 3 o test_opts[3] != 512:
+        fallar("Fallo al volver a leer el perfil del proyecto")
+    si leer_archivo(base_modelos+"proyecto.falcon") != original_proyecto_opt:
+        fallar("Guardar un perfil exige confirmación")
+    si actual != original o largo(atras) != 0:
+        fallar("Una propuesta modificó la escena antes de aplicar")
+    atender_opt(5)
+    pintar()
+    p0 = campo(doc.j,doc.nodos[primero],"props")
+    p1 = campo(doc.j,doc.nodos[segundo],"props")
+    si no cierto_en(doc.j,doc.nodos[primero],"opt_protegido",falso) o campo(doc.j,p0,"distancia_dibujo")>=0 o no cierto_en(doc.j,p0,"sombras",verdadero):
+        fallar("No se respetó la copia protegida")
+    si numero_en(doc.j,p1,"distancia_dibujo",0) != 25 o cierto_en(doc.j,p1,"sombras",verdadero) o numero_en(doc.j,0,"opt_escala",0) != 8:
+        fallar("No se aplicaron el perfil y las opciones de grupo")
+    si largo(atras) != 1 o leer_archivo(ruta) != original:
+        fallar("Historial por lote o guardado incorrecto")
+    editar_opt = actual
+    ejecutar(290)
+    pintar()
+    atender_opt(74)
+    test_heredar = Documento(opt_resultado(doc))
+    si no analizar(test_heredar) o numero_en(test_heredar.j,0,"opt_escala",-1) != 0 o efectivo_opt(0) != 60 o efectivo_opt(3) != 1024:
+        fallar("Error de herencia de escena")
+    atender_opt(6)
+    atender_opt(4)
+    imprimir("FALCON-OPT-LOD",lod_gl,fuera_gl,enviados_gl)
+    si texto_en(doc.j,p1,"lod_modelo","") != "modelos/Sotobosque.glb" o campo(doc.j,p0,"lod_modelo")>=0 o lod_gl == 0:
+        fallar("No se aplicó el nivel de detalle a las copias indicadas")
+    ejecutar(3)
+    si actual != original:
+        fallar("Deshacer dejó ajustes activos")
+    ejecutar(4)
+    si actual != editar_opt:
+        fallar("No se rehizo la propuesta")
+    ejecutar(290)
+    pintar()
+    para i en rango(largo(grupos_opt)):
+        si contiene(grupos_opt[i].nodos,segundo):
+            foco_opt = i
+            copia_opt = -1
+    opt_limite(doc,"distancia_dibujo",0)
+    opt_limite(doc,"lod_px",64)
+    atender_opt(5)
+    pintar()
+    dist_antes = distancia
+    distancia = 900.0
+    dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+    lejanos = lod_gl
+    distancia = dist_antes
+    dibujar(doc,seleccion,visor_w,visor_h,-1,-1)
+    imprimir("FALCON-LOD-PX",lejanos,lod_gl)
+    si lejanos<=lod_gl:
+        fallar("El tamaño proyectado no cambia el nivel de detalle")
+    ejecutar(3)
+    ejecutar(3)
+    pintar()
+    ejecutar(290)
+    poner(op_buscar,"Cedral")
+    pintar()
+    si largo(filas_opt) != 1:
+        fallar("El filtro no encuentra los cedros")
+    atender_opt(36)
+    atender_opt(6)
+    atender_opt(5)
+    si actual != original:
+        fallar("Descartar guardó la propuesta")
+    para vez en rango(2):
+        ejecutar(290)
+        pintar()
+        atender_opt(3)
+        atender_opt(80+vez)
+        para paso en rango(52):
+            paso_ensayo()
+        pintar()
+        si largo(op_tomas[vez]) != 48 o percentil_opt(op_tomas[vez],95)<=0:
+            fallar("Error en el recorrido A/B")
+        imprimir("FALCON-OPT-TOMA",vez,percentil_opt(op_tomas[vez],50),percentil_opt(op_tomas[vez],95))
+        si vez == 1:
+            capturar_editor("Comparacion720.bmp")
+            atender_opt(84)
+            pintar()
+            capturar_editor("Capturas720.bmp")
+            atender_opt(84)
+        atender_opt(4)
+    si no abrir(carpeta_app+"Plantillas\\plataformas\\proyecto.falcon"):
+        fallar("No abrió el caso 2D")
+    pintar()
+    original_plano = actual
+    ejecutar(290)
+    pintar()
+    atender_opt(2)
+    atender_opt(78)
+    atender_opt(82)
+    si no alinear_pixel o actual!=original_plano:
+        fallar("El ajuste de píxeles cambió el documento 2D")
+    atender_opt(82)
+    pintar()
+    atender_opt(4)
+    pintar()
+    imprimir("FALCON-OPT-LOTES",total_sprite,lotes_sprite)
+    si total_sprite < 12 o lotes_sprite >= total_sprite:
+        fallar("No se agruparon sprites consecutivos")
+    capturar_editor("Lotes2D.bmp")
+    preparar_bloques(doc)
+    si largo(lista_bloque)<2 o bloques_nuevos!=0:
+        fallar("No se reutilizó la geometría del mapa")
+    para nodo_b en doc.nodos:
+        si texto_en(doc.j,nodo_b,"tipo","")=="Mosaicos":
+            celdas_b = campo(doc.j,campo(doc.j,nodo_b,"props"),"celdas")
+            para clave_b en ["1,17","1,16"]:
+                celda_b = campo(doc.j,celdas_b,clave_b)
+                si celda_b<0:
+                    fallar("Falta la celda de control")
+                ensayo_b = Documento(sustituir(doc,doc.inicio[celda_b],doc.fin[celda_b],"0"))
+                si no escena_valida(ensayo_b):
+                    fallar("No se preparó el mapa de control")
+                preparar_bloques(ensayo_b)
+                imprimir("FALCON-MOSAICOS",clave_b,largo(lista_bloque),bloques_nuevos,bloques_vecinos)
+                si bloques_nuevos!=1 o (clave_b=="1,17" y bloques_vecinos!=0) o (clave_b=="1,16" y bloques_vecinos<1):
+                    fallar("No se aisló el cambio en el bloque esperado")
+                preparar_bloques(doc)
+    lotes_mapa = falso
+    agrupar_sprite = falso
+    rehacer_listas = verdadero
+    repintar = verdadero
+    pintar()
+    capturar_editor("Normal2D.bmp")
+    lotes_mapa = verdadero
+    agrupar_sprite = verdadero
+    rehacer_listas = verdadero
+    repintar = verdadero
+    pintar()
+    ejecutar(290)
+    atender_opt(2)
+    pintar()
+    atender_opt(77)
+    pintar()
+    capturar_editor("Cobertura2D.bmp")
+    si no cobertura_2d o actual != original_plano:
+        fallar("La superposición debe ser temporal")
+    alternar_cobertura()
+    pintar()
+    ejecutar(290)
+    pintar()
+    capturar_editor("Opt2D.bmp")
+    si largo(grupos_opt[foco_opt].nodos)!=12:
+        fallar("Censo de monedas incorrecto")
+    atender_opt(36)
+    atender_opt(5)
+    pintar()
+    si actual == original_plano o total_sprite != 2:
+        fallar("No se ocultaron las monedas")
+    ejecutar(3)
+    si actual != original_plano:
+        fallar("No se restauraron las monedas")
+    si no abrir(carpeta_app+"Plantillas/circuito/proyecto.falcon"):
+        fallar("No abrió el circuito")
+    pintar()
+    original_circuito = actual
+    ejecutar(290)
+    pintar()
+    para i en rango(largo(grupos_opt)):
+        p_cubo = campo(doc.j,doc.nodos[grupos_opt[i].nodos[0]],"props")
+        si texto_en(doc.j,p_cubo,"malla","")=="cubo":
+            foco_opt = i
+            copia_opt = -1
+            romper
+    atender_opt(83)
+    atender_opt(5)
+    pintar()
+    si largo(celdas_gl)<2:
+        fallar("El circuito no se dividió en sectores")
+    cubos_sector = 0
+    para celda en celdas_gl:
+        cubos_sector += largo(celda.miembros)
+    imprimir("FALCON-SECTORES",cubos_sector,largo(celdas_gl),sectores_vistos)
+    con_sectores = actual
+    ejecutar(290)
+    pintar()
+    para i en rango(largo(grupos_opt)):
+        si contiene(grupos_opt[i].nodos,celdas_gl[0].miembros[0]):
+            foco_opt = i
+            copia_opt = 0
+            romper
+    atender_opt(36)
+    atender_opt(5)
+    pintar()
+    restantes = 0
+    para celda en celdas_gl:
+        restantes += largo(celda.miembros)
+    si restantes!=cubos_sector-1:
+        fallar("No se conservó la identidad de la pieza agrupada")
+    ejecutar(3)
+    si actual!=con_sectores:
+        fallar("Error al deshacer la edición de la copia")
+    ejecutar(3)
+    si actual!=original_circuito:
+        fallar("Se modificó el circuito")
+    imprimir("FALCON-OPT-OK")
+
+
+func insertar_desde_archivo(rel:texto):
+    tipo = "Sprite"
+    clave = "imagen"
+    si extension_activo(rel)=="wav":
+        tipo = "Sonido"
+        clave = "sonido"
+    nodo = Documento(plantilla(tipo))
+    si analizar(nodo):
+        n = campo(nodo.j,campo(nodo.j,0,"props"),clave)
+        si n >= 0:
+            insertar_nodo(sustituir(nodo,nodo.inicio[n],nodo.fin[n],comillas(rel)))
+
+func abrir_importado(rel:texto):
+    si no catalogo_visible:
+        catalogo_estado(verdadero)
+    para i en rango(largo(carpetas_proyecto)):
+        si empieza_con(rel,carpetas_proyecto[i]+"/") o (i==7 y empieza_con(rel,"música/")):
+            ver_carpeta(i)
+            para j en rango(largo(archivos_ui)):
+                si archivos_ui[j] == hoja_activo(rel):
+                    elegido_ui = j
+                    pagina_ui = j//por_pagina()
+                    romper
+            romper
+    repintar = verdadero
+
+func importar_biblioteca():
+    base = base_archivos()
+    si base == "" o entrada_activo(base+"proyecto.falcon")!=0:
+        aviso(principal,"Abre o crea un proyecto antes de añadir recursos.",48)
+        devolver
+    si no codigo y no confirmar_entrada():
+        devolver
+    lista = elegir_archivos(principal)
+    si largo(lista)==0:
+        devolver
+    categoria = ""
+    si catalogo_visible y carpeta_ui >= 0:
+        categoria = carpetas_proyecto[carpeta_ui]
+    omitidos = 0
+    duplicados = 0
+    realizados = 0
+    ultimo = ""
+    rechazo = ""
+    para f en lista:
+        rel = importar_activo(base,f,categoria)
+        si rel=="":
+            si omitidos<4:
+                rechazo += hoja_activo(f)+"   ·   "+resultado_importar+"\n"
+            omitidos += 1
+        sino:
+            ultimo = rel
+            si repetido_activo:
+                duplicados += 1
+            sino:
+                realizados += 1
+    nota_biblioteca = "Nuevos  {realizados}    /    Sin cambios  {duplicados}    /    Omitidos  {omitidos}"
+    si ultimo!="":
+        abrir_importado(ultimo)
+    si omitidos>0:
+        aviso(principal,nota_biblioteca+"\n\n"+rechazo,48)
+
+func exportar_datos():
+    base = base_archivos()
+    si base=="" o no existe_archivo(base+"proyecto.falcon"):
+        aviso(principal,"Abre un proyecto para preparar el paquete de datos.",48)
+        devolver
+    si modificado y no guardar(falso):
+        devolver
+    deps = lista_publicacion(base)
+    si largo(deps)==0:
+        aviso(principal,error_recursos,48)
+        devolver
+    si aviso(principal,"Se copiarán {largo(deps)} archivos a una carpeta nueva. Para recursos que se cargan por nombre, añade las rutas relativas a exportacion.incluir en proyecto.falcon.\n\n¿Elegir carpeta de destino?",36)!=6:
+        devolver
+    dir_salida = escoger_carpeta(principal)
+    si dir_salida=="":
+        devolver
+    destino = dir_salida+"\\Datos-Falcon-{GetTickCount64()}"
+    si publicar_datos(base,destino,deps):
+        aviso(principal,"Paquete de datos creado con {largo(deps)} archivos.\n\n"+destino,64)
+    sino:
+        aviso(principal,"No se pudo completar la copia. "+error_recursos,48)
+
+func probar_biblioteca():
+    dir = carpeta_app+"Ensayo-importar-{GetTickCount64()}"
+    si no mkdir_g(dir):
+        fallar("Carpeta temporal inaccesible")
+    base = dir+"\\"
+    para ext en ["js","js.map","jsx","ts","rs","cpp","cc","h","CXX","c++","c++.glb","pyw.png","kt","go","vba","sh","bash","py","lua","exe","cmd","mjs","ps1","dll","js.png","rs.rau","js.glb","7z","bat","wasm","zip","html","svg","cs","c","java","shader","vbs","php"]:
+        si directorio_activo("archivo."+ext)!="":
+            fallar("Se admitió "+ext)
+    si es_script_rau("../../mal.rau") o es_script_rau("carpeta/otro.js.rau"):
+        fallar("Se aceptó una ruta de script no válida")
+    para ext en ["rau","glb","fbx","png","anim","wav","mp4","ttf","obj","bvh","blend","vrm","malla","bp"]:
+        si directorio_activo("prueba."+ext)=="":
+            fallar("Se rechazó "+ext)
+    prueba_mala = Documento("{{\"raiz\":{{\"tipo\":\"Nodo2D\",\"nombre\":\"Prueba\",\"script\":\"scripts/ajeno.JS\"}}}}")
+    si no escena_valida(prueba_mala) o vinculos_admitidos(prueba_mala):
+        fallar("El enlace de un script externo debe rechazarse")
+    si no escribir_seguro(base+"proyecto.falcon","{{\"escena_principal\":\"escenas/test.fscn\",\"exportacion\":{{\"incluir\":[\"datos/oculto.txt\"]}}}}","",verdadero):
+        fallar("No se creó el proyecto aislado")
+    para sub en ["escenas","datos"]:
+        si no mkdir_g(base+sub):
+            fallar("No se creó el destino")
+    si no escribir_seguro(base+"escenas/test.fscn","{{\"tipo\":\"3D\",\"raiz\":"+plantilla("Nodo3D")+"}}","",verdadero) o no escribir_seguro(base+"datos/oculto.txt","nivel secreto","",verdadero):
+        fallar("Fallo al preparar escena")
+    origen = carpeta_app+"Ejemplo/modelos/Cedral.glb"
+    copia = importar_activo(base,origen,"personajes")
+    si copia != "personajes/Cedral.glb" o repetido_activo o no iguales_activo(origen,base+copia):
+        fallar("Modelo no copiado "+resultado_importar)
+    si importar_activo(base,origen,"personajes") != copia o no repetido_activo:
+        fallar("Importación repetida")
+    si no escribir_seguro(base+"datos/falso.glb","sin malla","",verdadero) o importar_activo(base,base+"datos/falso.glb","")!="":
+        fallar("No se validó la cabecera")
+    si no escribir_seguro(base+"datos/externo.js","ignorado","",verdadero) o importar_activo(base,base+"datos/externo.js","")!="":
+        fallar("Se copió un script externo")
+    si importar_activo(base,carpeta_app+"Plantillas/topdown/scripts/babosa.rau","")=="":
+        fallar("No se copió Rau")
+    si no abrir(base+"proyecto.falcon"):
+        fallar("No abrió el proyecto temporal")
+    pintar()
+    ver_carpeta(14)
+    si contiene(archivos_ui,"externo.js"):
+        fallar("Se expuso código ajeno en Recursos")
+    importar_modelo(base+copia)
+    si largo(doc.nodos)!=3 o texto_en(doc.j,doc.nodos[1],"tipo","")!="Personaje3D" o no guardar(falso):
+        fallar("No se insertó el personaje")
+    prueba_clip = base+"datos/flotar.anim3d"
+    si no escribir_seguro(prueba_clip,"{{\"segundos\":2,\"fotogramas\":[{{\"posicion\":[0,0,0]}},{{\"posicion\":[0,0.3,0],\"rotacion\":[0,20,0]}},{{\"posicion\":[0,0,0]}}]}}","",verdadero):
+        fallar("No se creó el clip de prueba")
+    clip_rel = importar_activo(base,prueba_clip,"animaciones")
+    seleccionar(1,0)
+    vincular_clip(clip_rel)
+    si clip_rel!="animaciones/flotar.anim3d" o no guardar(falso) o no contiene(actual,clip_rel):
+        fallar("No se vinculó la animación al personaje")
+    deps = lista_publicacion(base)
+    si largo(deps)!=5 o no contiene(deps,copia) o no publicar_datos(base,dir+"-limpio",deps) o no abrir(dir+"-limpio/proyecto.falcon"):
+        fallar("No se recompuso el paquete "+error_recursos)
+    si no existe_archivo(dir+"-limpio/datos/oculto.txt") o existe_archivo(dir+"-limpio/datos/externo.js"):
+        fallar("Dependencias de publicación erróneas")
+    MoveWindow(principal,0,0,1280,720,verdadero)
+    ShowWindow(principal,5)
+    redimensionar = verdadero
+    abrir_importado(copia)
+    pintar()
+    capturar_editor("Biblioteca720.bmp")
+    para i en rango(14):
+        muestra = lista_publicacion(carpeta_app+"Plantillas/"+plant_ids[i]+"/")
+        si largo(muestra)==0:
+            fallar("Faltan dependencias en "+plant_ids[i]+" "+error_recursos)
+    antes_rev = revisar_modelo(base,copia,carpeta_app+"Ejemplo/modelos/Sotobosque.glb")
+    si antes_rev=="" o no iguales_activo(base+antes_rev,origen) o iguales_activo(base+copia,origen):
+        fallar("No guardó la revisión anterior")
+    si revisar_modelo(base,copia,base+antes_rev)=="" o no iguales_activo(base+copia,origen):
+        fallar("La restauración no coincide con el GLB original")
+    imprimir("FALCON-REVISION-OK",largo(lista_publicacion(base)))
+    imprimir("FALCON-BIBLIOTECA-OK",largo(deps))
+
+
+func prueba_coste_visor():
+    # Mide el dibujo y la espera hasta el final de la GPU. La presentación y las lecturas de píxeles quedan fuera.
+    MoveWindow(principal,0,0,1280,720,verdadero)
+    ShowWindow(principal,5)
+    redimensionar = verdadero
+    pintar()
+    si plano o largo(doc.nodos)!=502 o visor_w<1 o visor_h<1:
+        fallar("Falta la escena de referencia")
+    medir_sin_presentar = verdadero
+    tam = visor_w*visor_h*4
+    a = bufer(tam)
+    b = bufer(tam)
+    dif = 0
+    muestras_a: lista[entero] = []
+    muestras_b: lista[entero] = []
+    caras_a = 0
+    caras_b = 0
+    # El desplazamiento acerca la cámara a una zona visitable. Mismas poses y mismo orden de comandos visibles.
+    distancia = 7.0
+    altura = 9.0
+    inicio_giro = giro
+    para vuelta en rango(7):
+        dur_a: lista[entero] = []
+        dur_b: lista[entero] = []
+        para paso en rango(48):
+            giro = inicio_giro+7.5*decimal(paso)
+            para j en rango(2):
+                recorte_activo = (j+vuelta+paso)%2==1
+                glFinish()
+                ini = ahora_visor()
+                dibujar(doc,-1,visor_w,visor_h,-1,-1)
+                glFinish()
+                tiempo = (ahora_visor()-ini)*1000000//frecuencia_visor
+                si vuelta == 0:
+                    si recorte_activo:
+                        glReadPixels(0,0,visor_w,visor_h,6408,5121,b.dir)
+                    sino:
+                        glReadPixels(0,0,visor_w,visor_h,6408,5121,a.dir)
+                sino si recorte_activo:
+                    agregar(dur_b,tiempo)
+                    agregar(muestras_b,tiempo)
+                    caras_b += enviados_gl
+                sino:
+                    agregar(dur_a,tiempo)
+                    agregar(muestras_a,tiempo)
+                    caras_a += enviados_gl
+            si vuelta==0 y memcmp(a.dir,b.dir,tam)!=0:
+                dif += 1
+        si vuelta>0:
+            imprimir("FALCON-PAR",vuelta,percentil_opt(dur_a,50),percentil_opt(dur_b,50),percentil_opt(dur_a,95),percentil_opt(dur_b,95))
+            imprimir("FALCON-MUESTRAS-A",lista_medidas_opt(dur_a))
+            imprimir("FALCON-MUESTRAS-B",lista_medidas_opt(dur_b))
+    soltar_bufer(a)
+    soltar_bufer(b)
+    imprimir("FALCON-RENDIMIENTO",visor_w,visor_h,largo(muestras_a),dif,caras_a,caras_b,percentil_opt(muestras_a,50),percentil_opt(muestras_b,50),percentil_opt(muestras_a,95),percentil_opt(muestras_b,95))
+    si dif>0 o caras_b>=caras_a:
+        fallar("El descarte alteró el resultado o no ahorró geometría")
+
+
+func comprobar_regresion():
+    a: lista[entero] = []
+    b: lista[entero] = []
+    para i en rango(48):
+        agregar(a,12000)
+        agregar(b,16000)
+    cab = "{{\"version\":1,\"visor_opengl\":{{\"ancho\":784,\"alto\":552,\"a_us\":"
+    ant = cab+lista_medidas_opt(a)+"}}}}"
+    sig = cab+lista_medidas_opt(b)+"}}}}"
+    si no contiene(comparar_entrega_opt(Documento(ant),Documento(sig)),"regresión") o no contiene(comparar_entrega_opt(Documento(ant),Documento(reemplazar(sig,"784","1080"))),"Resolución") o no contiene(comparar_entrega_opt(Documento(ant),Documento(cab+"[]}}}}")),"Pendiente"):
+        fallar("Comparación con referencia errónea")
+    imprimir("FALCON-REGRESION-OK")
+
+
+func revision_modelo(restaurar:booleano):
+    si plano o codigo o en_grafo o seleccion<0 o seleccion>=largo(doc.nodos) o base_modelos=="":
+        aviso(principal,"Selecciona una malla GLB en la escena 3D.",64)
+        devolver
+    p = campo(doc.j,doc.nodos[seleccion],"props")
+    rel = reemplazar(texto_en(doc.j,p,"malla",""),"\\","/")
+    si no revisar_relativa(base_modelos,rel) o extension_activo(rel)!="glb" o no tiene(ids_modelo,rel):
+        aviso(principal,"Selecciona el nodo de una malla GLB del proyecto.",64)
+        devolver
+    origen = ""
+    operacion_revision = "Actualizar"
+    si restaurar:
+        operacion_revision = "Restaurar"
+        carpeta = ".falcon/revisiones/"+rel+"/"
+        registros: lista[texto] = []
+        si entrada_activo(base_modelos+carpeta)==1:
+            recolectar_activos(base_modelos,carpeta,registros,0)
+        anteriores: lista[texto] = []
+        para f en registros:
+            si termina_con(f,".glb") y no termina_con(f,"-nuevo.glb"):
+                agregar(anteriores,hoja_activo(f))
+        si largo(anteriores)==0:
+            aviso(principal,"Todavía no hay revisiones de este modelo.",64)
+            devolver
+        indice = menu_opciones(principal,anteriores)
+        si indice>0:
+            origen = base_modelos+carpeta+anteriores[indice-1]
+    sino:
+        origen = dialogo_archivo(principal,falso,"*.glb")
+    si origen=="":
+        devolver
+    si extension_activo(origen)!="glb" o directorio_activo(origen)!="modelos" o no cabecera_activo(origen):
+        aviso(principal,"Elige un archivo GLB válido.",48)
+        devolver
+    si iguales_activo(origen,base_modelos+rel):
+        aviso(principal,"El modelo ya tiene ese contenido.",64)
+        devolver
+    caras = contar_modelo(origen)
+    si caras==0:
+        aviso(principal,"El nuevo archivo no contiene triángulos compatibles.",48)
+        devolver
+    referencias = usuarios_modelo(doc,rel)
+    anteriores_gl = tris_modelo[ids_modelo[rel]]
+    resumen = rel+"\n\n{referencias} nodos de la escena actual usan este archivo.\nTriángulos por copia   {anteriores_gl} → {caras}\n\nEl cambio también afecta a otras escenas que lo usen. Se conservará una copia en .falcon/revisiones."
+    si aviso(principal,resumen+"\n\n¿"+operacion_revision+" el modelo?",36)!=6:
+        devolver
+    revision = revisar_modelo(base_modelos,rel,origen)
+    si revision=="":
+        aviso(principal,"No se pudo completar el reemplazo. Revisa los permisos del proyecto.",48)
+        devolver
+    volver_vk = sesion_vk!=0
+    apagar_vk()
+    si no actualizar_malla_gl(rel):
+        aviso(principal,"No se pudo recargar la malla. La versión anterior está en "+revision,48)
+        devolver
+    rehacer_listas = verdadero
+    si volver_vk:
+        reanudar_vk = verdadero
+        SetTimer(principal,82,450,0)
+    estado = "Modelo actualizado    /    {referencias} referencias    /    Proyecto › Restaurar GLB seleccionado"
+    repintar = verdadero
+
+
+func vincular_clip(rel:texto):
+    si seleccion<0 o seleccion>=largo(doc.nodos) o no revisar_relativa(base_archivos(),rel) o extension_activo(rel)!="anim3d" o no cabecera_activo(base_archivos()+rel):
+        aviso(principal,"Selecciona un clip .anim3d de Falcon válido.",48)
+        devolver
+    n = doc.nodos[seleccion]
+    tipo = texto_en(doc.j,n,"tipo","")
+    si tipo!="Malla3D" y tipo!="Personaje3D":
+        aviso(principal,"Selecciona primero una malla o un personaje en el árbol de la escena 3D.",64)
+        devolver
+    si no confirmar_entrada():
+        devolver
+    catalogo_estado(falso)
+    actualizar_pbr(campo(doc.j,n,"props"),"animaciones_3d",rel)
+    estado = "Clip de malla vinculado. Pulsa F5 para verlo en Vulkan."
+
+
+func respaldar_antes_blender(base:texto) -> booleano:
+    preparar_glb(doc)
+    si largo(rutas_glb)==0:
+        devolver verdadero
+    mayor = 0
+    mas_usado = ""
+    para r en rutas_glb:
+        n = usuarios_modelo(doc,r)
+        si n>mayor:
+            mayor = n
+            mas_usado = hoja_activo(r)
+    resumen = "Blender puede reemplazar "+texto(largo(rutas_glb))+" modelos de esta escena. "+mas_usado+" se usa en {mayor} nodos.\n\nSe guardarán copias en .falcon/revisiones. Para recuperarlas, selecciona una malla y usa Proyecto › Restaurar GLB seleccionado.\n\n¿Continuar?"
+    si aviso(principal,resumen,36)!=6:
+        devolver falso
+    para rel en rutas_glb:
+        si no revisar_relativa(base,rel) o extension_activo(rel)!="glb" o directorio_activo(rel)!="modelos" o empieza_con(rel,".falcon/"):
+            devolver falso
+        carpeta = ".falcon/revisiones/"+reemplazar(rel,"\\","/")+"/"
+        previas: lista[texto] = []
+        existe = falso
+        si entrada_activo(base+carpeta)==1:
+            recolectar_activos(base,carpeta,previas,0)
+        para f en previas:
+            si termina_con(f,".glb") y no termina_con(f,"-nuevo.glb") y iguales_activo(base+rel,base+f):
+                existe = verdadero
+                romper
+        si no existe:
+            secuencia_revision += 1
+            copia = carpeta+"Blender-{GetTickCount64()}-{secuencia_revision}.glb"
+            si no asegurar_subdirectorios(base,copia) o no copiar_exclusivo(base+rel,base+copia) o no iguales_activo(base+rel,base+copia):
+                aviso(principal,"No se pudo proteger "+rel+". Se canceló la apertura de Blender.",48)
+                devolver falso
+    devolver verdadero

@@ -22,11 +22,6 @@ async function crear() {
     return Object.fromEntries(Object.keys(E).filter(k => k.startsWith(prefijo))
       .map(k => [k.slice(prefijo.length), E[k].bind(null, instancia)]));
   }
-  const recorte = E['Recorte.crear'](0);
-  const recortar = nombre => E['Recorte.func.' + nombre].bind(null, recorte);
-  const cantidad = recortar('cantidad'), coordenada = recortar('coordenada');
-  const visual = E['Visual3D.crear'](0);
-  const v = nombre => E['Visual3D.func.' + nombre].bind(null, visual);
   const yo = E['Fisica2D.crear'](0);
   const f = (nombre) => E['Fisica2D.func.' + nombre].bind(null, yo);
   // Los `entero` de Rau cruzan como BigInt (i64); los booleanos, como 0/1.
@@ -57,19 +52,12 @@ async function crear() {
       parA: (k) => Number(parA(B(k))),
       parB: (k) => Number(parB(B(k))),
     },
-    recorte: {
-      iniciar: recortar('iniciar'), descontar: recortar('descontar'), solapan: recortar('solapan'),
-      cantidad: () => Number(cantidad()), coordenada: (i, k) => coordenada(B(i), B(k)),
-    },
-    visual3d: {
-      empezar: v('empezar'), hueso: v('hueso'), x: v('centro_x'), y: v('centro_y'), z: v('centro_z'),
-      radio: v('radio'), mezcla: v('mezcla'), margenMs: v('margen_ms'),
-    },
     espacio3d: espacio3d(E, B),
     fisica3d: fisica3d(E, B),
     movimiento3d: movimiento3d(E),
     camara3d: camara3d(E),
     vehiculos3d: vehiculos3d(E),
+    sonidoMotor: sonidoMotor(E),
     /** El error pendiente de Rau (`{ mensaje }`) o null; lo borra. */
     error() { const e = rau.error(); if (e) rau.limpiarError(); return e; },
   };
@@ -77,17 +65,21 @@ async function crear() {
 
 // Rayos y A* de la parte 3D (src/motor/rau/espacio3d.rau). Las cajas y los dueños cruzan como decimales: sin BigInt.
 function espacio3d(E, B) {
+  function enlazar(clase) {
+    const instancia = E[clase + '.crear'](0), prefijo = clase + '.func.';
+    return Object.fromEntries(Object.keys(E).filter(k => k.startsWith(prefijo))
+      .map(k => [k.slice(prefijo.length), E[k].bind(null, instancia)]));
+  }
   const yo = E['Espacio3D.crear'](0);
   const f = (nombre) => E['Espacio3D.func.' + nombre].bind(null, yo);
   const rayo = f('rayo'), rayoCamara = f('rayo_camara'), ruta = f('ruta'), celda = f('ruta_celda');
   return {
     vaciar: f('vaciar'),
-    inclinacionLibre: f('inclinacion_libre'), enCono: f('en_cono'),
     caja: f('caja'), // (x0, y0, z0, x1, y1, z1, dueño)
     rayo: (ox, oy, oz, dx, dy, dz, alcance, igA, igB) => Number(rayo(ox, oy, oz, dx, dy, dz, alcance, igA, igB)),
     rayoCamara: (ox, oy, oz, dx, dy, dz, alcance) => Number(rayoCamara(ox, oy, oz, dx, dy, dz, alcance)),
     t: f('r_t'), x: f('r_x'), y: f('r_y'), z: f('r_z'),
-    ruta: (ancho, alto, x0, z0, tam, ix, iz, fx, fz, altura, radio = 0.4) => Number(ruta(B(ancho), B(alto), x0, z0, tam, B(ix), B(iz), B(fx), B(fz), altura, radio)),
+    ruta: (ancho, alto, x0, z0, tam, ix, iz, fx, fz, altura) => Number(ruta(B(ancho), B(alto), x0, z0, tam, B(ix), B(iz), B(fx), B(fz), altura)),
     celda: (i) => Number(celda(B(i))),
   };
 }
@@ -95,10 +87,15 @@ function espacio3d(E, B) {
 
 // Solucionador de colisiones 3D en Rau. Las AABB llegan desde Three.js; el movimiento y las decisiones físicas no.
 function fisica3d(E, B) {
+  function enlazar(clase) {
+    const instancia = E[clase + '.crear'](0), prefijo = clase + '.func.';
+    return Object.fromEntries(Object.keys(E).filter(k => k.startsWith(prefijo))
+      .map(k => [k.slice(prefijo.length), E[k].bind(null, instancia)]));
+  }
   const yo = E['Fisica3D.crear'](0);
   const f = (nombre) => E['Fisica3D.func.' + nombre].bind(null, yo);
   const empezar = f('empezar'), preparar = f('preparar'), empezarPersonaje = f('empezar_personaje');
-  const caja = f('caja'), mover = f('mover'), candidatas = f('candidatas');
+  const caja = f('caja'), mover = f('mover');
   const resolverCuerpo = f('resolver_cuerpo'), cuerpoTieneApoyo = f('cuerpo_tiene_apoyo'), desplazarCuerpo = f('desplazar_cuerpo');
   const empujados = f('empujados'), empujadoDueno = f('empujado_dueno'), empujadoX = f('empujado_x'), empujadoZ = f('empujado_z');
   const rx = f('r_x'), ry = f('r_y'), rz = f('r_z');
@@ -109,7 +106,6 @@ function fisica3d(E, B) {
     empezar: () => empezar(),
     preparar: () => preparar(),
     empezarPersonaje: () => empezarPersonaje(),
-    candidatas: () => Number(candidatas()),
     caja: (x0, y0, z0, x1, y1, z1, dueno, cuerpo = false, movil = false) =>
       caja(x0, y0, z0, x1, y1, z1, B(dueno), cuerpo, movil),
     mover: (x, y, z, radio, altura, alturaTecho, vx, vz, empX, empZ, amort, vy, usaGravedad, gravedad, escalaGravedad, dt) =>
@@ -133,6 +129,11 @@ function fisica3d(E, B) {
 
 // Control de movimiento en Rau. La capa JS solo muestrea entrada y ejes de cámara.
 function movimiento3d(E) {
+  function enlazar(clase) {
+    const instancia = E[clase + '.crear'](0), prefijo = clase + '.func.';
+    return Object.fromEntries(Object.keys(E).filter(k => k.startsWith(prefijo))
+      .map(k => [k.slice(prefijo.length), E[k].bind(null, instancia)]));
+  }
   const yo = E['Movimiento3D.crear'](0);
   const f = (nombre) => E['Movimiento3D.func.' + nombre].bind(null, yo);
   const actualizar = f('actualizar');
@@ -151,6 +152,11 @@ function movimiento3d(E) {
 
 // Matemática de cámara en Rau. Three.js conserva únicamente raycasts y aplicación de transformadas.
 function camara3d(E) {
+  function enlazar(clase) {
+    const instancia = E[clase + '.crear'](0), prefijo = clase + '.func.';
+    return Object.fromEntries(Object.keys(E).filter(k => k.startsWith(prefijo))
+      .map(k => [k.slice(prefijo.length), E[k].bind(null, instancia)]));
+  }
   const yo = E['Camara3D.crear'](0);
   const f = (nombre) => E['Camara3D.func.' + nombre].bind(null, yo);
   const iniciar = f('iniciar'), cambiarModo = f('cambiar_modo');
@@ -181,13 +187,36 @@ function camara3d(E) {
 }
 
 
+// El sonido de un motor, simulado en Rau (clase SonidoMotor de src/motor/rau/motor_sonido.rau). Todo cruza como
+// decimales. Lo usa src/motor/sonido-motor.js, que pide las muestras y las manda al hilo de audio.
+function sonidoMotor(E) {
+  function enlazar(clase) {
+    const instancia = E[clase + '.crear'](0), prefijo = clase + '.func.';
+    return Object.fromEntries(Object.keys(E).filter(k => k.startsWith(prefijo))
+      .map(k => [k.slice(prefijo.length), E[k].bind(null, instancia)]));
+  }
+  const yo = E['SonidoMotor.crear'](0);
+  const f = (nombre) => E['SonidoMotor.func.' + nombre].bind(null, yo);
+  const r = {};
+  for (const nombre of ['empezar', 'motor', 'levas', 'respira', 'cilindro', 'generar', 'muestra']) r[nombre] = f(nombre);
+  const mandos = f('mandos');
+  r.mandos = (rpm, gas, corte) => mandos(rpm, gas, corte ? 1 : 0);
+  r.rpm = f('r_rpm'); r.pleno = f('r_pleno'); r.presionMaxima = f('r_presion_maxima');
+  return r;
+}
+
 // Coches en Rau (clase Vehiculos3D de nucleo.rau, sobre rigidos3d.rau y vehiculo3d.rau). Todo cruza como decimales
 // (también los números de sólido, de coche y de rueda), así que las funciones van tal cual.
 function vehiculos3d(E) {
+  function enlazar(clase) {
+    const instancia = E[clase + '.crear'](0), prefijo = clase + '.func.';
+    return Object.fromEntries(Object.keys(E).filter(k => k.startsWith(prefijo))
+      .map(k => [k.slice(prefijo.length), E[k].bind(null, instancia)]));
+  }
   const yo = E['Vehiculos3D.crear'](0);
   const f = (nombre) => E['Vehiculos3D.func.' + nombre].bind(null, yo);
   const nombres = {
-    empezar: 'empezar', caja: 'caja', esfera: 'esfera', colocar: 'colocar', coche: 'coche', ajustar: 'ajustar', mandos: 'mandos', avanzar: 'avanzar',
+    empezar: 'empezar', caja: 'caja', esfera: 'esfera', colocar: 'colocar', coche: 'coche', ajustar: 'ajustar', mandos: 'mandos', avanzar: 'avanzar', rayo: 'rayo',
     x: 'r_x', y: 'r_y', z: 'r_z', qw: 'r_qw', qx: 'r_qx', qy: 'r_qy', qz: 'r_qz',
     velocidad: 'r_velocidad', rpm: 'r_rpm', marcha: 'r_marcha', resistencia: 'r_resistencia', carga: 'r_carga', lateral: 'r_lateral',
     ruedas: 'ruedas', ruedaX: 'rueda_x', ruedaY: 'rueda_y', ruedaZ: 'rueda_z', ruedaReposo: 'rueda_reposo', ruedaVolante: 'rueda_volante',

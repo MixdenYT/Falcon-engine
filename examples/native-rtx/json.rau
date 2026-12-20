@@ -63,34 +63,16 @@ func cadena(j: Json) -> texto:
                 c = 9
             sino si c == 114:
                 c = 13
-            sino si c == 98:
-                c = 8
-            sino si c == 102:
-                c = 12
             sino si c == 117:
-                # Los clientes JSON pueden enviar pares UTF-16 en lugar de UTF-8 literal.
+                # \uXXXX, a UTF-8. shortcut: sin pares subrogados (emojis escritos como 😀); añadirlos si aparecen.
                 u = 0
                 para k en rango(4):
                     u = u * 16 + hexadecimal(j.b[j.p + 1 + k])
                 j.p += 4
-                si u >= 55296 y u <= 56319 y j.p+6 < largo(j.b) y j.b[j.p+1]==92 y j.b[j.p+2]==117:
-                    bajo = 0
-                    para k en rango(4):
-                        bajo = bajo * 16 + hexadecimal(j.b[j.p+3+k])
-                    si bajo>=56320 y bajo<=57343:
-                        u = 65536 + (u-55296)*1024 + bajo-56320
-                        j.p += 6
-                si u>=55296 y u<=57343:
-                    u = 65533
                 si u < 128:
                     c = u
                 sino si u < 2048:
                     agregar(r, 192 + u // 64)
-                    c = 128 + u % 64
-                sino si u >= 65536:
-                    agregar(r, 240 + u // 262144)
-                    agregar(r, 128 + u // 4096 % 64)
-                    agregar(r, 128 + u // 64 % 64)
                     c = 128 + u % 64
                 sino:
                     agregar(r, 224 + u // 4096)

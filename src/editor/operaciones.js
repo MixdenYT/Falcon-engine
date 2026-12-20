@@ -1,4 +1,3 @@
-import { documentos, instanciaEditor } from './editor-rau.js';
 // Operaciones sobre los nodos de una escena (todas se pueden deshacer).
 import { est, bus, log, anotarEvento } from './estado.js';
 import { crearNodo, buscarNodo, buscarPadre, clonarNodo, recorrer, tipo as tipoNodo, TIPOS, nuevoId } from '../motor/tipos.js';
@@ -10,8 +9,8 @@ export function anadirNodo(doc, tipoId, op = {}) {
     const sel = op.padre ? buscarNodo(e.raiz, op.padre) : (doc.nodoSel || e.raiz);
     // Los nodos «hoja» (Sprite, Colisión…) no suelen tener hijos: se añade al lado.
     let padre = sel;
-    if (!op.padre && sel !== e.raiz && documentos.al_lado(sel.tipo, tipoId)) padre = buscarPadre(e.raiz, sel.id) || e.raiz;
-    if (documentos.requiere_interfaz(tipoId)) {
+    if (!op.padre && sel !== e.raiz && ['Colision', 'Sprite', 'Etiqueta', 'Boton', 'Camara2D', 'Sonido'].includes(sel.tipo) && !['Colision', 'Sprite'].includes(tipoId)) padre = buscarPadre(e.raiz, sel.id) || e.raiz;
+    if (tipoId === 'Etiqueta' || tipoId === 'Boton' || tipoId === 'PanelUI') {
       if (padre.tipo !== 'Interfaz' && !esDentroDeInterfaz(e.raiz, padre)) {
         let capa = e.raiz.hijos.find(h => h.tipo === 'Interfaz');
         if (!capa) { capa = crearNodo('Interfaz', 'Interfaz'); e.raiz.hijos.push(capa); }
@@ -34,39 +33,30 @@ function esDentroDeInterfaz(raiz, n) {
   return false;
 }
 
-const seleccion = instanciaEditor('SeleccionEscena');
-function ramas(doc, ids) {
-  const raiz = doc.datos.raiz, lista = [];
-  seleccion.iniciar();
-  for (const id of ids) seleccion.marcar(String(id), String(raiz.id));
-  recorrer(raiz, (n, padre) => {
-    if (!seleccion.incluir(String(n.id))) return;
-    lista.push({ n, padre });
-    return false;
-  });
-  return lista;
-}
-
 export function eliminarNodos(doc, ids = doc.seleccion) {
-  const lista = ramas(doc, ids);
+  const lista = ids.filter(id => id !== doc.datos.raiz.id);
   if (!lista.length) return;
-  doc.cambiar(() => {
-    for (const {n, padre} of lista) padre.hijos.splice(padre.hijos.indexOf(n), 1);
+  doc.cambiar((e) => {
+    for (const id of lista) {
+      const p = buscarPadre(e.raiz, id);
+      if (p) p.hijos = p.hijos.filter(h => h.id !== id);
+    }
   });
   seleccionar([], doc);
 }
 
 export function duplicarNodos(doc, ids = doc.seleccion) {
-  const lista = ramas(doc, ids);
-  if (!lista.length) return;
   const nuevos = [];
-  doc.cambiar(() => {
-    for (const {n, padre} of lista) {
+  doc.cambiar((e) => {
+    for (const id of ids) {
+      if (id === e.raiz.id) continue;
+      const n = buscarNodo(e.raiz, id), p = buscarPadre(e.raiz, id);
+      if (!n || !p) continue;
       const c = clonarNodo(n);
-      c.nombre = nombreUnico(padre, n.nombre);
-      const pos = c.props.posicion;
-      if (Array.isArray(pos)) c.props.posicion = pos.map((v, i) => seleccion.desplazar(v, pos.length, i));
-      padre.hijos.splice(padre.hijos.indexOf(n) + 1, 0, c);
+      c.nombre = nombreUnico(p, n.nombre.replace(/\d+$/, '') || n.nombre);
+      if (Array.isArray(c.props.posicion) && c.props.posicion.length === 2) { c.props.posicion[0] += 24; c.props.posicion[1] += 24; }
+      if (Array.isArray(c.props.posicion) && c.props.posicion.length === 3) c.props.posicion[0] += 1;
+      p.hijos.splice(p.hijos.indexOf(n) + 1, 0, c);
       nuevos.push(c.id);
     }
   });
@@ -74,7 +64,7 @@ export function duplicarNodos(doc, ids = doc.seleccion) {
 }
 
 export function copiarNodos(doc, ids = doc.seleccion) {
-  const nodos = ramas(doc, ids).map(r => r.n);
+  const nodos = ids.map(id => buscarNodo(doc.datos.raiz, id)).filter(n => n && n !== doc.datos.raiz);
   if (!nodos.length) return;
   est.portapapeles = { tipo: 'nodos', dim: doc.dim, nodos: structuredClone(nodos) };
   log(`Copiado: ${nodos.map(n => n.nombre).join(', ')}`);
@@ -82,15 +72,11 @@ export function copiarNodos(doc, ids = doc.seleccion) {
 
 export function pegarNodos(doc) {
   const pp = est.portapapeles;
-  if (!pp || pp.tipo !== 'nodos' || !pp.nodos.length) return;
-  if (!seleccion.admite(pp.dim, doc.dim)) {
-    log('La selección pertenece a una escena ' + pp.dim + '. Abre una escena de esa dimensión para pegarla.', 'aviso');
-    return;
-  }
+  if (!pp || pp.tipo !== 'nodos') return;
   const nuevos = [];
   doc.cambiar((e) => {
     const destino = doc.nodoSel || e.raiz;
-    const padre = seleccion.pegar_al_lado(destino.tipo) ? (buscarPadre(e.raiz, destino.id) || e.raiz) : destino;
+    const padre = ['Sprite', 'Colision'].includes(destino.tipo) ? (buscarPadre(e.raiz, destino.id) || e.raiz) : destino;
     for (const n of pp.nodos) {
       const c = clonarNodo(n);
       c.nombre = nombreUnico(padre, c.nombre);
@@ -106,24 +92,24 @@ export function moverNodo(doc, id, nuevoPadreId, indice) {
   if (id === e.raiz.id) return false;
   // No se puede meter un nodo dentro de sí mismo.
   const n = buscarNodo(e.raiz, id);
-  const viejo = buscarPadre(e.raiz, id);
-  const nuevo = buscarNodo(e.raiz, nuevoPadreId);
-  if (!n || !viejo || !nuevo || buscarNodo(n, nuevoPadreId)) return false;
-  const origen = viejo.hijos.indexOf(n);
-  const destino = documentos.insertar_en(origen, viejo === nuevo, nuevo.hijos.length, indice ?? nuevo.hijos.length);
-  if (viejo === nuevo && origen === destino) return true;
-  doc.cambiar(() => {
-    viejo.hijos.splice(origen, 1);
-    nuevo.hijos.splice(destino, 0, n);
+  if (!n || buscarNodo(n, nuevoPadreId)) return false;
+  doc.cambiar((esc) => {
+    const nodo = buscarNodo(esc.raiz, id);
+    const viejo = buscarPadre(esc.raiz, id);
+    const nuevo = buscarNodo(esc.raiz, nuevoPadreId);
+    const i0 = viejo.hijos.indexOf(nodo);
+    viejo.hijos.splice(i0, 1);
+    let i = indice ?? nuevo.hijos.length;
+    if (viejo === nuevo && i0 < i) i--;
+    nuevo.hijos.splice(Math.max(0, Math.min(i, nuevo.hijos.length)), 0, nodo);
   });
   return true;
 }
 
 export function renombrarNodo(doc, id, nombre) {
-  const n = buscarNodo(doc.datos.raiz, id);
-  if (!n || !seleccion.renombrar(n.nombre, String(nombre))) return;
-  nombre = seleccion.texto();
-  doc.cambiar(() => { n.nombre = nombre; });
+  nombre = String(nombre).trim();
+  if (!nombre) return;
+  doc.cambiar((e) => { const n = buscarNodo(e.raiz, id); if (n) n.nombre = nombre; });
   enviarAlJuego({ tipo: 'propiedad', id, clave: 'nombre', valor: nombre });
 }
 

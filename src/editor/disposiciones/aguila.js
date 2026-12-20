@@ -9,10 +9,11 @@ import { analizarCodigo, rutaEnLinea, formatear, PALABRAS, EVENTOS, FUNCIONES, M
 import { nombresMiembros, miembrosDe, TIPOS, recorrer, tipo as tipoNodo } from '../../motor/tipos.js';
 import { icono } from '../../ui/iconos.js';
 import { el, esc, $, $$, debounce, avisar } from '../../ui/componentes.js';
-import { completarRau, esRau, analizarRau, olvidarTextosRau, PALABRAS_RAU } from '../rau.js';
+import { esRau, analizarRau, olvidarTextosRau, PALABRAS_RAU } from '../rau.js';
 import { formatearRau } from '../../rau/puente.js';
-import { recetasPara, anadirReceta } from '../editor-rau.js';
+import { recetasPara, anadirReceta } from '../recetas.js';
 
+const CLAVES_RAU = ['clase', 'extiende', 'exportar', 'cuando', 'func', 'devolver', 'si', 'sino', 'mientras', 'para', 'en', 'romper', 'continuar', 'pasar', 'verdadero', 'falso', 'no', 'segun', 'caso', 'const', 'global', 'estructura', 'enumeracion', 'importar'];
 const COLOR_TIPO = { decimal: 'var(--lima)', entero: 'var(--azul)', texto: 'var(--aviso)', 'sí/no': 'var(--error)', lista: 'var(--turquesa)', diccionario: 'var(--turquesa)', valor: 'var(--texto-2)', nulo: 'var(--texto-3)' };
 
 // Nombres de nodos de las escenas abiertas (para no marcarlos como desconocidos).
@@ -101,7 +102,6 @@ export async function crearDisposicionAguila(contenedor) {
     pintarRuta(editor.lineaActual());
     pintarProblemas();
     pintarVariables();
-    return analisis;
   }
   const analizarLuego = debounce(analizar, 280);
 
@@ -116,7 +116,6 @@ export async function crearDisposicionAguila(contenedor) {
 
   // ---------- Autocompletado ----------
   function sugerencias(prefijo, ctx) {
-    if (rau) return completarRau(editor.valor(), prefijo, { ...ctx, columna: editor.colActual() });
     const p = prefijo.toLowerCase();
     const r = [];
     const anadir = (x) => { if (!p || x.nombre.toLowerCase().startsWith(p) || (p.length > 2 && x.nombre.toLowerCase().includes(p))) r.push(x); };
@@ -142,7 +141,7 @@ export async function crearDisposicionAguila(contenedor) {
     for (const f of FUNCIONES) anadir({ nombre: f.nombre, etiqueta: f.tipo === 'variable' ? f.nombre : f.firma, insertar: f.tipo === 'variable' ? f.nombre : f.nombre + '()', cursorAtras: f.tipo !== 'variable' && !/\(\)$/.test(f.firma) ? 1 : 0, desc: f.tipo === 'variable' ? `Variable · ${f.tipoValor}` : f.descripcion.split('.')[0], tipo: f.tipo === 'variable' ? 'variable' : 'funcion' });
     if (base && TIPOS[base]) for (const m of miembrosDe(base)) anadir({ nombre: m.nombre, etiqueta: m.firma || m.nombre, insertar: m.firma ? m.nombre + '()' : m.nombre, cursorAtras: m.firma && !/\(\)$/.test(m.firma) ? 1 : 0, desc: m.descripcion, tipo: m.firma ? 'funcion' : 'variable' });
     for (const n of nombresEscena()) { const id = n.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); if (/^[a-z_][a-z0-9_]*$/.test(id)) anadir({ nombre: id, desc: `Nodo «${n}» de la escena`, tipo: 'variable' }); }
-    for (const k of PALABRAS_CLAVE) if (k.length > 2) anadir({ nombre: k, desc: rau ? 'Palabra de Rau' : 'Palabra de Águila', tipo: 'palabra' });
+    for (const k of rau ? CLAVES_RAU : PALABRAS_CLAVE) if (k.length > 2) anadir({ nombre: k, desc: rau ? 'Palabra de Rau' : 'Palabra de Águila', tipo: 'palabra' });
     // Sin duplicados, lo más corto primero.
     const vistos = new Set();
     return r.filter(x => { if (vistos.has(x.nombre)) return false; vistos.add(x.nombre); return true; })
@@ -171,14 +170,7 @@ export async function crearDisposicionAguila(contenedor) {
   $('[data-a=menos]', panelEd).onclick = () => tam(-1);
   $('[data-a=mas]', panelEd).onclick = () => tam(1);
   const gp = $('[data-a=guardar-probar]', panelEd);
-  if (gp) gp.onclick = async () => {
-    const texto = editor.valor();
-    if (!await guardar(doc) || destruido || texto !== editor.valor()) return;
-    const actual = await analizar();
-    if (!actual || texto !== editor.valor() || doc.sucio) return;
-    if (actual.errores.length) { avisar('Revisa los errores del script en Problemas.', 'error'); return; }
-    await probar();
-  };
+  if (gp) gp.onclick = async () => { await guardar(doc); editor.limpiarCambios(); if (analisis && analisis.errores.length) { avisar('Hay errores en el script: revísalos en Problemas.', 'error'); return; } await probar(); };
   const bBp = $('[data-a=bp]', panelEd);
   if (bBp) bBp.onclick = () => abrirDocumento(doc.rel.replace(/^generado\//, '').replace(/\.(rau|agl)$/, '.bp'));
 

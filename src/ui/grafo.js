@@ -1,4 +1,3 @@
-import { instanciaEditor, visor, pinPreferido } from '../editor/editor-rau.js';
 // Editor de grafos de nodos (Blueprints y materiales).
 import { el, esc, $, $$ } from './componentes.js';
 import { icono } from './iconos.js';
@@ -20,13 +19,6 @@ export function crearGrafo(contenedor, op) {
   contenedor.append(raiz);
   const mundo = $('.mundo-grafo', raiz), svg = $('svg', raiz), capaNodos = $('.capa-nodos', raiz), capaCom = $('.capa-com', raiz);
   const vista = op.vista;
-  const geometria = instanciaEditor('Grafo');
-  function leerVista() {
-    vista.x = geometria.vista_x();
-    vista.y = geometria.vista_y();
-    vista.zoom = geometria.zoom();
-    aplicarVista();
-  }
   if (vista.x === undefined) Object.assign(vista, { x: 40, y: 30, zoom: 1 });
   let seleccion = new Set(op.seleccionInicial || []);
   let accion = null;
@@ -106,7 +98,7 @@ export function crearGrafo(contenedor, op) {
   }
 
   function curva(a, b) {
-    const dx = geometria.curva(a.x, b.x);
+    const dx = Math.max(40, Math.abs(b.x - a.x) * 0.5);
     return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`;
   }
 
@@ -189,7 +181,7 @@ export function crearGrafo(contenedor, op) {
       op.cambiar((gr) => {
         for (const [id, [x, y]] of accion.inicio) {
           const n = gr.nodos.find(z => z.id === id) || (gr.comentarios || []).find(z => z.id === id);
-          if (n) { n.x = visor.encajar(x + dx, 2); n.y = visor.encajar(y + dy, 2); }
+          if (n) { n.x = Math.round((x + dx) / 2) * 2; n.y = Math.round((y + dy) / 2) * 2; }
         }
       }, { fusionar: accion.clave, soloPosicion: true });
       for (const [id] of accion.inicio) {
@@ -224,10 +216,11 @@ export function crearGrafo(contenedor, op) {
     if (a.tipo === 'pan' && !a.movido && a.boton === 2) { abrirPaleta(e.clientX, e.clientY); return; }
     if (a.tipo === 'caja') {
       if (a.mx === undefined) { if (seleccion.size) { seleccion = new Set(); avisarSeleccion(); pintarSeleccion(); } return; }
+      const x0 = Math.min(a.x0, a.mx), x1 = Math.max(a.x0, a.mx), y0 = Math.min(a.y0, a.my), y1 = Math.max(a.y0, a.my);
       seleccion = new Set();
       for (const ne of $$('.nodo-g', capaNodos)) {
         const n = g().nodos.find(z => z.id === ne.dataset.id);
-        if (n && geometria.dentro(n.x, n.y, ne.offsetWidth, ne.offsetHeight, a.x0, a.y0, a.mx, a.my)) seleccion.add(n.id);
+        if (n && n.x >= x0 && n.y >= y0 && n.x + ne.offsetWidth <= x1 && n.y + ne.offsetHeight <= y1) seleccion.add(n.id);
       }
       avisarSeleccion(); pintarSeleccion();
       return;
@@ -240,12 +233,12 @@ export function crearGrafo(contenedor, op) {
       } else if (op.alPaleta) {
         // Soltar en vacío: buscar un bloque que encaje.
         const [mx, my] = aMundo(e.clientX, e.clientY);
-        const desde = { tipo: a.origen.tipo, lado: a.lado, pin: a.pin };
-        const nuevo = await op.alPaleta(e.clientX, e.clientY, { desde, x: mx, y: my });
+        const nuevo = await op.alPaleta(e.clientX, e.clientY, { desde: { tipo: a.origen.tipo, lado: a.lado }, x: mx, y: my });
         if (nuevo) {
           pintar();
           const d = op.definicion(nuevo);
-          const pinNuevo = pinPreferido(desde, d, op.compatibles)?.pin;
+          const lista = a.lado === 's' ? d.entradas : d.salidas;
+          const pinNuevo = lista.find(p => p.conectable !== false && (a.lado === 's' ? op.compatibles(a.origen.tipo, p.t) : op.compatibles(p.t, a.origen.tipo)));
           if (pinNuevo) conectar(a.nodo, a.lado, a.pin, nuevo.id, a.lado === 's' ? 'e' : 's', pinNuevo.n);
         }
       }
@@ -260,13 +253,17 @@ export function crearGrafo(contenedor, op) {
     e.preventDefault();
     const r = raiz.getBoundingClientRect();
     const px = e.clientX - r.left, py = e.clientY - r.top;
-    geometria.acercar(vista.x, vista.y, vista.zoom, px, py, e.deltaY < 0 ? 1.1 : 1 / 1.1);
-    leerVista();
+    const z0 = vista.zoom;
+    const z1 = Math.max(0.25, Math.min(2, z0 * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+    vista.x = px - (px - vista.x) * z1 / z0; vista.y = py - (py - vista.y) * z1 / z0;
+    vista.zoom = z1;
+    aplicarVista();
   }, { passive: false });
   $$('[data-z]', raiz).forEach(b => b.onclick = () => {
     const r = raiz.getBoundingClientRect();
-    geometria.acercar(vista.x, vista.y, vista.zoom, r.width / 2, r.height / 2, b.dataset.z === '+' ? 1.2 : 1 / 1.2);
-    leerVista();
+    const z0 = vista.zoom, z1 = Math.max(0.25, Math.min(2, z0 * (b.dataset.z === '+' ? 1.2 : 1 / 1.2)));
+    vista.x = r.width / 2 - (r.width / 2 - vista.x) * z1 / z0; vista.y = r.height / 2 - (r.height / 2 - vista.y) * z1 / z0;
+    vista.zoom = z1; aplicarVista();
   });
   $('.pct', raiz).onclick = () => { vista.zoom = 1; aplicarVista(); };
 
@@ -322,13 +319,15 @@ export function crearGrafo(contenedor, op) {
     if (idA === idB || ladoA === ladoB) return;
     let [de, salida, a, entrada] = ladoA === 's' ? [idA, pinA, idB, pinB] : [idB, pinB, idA, pinA];
     const nDe = g().nodos.find(n => n.id === de), nA = g().nodos.find(n => n.id === a);
-    if (!nDe || !nA || g().conexiones.some(c => c.de === de && c.salida === salida && c.a === a && c.entrada === entrada)) return;
     const pS = op.definicion(nDe).salidas.find(p => p.n === salida), pE = op.definicion(nA).entradas.find(p => p.n === entrada);
-    if (!pS || !pE || pS.conectable === false || pE.conectable === false || !op.compatibles(pS.t, pE.t)) { avisoTipo(pS, pE); return; }
+    if (!pS || !pE || !op.compatibles(pS.t, pE.t)) { avisoTipo(pS, pE); return; }
     op.cambiar((gr) => {
       // Una entrada de datos solo recibe un cable; una salida de ejecución solo da uno.
-      gr.conexiones = gr.conexiones.filter(c => geometria.conservar(pE.t, pS.t,
-        c.a === a && c.entrada === entrada, c.de === de && c.salida === salida));
+      gr.conexiones = gr.conexiones.filter(c => {
+        if (pE.t !== 'exec' && c.a === a && c.entrada === entrada) return false;
+        if (pS.t === 'exec' && c.de === de && c.salida === salida) return false;
+        return true;
+      });
       gr.conexiones.push({ de, salida, a, entrada });
     }, { conexion: true });
   }
@@ -378,10 +377,9 @@ export function crearGrafo(contenedor, op) {
     let x, y, w = 300, h = 80;
     if (sel.length) {
       const els = sel.map(n => capaNodos.querySelector(`[data-id="${CSS.escape(n.id)}"]`));
-      geometria.iniciar();
-      sel.forEach((n, i) => geometria.incluir(n.x, n.y, els[i]?.offsetWidth || 160, els[i]?.offsetHeight || 80));
-      x = geometria.comentario_x(); y = geometria.comentario_y();
-      w = geometria.comentario_ancho(); h = geometria.comentario_alto();
+      x = Math.min(...sel.map(n => n.x)) - 20; y = Math.min(...sel.map(n => n.y)) - 50;
+      w = Math.max(...sel.map((n, i) => n.x + (els[i]?.offsetWidth || 160))) - x + 20;
+      h = Math.max(...sel.map((n, i) => n.y + (els[i]?.offsetHeight || 80))) - y + 20;
     } else { const r = raiz.getBoundingClientRect(); [x, y] = aMundo(r.left + r.width / 2 - 150, r.top + r.height / 2 - 40); }
     op.cambiar((gr) => { (gr.comentarios ||= []).push({ id: 'c' + Date.now().toString(36), x, y, ancho: w, alto: h, texto: 'Comentario' }); });
   }
@@ -390,10 +388,12 @@ export function crearGrafo(contenedor, op) {
     const nodos = g().nodos;
     if (!nodos.length) return;
     const r = raiz.getBoundingClientRect();
-    geometria.iniciar();
-    for (const n of nodos) geometria.incluir(n.x, n.y, 220, 120);
-    geometria.encuadrar(r.width, r.height);
-    leerVista();
+    const x0 = Math.min(...nodos.map(n => n.x)), y0 = Math.min(...nodos.map(n => n.y));
+    const x1 = Math.max(...nodos.map(n => n.x + 220)), y1 = Math.max(...nodos.map(n => n.y + 120));
+    vista.zoom = Math.max(0.3, Math.min(1, Math.min(r.width / (x1 - x0 + 80), r.height / (y1 - y0 + 80))));
+    vista.x = (r.width - (x1 - x0) * vista.zoom) / 2 - x0 * vista.zoom;
+    vista.y = (r.height - (y1 - y0) * vista.zoom) / 2 - y0 * vista.zoom;
+    aplicarVista();
     requestAnimationFrame(() => { medirPines(); pintarCables(); });
   }
 

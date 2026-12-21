@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Comprobación de la interfaz de actualizaciones</title>
+<link rel="stylesheet" href="../src/ui/base.css">
+<link rel="stylesheet" href="../src/gestor/gestor.css">
+<link rel="stylesheet" href="../src/gestor/comunidad.css">
+<body>
+<button data-comunidad="actualizar">Comprobar</button>
+<script type="module">
+import { iniciarComunidad } from '../src/gestor/comunidad.js';
+const estado = {
+  versionActual:'1.8.1', instalable:true, fase:'disponible',
+  preferencias:{canal:'estable', avisar:false, copiaAjustes:true},
+  release:{version:'1.8.2', fecha:'2026-12-20', tamano:255766558,
+    grupos:{corregido:Array.from({length:36},(_,i)=>({texto:'**Cambio '+(i+1)+'** El gestor mantiene visibles los botones mientras lees las notas o descargas la actualización.'}))}}
+};
+let recibir;
+window.falcon={actualizaciones:{
+  estado:async()=>estado, comprobar:async()=>estado, alCambiar:f=>{recibir=f;return ()=>{};}
+}};
+await iniciarComunidad();
+document.querySelector('[data-comunidad]').click();
+const dialogo=document.querySelector('.modal-actualizacion');
+const notas=()=>dialogo.querySelector('.novedades');
+const boton=()=>dialogo.querySelector('[data-u=actualizar]');
+const pasos=[];
+const comprobar=()=>{
+  const b=boton(), caja=b.getBoundingClientRect();
+  const pie=dialogo.querySelector('.modal-pie').getBoundingClientRect();
+  const visible=[...dialogo.querySelectorAll('.modal-pie .btn')].every(el=>{
+    const r=el.getBoundingClientRect();
+    return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight &&
+      el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+  });
+  pasos.push({visible, texto:b.innerText, ocupado:b.disabled, pie:pie.bottom,
+    notas:notas().scrollTop, ancho:dialogo.scrollWidth-dialogo.clientWidth,
+    alto:dialogo.scrollHeight-dialogo.clientHeight, boton:caja.bottom});
+};
+await document.fonts.ready;
+comprobar();
+notas().scrollTop=320;
+comprobar();
+recibir({...estado,fase:'descargando',progreso:{porcentaje:58}});
+comprobar();
+recibir({...estado,fase:'descargada'});
+comprobar();
+window.resultado=pasos;
+</script>
+</body></html>

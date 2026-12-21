@@ -9,7 +9,8 @@ module.exports = async function verificarPaquete(contexto) {
   // extraResources ya se ha copiado. Fallar aquí impide crear instaladores sin addons.
   if (contexto.electronPlatformName === 'linux') fs.chmodSync(path.join(contexto.appOutDir, 'falcon-engine'), 0o755);
   for (const archivo of [
-    'src/gestor/gestor.html', 'src/editor/editor.html', 'src/juego/juego.html', 'src/principal/preload.js',
+    'src/gestor/gestor.html', 'src/gestor/comunidad.css', 'src/gestor/comunidad.js',
+    'src/principal/actualizaciones.js', 'node_modules/electron-updater/out/main.js', 'src/editor/editor.html', 'src/juego/juego.html', 'src/principal/preload.js',
     'node_modules/three/build/three.module.js', 'node_modules/three/build/three.core.js',
     'node_modules/three/examples/jsm/loaders/GLTFLoader.js',
     'node_modules/three/examples/jsm/exporters/GLTFExporter.js',

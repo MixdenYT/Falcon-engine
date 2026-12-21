@@ -116,3 +116,28 @@
 .estado-descarga progress { display: block; width: 100%; margin-top: 8px; height: 7px; accent-color: #31d982; }
 @media (max-width: 1300px) { .cabecera { flex-wrap: wrap; }.cabecera .acciones { margin-left: 0; }.contenido { padding: 28px; }.falcon-dialog { max-height: calc(100vh - 24px); }.apoyo-banner { min-height: 175px; padding: 20px; }.nivel-precio h3 { font-size: 16px; }.nivel-precio > b { font-size: 21px; }.modal-pie { flex-wrap: wrap; }.modal-pie .acciones { margin-left: auto; }.decoracion-bp { opacity: .35; } }
 @media (max-width: 850px) { .niveles { grid-template-columns: 1fr; }.apoyo-intro { display: block; }.actualizacion-columnas { grid-template-columns: 1fr; }.opciones-actualizacion { border-left: 0; border-top: 1px solid #202b24; }.decoracion-bp { display: none; }.actualizacion-banner > .logo { width: 55px; }.actualizacion-banner h2 { font-size: 22px; } }
+
+/* Mantener las acciones a la vista incluso con notas largas o durante la descarga. */
+.falcon-dialog.modal-actualizacion { max-height: calc(100dvh - 24px); overflow: hidden; }
+.modal-actualizacion .modal-interior { max-height: min(810px, calc(100dvh - 26px)); }
+.modal-actualizacion .actualizacion-columnas { min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.modal-actualizacion :is(.novedades, .opciones-actualizacion) {
+  min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+}
+.modal-actualizacion .nota-release p b { display: inline; }
+.modal-actualizacion .modal-pie { flex-wrap: nowrap; gap: 12px; }
+.modal-actualizacion .acciones { flex: none; align-self: flex-end; }
+@media (max-height: 760px) {
+  .modal-actualizacion .actualizacion-banner { padding: 14px 24px; }
+  .modal-actualizacion .actualizacion-banner h2 { font-size: 24px; margin-top: 5px; }
+  .modal-actualizacion .modal-pie { padding: 12px 20px; }
+  .modal-actualizacion :is(.novedades, .opciones-actualizacion) { padding: 16px 18px; }
+  .modal-actualizacion .opciones-actualizacion { gap: 9px; }
+}
+@media (max-width: 850px) {
+  .modal-actualizacion .actualizacion-columnas { display: block; overflow-y: auto; }
+  .modal-actualizacion :is(.novedades, .opciones-actualizacion) { overflow: visible; }
+  .modal-actualizacion .modal-pie, .modal-actualizacion .acciones { flex-wrap: wrap; }
+  .modal-actualizacion .acciones { max-width: 100%; gap: 6px; justify-content: flex-end; }
+  .modal-actualizacion .acciones .btn { padding: 0 10px; }
+}

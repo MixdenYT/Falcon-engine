@@ -1,8 +1,8 @@
 <p align="center"><img src="recursos/logo.png" alt="Falcon engine" width="128"></p>
 
-<h1 align="center">Falcon Engine 1.8.1</h1>
+<h1 align="center">Falcon Engine 1.8.2</h1>
 
-**[Instalador estable de Windows x64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.1/Falcon-Engine-1.8.1-windows-x86_64.exe)** · [ZIP portátil](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.1/Falcon-Rau-Windows-x64.zip) · [Notas de 1.8.1](notas/v1.8.1.md)
+**[Instalador estable de Windows x64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/Falcon-Engine-1.8.2-windows-x86_64.exe)** · [ZIP portátil](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/Falcon-Rau-Windows-x64.zip) · [Notas de 1.8.2](notas/v1.8.2.md)
 
 <p align="center"><strong>Crea tu próximo juego, en tu idioma.</strong></p>
 
@@ -66,7 +66,7 @@ El terminal final se activa al eliminar a los tres enemigos.
 
 ## Instalar y probar
 
-La versión **1.8.1** recupera el gestor y el editor clásicos e incorpora un visor 3D y un panel de optimización en Rau. En el ZIP de 1.8.1 abre **Falcon Engine.exe**. El modo Final · Lumbre sigue usando WebGL. La conexión MCP en tiempo real es específica de la edición 1.8.0.
+La versión **1.8.2** mantiene el gestor clásico con las acciones de actualización siempre a la vista. El visor 3D y el panel de optimización usan Rau. En el ZIP de 1.8.2 abre **Falcon Engine.exe**. El modo Final · Lumbre sigue usando WebGL. La conexión MCP en tiempo real es específica de la edición 1.8.0.
 
 La edición anterior **1.8.0 nativa** es portátil para Windows x64. Extrae el ZIP completo en una carpeta nueva y abre FalconEditor.exe. Incluye la escena Santuario, 14 plantillas y el servidor MCP 1.1. Lee la [guía del editor nativo](editor-nativo/README.md) para compilar esta edición en Rau.
 

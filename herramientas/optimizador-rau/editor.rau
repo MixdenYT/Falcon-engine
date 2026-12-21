@@ -1626,9 +1626,9 @@ para arg en argumentos_del_programa():
         arranque_inicio = falso
 inicio_ventana = bufer(480)
 poner_texto_ancho(inicio_ventana,96,"FalconRau18")
-poner_texto_ancho(inicio_ventana,144,"Falcon Engine 1.8.1   /   Optimización")
+poner_texto_ancho(inicio_ventana,144,"Falcon Engine 1.8.2   /   Optimización")
 si ampliar_173:
-    poner_texto_ancho(inicio_ventana,144,"Falcon 1.8.1  /  Rau    ·    F  Centrar    O  Proyección    X  Malla    Esc  Volver")
+    poner_texto_ancho(inicio_ventana,144,"Falcon 1.8.2  /  Rau    ·    F  Centrar    O  Proyección    X  Malla    Esc  Volver")
 instancia_ui = GetModuleHandleW(0)
 poner_i32(inicio_ventana,0,80)
 poner_i32(inicio_ventana,4,35)

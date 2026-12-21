@@ -1,5 +1,5 @@
-// Prueba de aceptación desde una instalación de la serie 1.7 en Windows x64.
-// electron pruebas/actualizacion-rau.cjs <carpeta de Falcon 1.7> <instalador esperado>
+// Prueba de aceptación desde una instalación del gestor clásico en Windows x64.
+// electron pruebas/actualizacion-rau.cjs <carpeta de Falcon anterior> <instalador esperado>
 // Usa los módulos instalados con un perfil temporal. Nunca invoca al instalador.
 const {app, net} = require('electron');
 const fs = require('node:fs');
@@ -17,7 +17,7 @@ app.setPath('userData', salida);
 app.disableHardwareAcceleration();
 const sha = f => createHash('sha512').update(fs.readFileSync(f)).digest('hex');
 app.whenReady().then(async () => {
-  assert.match(previo.version, /^1\.7\./);
+  assert.ok(require('semver').lt(previo.version, destino), 'Se necesita una versión anterior instalada');
   assert.equal(previo.name, 'falcon-engine');
   assert.equal(process.arch, 'x64');
   log('Gestor', previo.version, '->', destino);

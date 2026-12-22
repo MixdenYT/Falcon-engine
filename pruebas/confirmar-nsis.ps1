@@ -19,7 +19,11 @@ while ((Get-Date) -lt $deadline) {
     foreach ($p in $setup) {
         if (-not $p.Path) {continue}
         if (-not $verified.ContainsKey($p.Id)) {
-            if ((Get-FileHash -LiteralPath $p.Path -Algorithm SHA256).Hash -ne $ExpectedHash) {throw 'Instalador incorrecto'}
+            $file = [System.IO.File]::OpenRead($p.Path)
+            $sha256 = [System.Security.Cryptography.SHA256]::Create()
+            try { $actualHash = [System.BitConverter]::ToString($sha256.ComputeHash($file)).Replace('-', '') }
+            finally { $file.Dispose(); $sha256.Dispose() }
+            if ($actualHash -ne $ExpectedHash) {throw 'Instalador incorrecto'}
             $verified[$p.Id] = $true
             Write-Output 'NSIS actualizado verificado por SHA-256'
         }
@@ -32,10 +36,11 @@ while ((Get-Date) -lt $deadline) {
                 $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
             }
         } catch [System.Windows.Automation.ElementNotAvailableException] {continue}
+          catch [System.InvalidOperationException] {continue}
     }
     if (Test-Path -LiteralPath $jsonPath) {
-        try { $app = Get-Content -Raw -LiteralPath $jsonPath | ConvertFrom-Json } catch {continue}
-        if ($app.version -eq '1.8.2' -and -not $setup) {
+        try { $app = [System.IO.File]::ReadAllText($jsonPath) } catch {continue}
+        if ($app -match '"version"\s*:\s*"1\.8\.2"' -and -not $setup) {
             $ready++
             if ($ready -ge 2) {Write-Output 'Falcon Engine 1.8.2 instalado'; exit 0}
         }

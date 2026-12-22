@@ -64,3 +64,51 @@ jobs:
             dist-actualizaciones/*.AppImage
             dist-actualizaciones/*.blockmap
             dist-actualizaciones/latest*.yml
+
+  completar:
+    if: inputs.tarea == 'publicar' && github.ref == 'refs/heads/release/1.8.2-plataformas' && github.repository == 'MixdenYT/Falcon-engine'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    env:
+      COMPILACION: ${{ inputs.compilacion }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirmar procedencia de los paquetes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$COMPILACION" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$COMPILACION" | jq -e '
+            .conclusion == "success" and .event == "workflow_dispatch" and
+            .head_repository.full_name == "MixdenYT/Falcon-engine" and
+            .head_branch == "release/1.8.2-plataformas" and
+            .head_sha == "f5f6c8c6ad3e7389b96e9b246ef26db9e48374cd" and
+            .path == ".github/workflows/releases.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/commits/v1.8.2" --jq .sha | grep -Fx 50439a7285c86277d78980fe5b8ddc478c63e86d
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.compilacion }}
+          pattern: instaladores-*
+          path: instaladores
+          merge-multiple: true
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Comprobar el conjunto completo sin modificar Windows x64
+        run: |
+          gh release download v1.8.2 -p '*windows-x86_64.exe*' -p 'latest.yml' -p 'SHA256SUMS.txt' -D instaladores
+          node herramientas/completar-182.cjs verificar
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Añadir binarios, huellas y canales a la estable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node herramientas/completar-182.cjs publicar

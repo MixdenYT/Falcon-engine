@@ -2,6 +2,15 @@ name: Verificar y publicar instaladores
 on:
   workflow_dispatch:
     inputs:
+      completar_182:
+        description: 'Solo para completar la publicación existente v1.8.2'
+        type: choice
+        options: [desactivado, compilar, publicar, comprobar]
+        default: desactivado
+      compilacion:
+        description: 'Para publicar 1.8.2, identificador de la compilación verificada'
+        type: string
+        default: ''
       version:
         description: 'Versión a compilar y verificar (por ejemplo 1.2.0)'
         required: true
@@ -28,7 +37,17 @@ concurrency:
   group: falcon-release-${{ inputs.version }}
   cancel-in-progress: false
 jobs:
+  plataformas:
+    if: inputs.version == '1.8.2' && inputs.completar_182 != 'desactivado' && !inputs.publicar
+    uses: ./.github/workflows/plataformas-182.yml
+    permissions:
+      actions: read
+      contents: write
+    with:
+      tarea: ${{ inputs.completar_182 }}
+      compilacion: ${{ inputs.compilacion }}
   compilar:
+    if: inputs.completar_182 == 'desactivado'
     strategy:
       fail-fast: false
       matrix:

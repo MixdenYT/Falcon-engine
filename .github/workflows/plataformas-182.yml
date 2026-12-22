@@ -1,0 +1,66 @@
+name: Paquetes adicionales de Falcon Engine 1.8.2
+on:
+  workflow_call:
+    inputs:
+      tarea:
+        required: true
+        type: string
+      compilacion:
+        type: string
+permissions:
+  contents: read
+
+jobs:
+  paquetes:
+    if: inputs.tarea == 'compilar' || inputs.tarea == 'comprobar'
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, plataforma: linux-x86_64, arch: x64, script: 'release:linux'}
+          - {os: ubuntu-24.04-arm, plataforma: linux-arm64, arch: arm64, script: 'release:linux-arm'}
+          - {os: windows-11-arm, plataforma: windows-arm64, arch: arm64, script: 'release:win-arm'}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          architecture: ${{ matrix.arch }}
+      - name: Comprobar arquitectura y versión
+        run: node -e "if(process.arch !== '${{ matrix.arch }}' || require('./package.json').version !== '1.8.2') throw Error(process.arch)"
+      - name: Dependencias de ejecución de Electron
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgtk-3-0t64 libasound2t64 libnss3 libgbm1 libxss1 libfuse2t64 squashfs-tools
+      - if: inputs.tarea == 'compilar'
+        run: npm ci --no-audit --no-fund
+      - if: inputs.tarea == 'compilar'
+        run: npm run test:actualizaciones
+      - if: inputs.tarea == 'compilar'
+        run: npm run ${{ matrix.script }} -- --publish never
+      - name: Probar el gestor con el paquete de esta plataforma
+        run: node pruebas/gestor-plataformas.cjs ${{ inputs.tarea }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gestor-${{ matrix.plataforma }}
+          path: pruebas-instalador/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: inputs.tarea == 'compilar'
+        with:
+          name: instaladores-${{ matrix.plataforma }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist-actualizaciones/*.exe
+            dist-actualizaciones/*.AppImage
+            dist-actualizaciones/*.blockmap
+            dist-actualizaciones/latest*.yml

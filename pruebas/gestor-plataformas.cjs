@@ -84,9 +84,18 @@ function gestor(exe,version,descargar=false) {
   const args = ['--captura='+ruta(version+'.png'),'--pagina=src/gestor/gestor.html','--guion='+prueba,
     '--datos-prueba='+perfil,'--espera=2100','--tamano=1280x720','--disable-gpu'];
   if (!win) args.push('--no-sandbox','--ozone-platform=headless');
-  const r = ejecutar(exe,args,{env:{...process.env,APPIMAGE_EXTRACT_AND_RUN:'1'}});
+  // El reinicio automático y la captura siguiente extraen el mismo AppImage en CI sin FUSE.
+  // Dar a cada proceso un directorio temporal independiente evita que uno borre los ficheros del otro.
+  const env = {...process.env};
+  if (!win) {
+    env.APPIMAGE_EXTRACT_AND_RUN = '1';
+    env.TMPDIR = fs.mkdtempSync(path.join(dir,'appimage-'));
+  }
+  console.log('Arrancando',version,plataforma);
+  const r = ejecutar(exe,args,{env});
   console.log(r.stdout.slice(-1600),r.stderr.slice(-600));
   const s = JSON.parse(fs.readFileSync(resultado,'utf8'));
+  if (s.fase === 'error') console.error(r.stdout.slice(-6000));
   console.log(plataforma,s);
   assert.equal(s.version,version);
   assert.ok(s.instalable);
@@ -112,9 +121,11 @@ const deDestino = {
 };
 async function comprobar() {
   const viejo = path.join(dir,nombre('1.7.0'));
-  ejecutar('curl',['--fail','--silent','--show-error','--location','--retry','3','-o',viejo,
+  ejecutar('curl',['--fail','--silent','--show-error','--location','--retry','3',
+    '--connect-timeout','20','--speed-time','30','--speed-limit','4096','-o',viejo,
     'https://github.com/MixdenYT/Falcon-engine/releases/download/v1.7.0/'+nombre('1.7.0')]);
   assert.equal(sha(viejo),deOrigen[plataforma]);
+  console.log('Origen verificado',nombre('1.7.0'));
   const anterior = instalar(viejo);
   const recibido = gestor(anterior,'1.7.0',true);
   const pausa = ms=>new Promise(r=>setTimeout(r,ms));
@@ -134,6 +145,7 @@ async function comprobar() {
     assert.equal(fs.statSync(nuevo).size,recibido.bytes);
     assert.equal(sha(nuevo),deDestino[plataforma]);
     assert.ok(fs.statSync(nuevo).mode & 0o111);
+    await pausa(8000);
   }
   gestor(nuevo,'1.8.2');
   console.log('ACTUALIZACIÓN DESDE EL GESTOR OK',plataforma,'1.7.0 -> 1.8.2');

@@ -2,7 +2,9 @@
 
 <h1 align="center">Falcon Engine 1.8.2</h1>
 
-**[Instalador estable de Windows x64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/Falcon-Engine-1.8.2-windows-x86_64.exe)** · [ZIP portátil](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/Falcon-Rau-Windows-x64.zip) · [Notas de 1.8.2](notas/v1.8.2.md)
+**Windows** · [x64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/Falcon-Engine-1.8.2-windows-x86_64.exe) · [ARM64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/Falcon-Engine-1.8.2-windows-arm64.exe) · [ZIP portátil x64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/Falcon-Rau-Windows-x64.zip)
+
+**Linux AppImage** · [x86_64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/Falcon-Engine-1.8.2-linux-x86_64.AppImage) · [ARM64](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/Falcon-Engine-1.8.2-linux-arm64.AppImage) · [Notas de 1.8.2](notas/v1.8.2.md) · [Huellas SHA-256](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/SHA256SUMS-1.8.2.txt)
 
 <p align="center"><strong>Crea tu próximo juego, en tu idioma.</strong></p>
 
@@ -70,7 +72,7 @@ La versión **1.8.2** mantiene el gestor clásico con las acciones de actualizac
 
 La edición anterior **1.8.0 nativa** es portátil para Windows x64. Extrae el ZIP completo en una carpeta nueva y abre FalconEditor.exe. Incluye la escena Santuario, 14 plantillas y el servidor MCP 1.1. Lee la [guía del editor nativo](editor-nativo/README.md) para compilar esta edición en Rau.
 
-La versión anterior para [Linux y Windows ARM64](https://github.com/MixdenYT/Falcon-engine/releases/tag/v1.7.0) sigue disponible por separado. Los siguientes comandos corresponden a la edición de escritorio basada en Electron.
+En Linux, guarda el AppImage en una carpeta donde tengas permiso de escritura. Dale permiso de ejecución y abre el archivo directamente. En Windows, elige el instalador EXE para tu arquitectura. Las dos plataformas permiten actualizar desde **Gestor de proyectos → Estable → Actualizar ahora → Reiniciar e instalar**. El gestor actualiza la arquitectura de la aplicación que tienes abierta. Si usas la edición x64 emulada en Windows ARM, instala la edición ARM64 una vez para cambiar de arquitectura.
 
 Para trabajar desde el código necesitas **Git, Git LFS, Node.js y npm**:
 

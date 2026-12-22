@@ -4,7 +4,11 @@ La interfaz de apoyo y actualizaciones se muestra únicamente en el gestor de
 proyectos. Los IPC de actualizaciones rechazan llamadas desde el editor y los
 juegos. El proceso principal gestiona las consultas, descargas e instalación.
 
-## 1.8.2 estable para Windows x64
+## 1.8.2 estable para Windows y Linux
+
+Los cuatro paquetes y sus canales están en la [misma publicación](https://github.com/MixdenYT/Falcon-engine/releases/tag/v1.8.2). Usa [SHA256SUMS-1.8.2.txt](https://github.com/MixdenYT/Falcon-engine/releases/download/v1.8.2/SHA256SUMS-1.8.2.txt) para comprobar las cuatro arquitecturas de destino. El archivo SHA256SUMS.txt original cubre únicamente Windows x64.
+
+Para actualizar desde 1.7.0, guarda tus proyectos y elige **Estable → Actualizar ahora → Reiniciar e instalar** en el gestor. En Linux abre el AppImage directamente, con permisos para ejecutarlo y para escribir en su carpeta. En Windows los instaladores se distribuyen sin firma Authenticode.
 
 El instalador usa la identidad de Windows de 1.8.0 y la comprobación de procesos sin PowerShell de `herramientas/comprobar-falcon.nsh`. La actualización desde 1.8.0 portátil se descarga como ZIP. La edición instalada 1.8.1 detecta la actualización desde el gestor. El ZIP de 1.8.1 requiere una última descarga manual porque no incluía la configuración. Consulta las [notas](notas/v1.8.2.md).
 

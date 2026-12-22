@@ -34,7 +34,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: falcon-release-${{ inputs.version }}
+  # La prueba de instalación es de solo lectura y puede repetirse en máquinas independientes.
+  group: ${{ inputs.completar_182 == 'comprobar' && !inputs.publicar && format('falcon-gestor-{0}', github.run_id) || format('falcon-release-{0}', inputs.version) }}
   cancel-in-progress: false
 jobs:
   plataformas:

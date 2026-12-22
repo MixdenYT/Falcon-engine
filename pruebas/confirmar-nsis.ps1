@@ -5,23 +5,29 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $next = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1')
 $verified = @{}
-$deadline = (Get-Date).AddSeconds(145)
+$deadline = (Get-Date).AddSeconds(230)
+$iteration = 0
 $jsonPath = Join-Path $InstallDir 'resources\app\package.json'
 $ready = 0
 while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 2
+    $iteration++
     $setup = Get-Process -Name 'Falcon-Engine-1.8.2-windows-arm64' -ErrorAction SilentlyContinue
+    if (($iteration % 8) -eq 1) {
+        Get-Process -Name 'Falcon*' -ErrorAction SilentlyContinue | Select-Object Name, Id, MainWindowTitle | Format-Table
+    }
     foreach ($p in $setup) {
-        if (-not $p.Path -or $p.MainWindowHandle -eq 0) {continue}
+        if (-not $p.Path) {continue}
         if (-not $verified.ContainsKey($p.Id)) {
             if ((Get-FileHash -LiteralPath $p.Path -Algorithm SHA256).Hash -ne $ExpectedHash) {throw 'Instalador incorrecto'}
             $verified[$p.Id] = $true
             Write-Output 'NSIS actualizado verificado por SHA-256'
         }
+        if ($p.MainWindowHandle -eq 0) {continue}
         try {
             $w = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
             $b = $w.FindFirst([System.Windows.Automation.TreeScope]::Children, $next)
-            if ($b -and $b.Current.IsEnabled -and -not $b.Current.IsOffscreen) {
+            if ($b -and $b.Current.IsEnabled) {
                 Write-Output $b.Current.Name
                 $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
             }

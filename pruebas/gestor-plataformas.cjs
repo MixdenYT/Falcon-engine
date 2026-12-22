@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const {spawnSync} = require('node:child_process');
+const {spawn,spawnSync} = require('node:child_process');
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
 assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
 assert.equal(process.env.GITHUB_REPOSITORY, 'MixdenYT/Falcon-engine');
@@ -92,10 +92,20 @@ function gestor(exe,version,descargar=false) {
     env.TMPDIR = fs.mkdtempSync(path.join(dir,'appimage-'));
   }
   console.log('Arrancando',version,plataforma);
-  const r = ejecutar(exe,args,{env});
-  console.log(r.stdout.slice(-1600),r.stderr.slice(-600));
+  // El instalador interactivo puede heredar las tuberías de la sesión que acaba de cerrarse.
+  // Los registros en archivos permiten esperar solo al proceso del gestor.
+  const log = path.join(dir,'falcon-'+version+'.log');
+  const fd = fs.openSync(log,'w');
+  try {
+    ejecutar(exe,args,{env,stdio:['ignore',fd,fd]});
+  } finally {
+    fs.closeSync(fd);
+    const lineas = fs.readFileSync(log,'utf8').split(/\r?\n/);
+    console.log(lineas.filter(l => /Full:|New version|Install on|Executing:|\[guion\]|downloaded to/.test(l)).slice(-10).join('\n'));
+    if (!fs.existsSync(resultado)) console.log(lineas.slice(-15).join('\n'));
+  }
   const s = JSON.parse(fs.readFileSync(resultado,'utf8'));
-  if (s.fase === 'error') console.error(r.stdout.slice(-6000));
+  if (s.fase === 'error') console.error(fs.readFileSync(log,'utf8').slice(-1700));
   console.log(plataforma,s);
   assert.equal(s.version,version);
   assert.ok(s.instalable);
@@ -127,16 +137,20 @@ async function comprobar() {
   assert.equal(sha(viejo),deOrigen[plataforma]);
   console.log('Origen verificado',nombre('1.7.0'));
   const anterior = instalar(viejo);
+  // El diálogo de NSIS aparece en cuanto el gestor entrega la descarga al instalador.
+  const asistente = win && new Promise((ok,fallo)=>{
+    const proceso = spawn('powershell.exe',['-NoProfile','-NonInteractive','-File',
+      path.resolve('pruebas/confirmar-nsis.ps1'),deDestino[plataforma],instalacion],
+      {stdio:'inherit',timeout:245000,windowsHide:true});
+    proceso.once('error',fallo);
+    proceso.once('exit',ok);
+  });
   const recibido = gestor(anterior,'1.7.0',true);
   const pausa = ms=>new Promise(r=>setTimeout(r,ms));
   let nuevo;
   if(win) {
     // Solo interactúa con el NSIS cuyo hash se verificó en la compilación Windows ARM.
-    const paso = spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-File',
-      path.resolve('pruebas/confirmar-nsis.ps1'),deDestino[plataforma],instalacion],
-      {encoding:'utf8',timeout:170000});
-    console.log(paso.stdout,paso.stderr);
-    assert.equal(paso.status,0);
+    assert.equal(await asistente,0);
     nuevo=anterior;
   } else {
     nuevo = path.join(dir,nombre('1.8.2'));

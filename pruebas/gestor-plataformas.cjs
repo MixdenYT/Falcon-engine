@@ -13,7 +13,7 @@ const plataforma = (win ? 'windows-' : 'linux-') + arch;
 const nombre = v => 'Falcon-Engine-' + v + '-' + plataforma + (win ? '.exe' : '.AppImage');
 const salida = path.resolve('pruebas-instalador');
 const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'gestor-'));
-const instalacion = path.join(dir,'Falcon');
+const instalacion = path.join(dir,'Falcon Engine');
 const perfil = path.join(dir,'perfil');
 const ruta = f => path.join(salida,f).replaceAll('\\','/');
 fs.mkdirSync(salida,{recursive:true});
@@ -53,21 +53,31 @@ function gestor(exe,version,descargar=false) {
       await esperar(250); s=await api.estado();
     }
     if (descargar && s.fase==='disponible') {
-      if (!document.querySelector('[data-u=al-salir]')) {
+      if (!document.querySelector('[data-u=actualizar]')) {
         document.querySelector('[data-comunidad=actualizar]')?.click();
         await esperar(500);
       }
-      const b = document.querySelector('[data-u=al-salir]');
+      const b = document.querySelector('[data-u=actualizar]');
       if(b && !b.disabled) {
         b.scrollIntoView({block:'center'});
+        // Aplazar el reinicio hasta que se haya registrado la descarga en disco.
+        window.confirm = () => false;
         b.click();
         do { await esperar(300); s=await api.estado(); }
-        while (!s.alSalir && s.fase!=='error' && Date.now()<limite);
+        while (!['descargada','error'].includes(s.fase) && Date.now()<limite);
       }
     }
     const info = {version:s.versionActual,canal:s.preferencias.canal,instalable:s.instalable,
-      fase:s.fase,error:s.error, destino:s.release?.version,bytes:s.release?.tamano,alSalir:s.alSalir,fases};
+      fase:s.fase,error:s.error, destino:s.release?.version,bytes:s.release?.tamano,fases};
     await window.falcon.fs.escribir(archivo, JSON.stringify(info));
+    if (descargar && s.fase==='descargada' && s.release?.version==='1.8.2') {
+      await esperar(400);
+      const boton = document.querySelector('[data-u=actualizar]');
+      if (!boton || boton.disabled || !boton.textContent.includes('instalar')) throw Error('Sin acción de instalación');
+      window.confirm = () => true;
+      boton.click();
+      await esperar(3500);
+    }
     return info;
   }).toString() + ')(' + JSON.stringify(resultado) + ',' + descargar + ')';
   fs.writeFileSync(prueba,codigo);
@@ -82,7 +92,7 @@ function gestor(exe,version,descargar=false) {
   assert.ok(s.instalable);
   assert.equal(s.canal,'estable');
   assert.equal(s.fase,descargar?'descargada':'actualizada');
-  if (descargar) { assert.ok(s.alSalir); assert.equal(s.destino,'1.8.2'); }
+  if (descargar) { assert.ok(s.fases.includes('descargando')); assert.equal(s.destino,'1.8.2'); }
   return s;
 }
 async function preparar() {
@@ -90,5 +100,43 @@ async function preparar() {
   console.log(path.basename(paquete),sha(paquete));
   gestor(instalar(paquete),'1.8.2');
 }
-assert.equal(process.argv[2],'compilar');
-preparar();
+const deOrigen = {
+  'linux-x86_64': '07ece94de32baf1f21fda1831ce4f4ddca267fdb6167453bbff45790d961647a',
+  'linux-arm64': '8eebae6ff90f1a0b6f593af43e514de24cf66e1c8d2625344be602921650c40e',
+  'windows-arm64': '5d5a7860da14e3a9ee3305df52c17f36ccec16064f8c9b3395b372ce9e321ab4'
+};
+const deDestino = {
+  'linux-x86_64': 'c56f836e70cfb5d2364a02264720374e62c6be22fd723e7af3b2f976b32e434d',
+  'linux-arm64': 'bfb9b6de6d5a7cbcbf0d0f18a6869d3a6c6d3f656f1425f2c6bc825fe08ad846',
+  'windows-arm64': '7bec97bbb56198bf4166c563d807333a28ccef30fe287b797a6dd56f261e1a37'
+};
+async function comprobar() {
+  const viejo = path.join(dir,nombre('1.7.0'));
+  ejecutar('curl',['--fail','--silent','--show-error','--location','--retry','3','-o',viejo,
+    'https://github.com/MixdenYT/Falcon-engine/releases/download/v1.7.0/'+nombre('1.7.0')]);
+  assert.equal(sha(viejo),deOrigen[plataforma]);
+  const anterior = instalar(viejo);
+  const recibido = gestor(anterior,'1.7.0',true);
+  const pausa = ms=>new Promise(r=>setTimeout(r,ms));
+  let nuevo;
+  if(win) {
+    // Solo interactúa con el NSIS cuyo hash se verificó en la compilación Windows ARM.
+    const paso = spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-File',
+      path.resolve('pruebas/confirmar-nsis.ps1'),deDestino[plataforma],instalacion],
+      {encoding:'utf8',timeout:170000});
+    console.log(paso.stdout,paso.stderr);
+    assert.equal(paso.status,0);
+    nuevo=anterior;
+  } else {
+    nuevo = path.join(dir,nombre('1.8.2'));
+    for(let i=0;i<30 && !fs.existsSync(nuevo);i++) await pausa(500);
+    console.log('Archivos tras actualizar',fs.readdirSync(dir));
+    assert.equal(fs.statSync(nuevo).size,recibido.bytes);
+    assert.equal(sha(nuevo),deDestino[plataforma]);
+    assert.ok(fs.statSync(nuevo).mode & 0o111);
+  }
+  gestor(nuevo,'1.8.2');
+  console.log('ACTUALIZACIÓN DESDE EL GESTOR OK',plataforma,'1.7.0 -> 1.8.2');
+}
+if (process.argv[2]==='compilar') preparar();
+else {assert.equal(process.argv[2],'comprobar'); comprobar();}
